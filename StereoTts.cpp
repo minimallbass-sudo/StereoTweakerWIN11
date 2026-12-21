@@ -63,6 +63,30 @@ void StereoTts::setCloneVoiceName(const QString& name) {
     QSettings().setValue("StereoTts/CloneVoice", name.trimmed().isEmpty() ? "My voice" : name.trimmed());
 }
 
+QString StereoTts::mimvoxModel() {
+    return QSettings().value("StereoTts/MimvoxModel", "omnivoice").toString();
+}
+
+void StereoTts::setMimvoxModel(const QString& model) {
+    QSettings().setValue("StereoTts/MimvoxModel", model.trimmed().isEmpty() ? "omnivoice" : model.trimmed());
+}
+
+double StereoTts::mimvoxSpeed() {
+    return qBound(0.8, QSettings().value("StereoTts/MimvoxSpeed", 1.0).toDouble(), 1.3);
+}
+
+void StereoTts::setMimvoxSpeed(double speed) {
+    QSettings().setValue("StereoTts/MimvoxSpeed", qBound(0.8, speed, 1.3));
+}
+
+double StereoTts::mimvoxExpressiveness() {
+    return qBound(0.0, QSettings().value("StereoTts/MimvoxExpr", 0.5).toDouble(), 1.0);
+}
+
+void StereoTts::setMimvoxExpressiveness(double expr) {
+    QSettings().setValue("StereoTts/MimvoxExpr", qBound(0.0, expr, 1.0));
+}
+
 static QStringList runPs(const QString& script, int ms = 8000) {
     QProcess p;
     p.start("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", script});
@@ -295,6 +319,7 @@ void StereoTts::speakPiper(const QString& text) {
 
 void StereoTts::speakVoiceClone(const QString& text) {
     // Официальный локальный OpenAI-совместимый API Mimvox (http://127.0.0.1:8765/v1/audio/speech)
+    // Важно: явно передаём response_format='wav' (по умолчанию Mimvox отдаёт mp3, который Media.SoundPlayer не проиграет!)
     const MimvoxInfo mv = detectMimvox();
     const QString wav = QDir::toNativeSeparators(storageDir() + "/mimvox_last.wav");
     const QString url = cloneServerUrl();
@@ -303,6 +328,10 @@ void StereoTts::speakVoiceClone(const QString& text) {
         voice = mv.activeVoice;
     }
     voice.replace("'", "''");
+    QString model = mimvoxModel();
+    model.replace("'", "''");
+    const double speed = mimvoxSpeed();
+    const double expr = mimvoxExpressiveness();
     QString t = text;
     t.replace("'", "''");
     QString tokPath = QDir::toNativeSeparators(mv.tokenPath);
@@ -313,16 +342,22 @@ void StereoTts::speakVoiceClone(const QString& text) {
         "if('%5' -ne '' -and (Test-Path '%5')){"
         "$tk=(Get-Content -Raw -Path '%5').Trim();"
         "if($tk){$hdr['Authorization']='Bearer '+$tk}}"
-        "$body=@{model='mimvox';voice='%2';input='%1'}|ConvertTo-Json -Compress;"
-        "Invoke-RestMethod -Uri '%3' -Method Post -Headers $hdr -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile '%4' -TimeoutSec 25;"
-        "if(Test-Path '%4'){(New-Object Media.SoundPlayer '%4').PlaySync()}"
-        "} catch { exit 1 }")
-        .arg(t, voice, url, wav, tokPath);
+        "$body=@{model='%6';voice='%2';input='%1';language='ru';response_format='wav';speed=%7;exaggeration=%8}|ConvertTo-Json -Compress;"
+        "Invoke-RestMethod -Uri '%3' -Method Post -Headers $hdr -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile '%4' -TimeoutSec 35;"
+        "if((Test-Path '%4') -and (Get-Item '%4').Length -gt 200){(New-Object Media.SoundPlayer '%4').PlaySync()} else { exit 2 }"
+        "} catch { Write-Error $_.Exception.Message; exit 1 }")
+        .arg(t, voice, url, wav, tokPath, model,
+             QString::number(speed, 'f', 2), QString::number(expr, 'f', 2));
     m_proc = new QProcess(this);
     connect(m_proc, &QProcess::finished, this, [this, text](int code) {
-        if (m_proc) { m_proc->deleteLater(); m_proc = nullptr; }
+        QString err;
+        if (m_proc) {
+            err = QString::fromLocal8Bit(m_proc->readAllStandardError()).trimmed();
+            m_proc->deleteLater();
+            m_proc = nullptr;
+        }
         if (code != 0) {
-            AppLogger::log("StereoTts Mimvox API недоступен (127.0.0.1:8765), откат на SAPI");
+            AppLogger::log("StereoTts Mimvox ошибка (code " + QString::number(code) + "): " + err + " — откат на SAPI");
             speakSapi(text);
         }
     });

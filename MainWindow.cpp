@@ -504,7 +504,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.0.9", m_sidebar);
+    auto* versionLbl = new QLabel("v1.1.0", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -6595,8 +6595,75 @@ QWidget* MainWindow::createAiTab() {
     cloneRow->addWidget(cloneVoiceEdit);
     cloneRow->addWidget(mimvoxSiteBtn);
 
+    // Настройки голоса, модели (OmniVoice), скорости (0.8–1.3) и выразительности для Mimvox
+    auto* mvCtrlRow = new QHBoxLayout();
+    mvCtrlRow->addWidget(new QLabel("Голос Mimvox:", voiceCard));
+    auto* mvVoiceCombo = new QComboBox(voiceCard);
+    mvVoiceCombo->setMinimumWidth(140);
+    auto* mvRefreshBtn = new QPushButton("Обновить", voiceCard);
+    mvRefreshBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFE9FF;border:1px solid rgba(96,205,255,0.3);border-radius:7px;padding:4px 10px;font-size:11px;}");
+    auto fillMvVoices = [mvVoiceCombo, cloneVoiceEdit]() {
+        const auto info = StereoTts::detectMimvox();
+        mvVoiceCombo->blockSignals(true);
+        mvVoiceCombo->clear();
+        if (!info.voices.isEmpty()) mvVoiceCombo->addItems(info.voices);
+        else mvVoiceCombo->addItem(StereoTts::cloneVoiceName());
+        const QString cur = StereoTts::cloneVoiceName();
+        if (mvVoiceCombo->findText(cur) >= 0) mvVoiceCombo->setCurrentText(cur);
+        else if (!info.activeVoice.isEmpty() && mvVoiceCombo->findText(info.activeVoice) >= 0) mvVoiceCombo->setCurrentText(info.activeVoice);
+        cloneVoiceEdit->setText(mvVoiceCombo->currentText());
+        mvVoiceCombo->blockSignals(false);
+    };
+    fillMvVoices();
+    mvCtrlRow->addWidget(mvVoiceCombo, 1);
+    mvCtrlRow->addWidget(mvRefreshBtn);
+    mvCtrlRow->addSpacing(10);
+    mvCtrlRow->addWidget(new QLabel("Модель:", voiceCard));
+    auto* mvModelCombo = new QComboBox(voiceCard);
+    mvModelCombo->addItems({"omnivoice", "voxcpm", "chatterbox"});
+    mvModelCombo->setCurrentText(StereoTts::mimvoxModel());
+    mvCtrlRow->addWidget(mvModelCombo);
+
+    auto* mvExprRow = new QHBoxLayout();
+    mvExprRow->addWidget(new QLabel("Скорость OmniVoice:", voiceCard));
+    auto* mvSpeedSlider = new QSlider(Qt::Horizontal, voiceCard);
+    mvSpeedSlider->setRange(80, 130); // 0.80 .. 1.30 (официальный диапазон Mimvox)
+    mvSpeedSlider->setValue(int(qRound(StereoTts::mimvoxSpeed() * 100.0)));
+    auto* mvSpeedLbl = new QLabel(QString("%1×").arg(StereoTts::mimvoxSpeed(), 0, 'f', 2), voiceCard);
+    mvSpeedLbl->setMinimumWidth(42);
+    mvExprRow->addWidget(mvSpeedSlider, 1);
+    mvExprRow->addWidget(mvSpeedLbl);
+    mvExprRow->addSpacing(12);
+    mvExprRow->addWidget(new QLabel("Выразительность:", voiceCard));
+    auto* mvExprSlider = new QSlider(Qt::Horizontal, voiceCard);
+    mvExprSlider->setRange(0, 100);
+    mvExprSlider->setValue(int(qRound(StereoTts::mimvoxExpressiveness() * 100.0)));
+    auto* mvExprLbl = new QLabel(QString("%1%").arg(mvExprSlider->value()), voiceCard);
+    mvExprLbl->setMinimumWidth(38);
+    mvExprRow->addWidget(mvExprSlider, 1);
+    mvExprRow->addWidget(mvExprLbl);
+
+    connect(mvRefreshBtn, &QPushButton::clicked, this, fillMvVoices);
+    connect(mvVoiceCombo, &QComboBox::currentTextChanged, this, [cloneVoiceEdit, engCombo](const QString& v) {
+        if (v.trimmed().isEmpty()) return;
+        StereoTts::setCloneVoiceName(v);
+        cloneVoiceEdit->setText(v);
+        StereoTts::setActiveEngine(3);
+        engCombo->setCurrentIndex(3);
+    });
+    connect(mvModelCombo, &QComboBox::currentTextChanged, this, [](const QString& m) { StereoTts::setMimvoxModel(m); });
+    connect(mvSpeedSlider, &QSlider::valueChanged, this, [mvSpeedLbl](int val) {
+        const double sp = val / 100.0;
+        StereoTts::setMimvoxSpeed(sp);
+        mvSpeedLbl->setText(QString("%1×").arg(sp, 0, 'f', 2));
+    });
+    connect(mvExprSlider, &QSlider::valueChanged, this, [mvExprLbl](int val) {
+        StereoTts::setMimvoxExpressiveness(val / 100.0);
+        mvExprLbl->setText(QString("%1%").arg(val));
+    });
+
     auto* rateRow = new QHBoxLayout();
-    rateRow->addWidget(new QLabel("Скорость речи:", voiceCard));
+    rateRow->addWidget(new QLabel("Скорость SAPI/Edge:", voiceCard));
     auto* rateSlider = new QSlider(Qt::Horizontal, voiceCard);
     rateSlider->setRange(-5, 5);
     rateSlider->setValue(cfg.ttsRate);
@@ -6609,6 +6676,8 @@ QWidget* MainWindow::createAiTab() {
     vl->addLayout(engRow);
     vl->addLayout(ttsToolsRow);
     vl->addLayout(cloneRow);
+    vl->addLayout(mvCtrlRow);
+    vl->addLayout(mvExprRow);
     vl->addLayout(rateRow);
     sLayout->addWidget(voiceCard);
 

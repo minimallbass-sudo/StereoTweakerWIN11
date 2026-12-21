@@ -38,6 +38,12 @@ public:
     static void setCloneServerUrl(const QString& url);
     static QString cloneVoiceName();
     static void setCloneVoiceName(const QString& name);
+    static QString mimvoxModel();
+    static void setMimvoxModel(const QString& model);
+    static double mimvoxSpeed();
+    static void setMimvoxSpeed(double speed);
+    static double mimvoxExpressiveness();
+    static void setMimvoxExpressiveness(double expr);
     static bool isEdgeTtsAvailable();
     static bool isPiperAvailable();
 
