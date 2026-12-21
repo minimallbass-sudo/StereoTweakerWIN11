@@ -220,6 +220,14 @@ bool StereoTts::startMimvoxServerIfNeeded() {
     return QProcess::startDetached(info.serverExePath, {}, info.installDir);
 }
 
+void StereoTts::prewarmMimvox() {
+    if (activeEngine() != EngineVoiceClone) return;
+    if (!QSettings().value("StereoTts/Enabled", true).toBool()) return;
+    const MimvoxInfo info = detectMimvox();
+    if (!info.installed || isMimvoxGuiRunning()) return;
+    startMimvoxServerIfNeeded();
+}
+
 void StereoTts::stop() {
     if (m_proc) { m_proc->disconnect(); m_proc->kill(); m_proc->deleteLater(); m_proc = nullptr; }
 }
@@ -319,7 +327,10 @@ void StereoTts::speakPiper(const QString& text) {
 
 void StereoTts::speakVoiceClone(const QString& text) {
     // Официальный локальный OpenAI-совместимый API Mimvox (http://127.0.0.1:8765/v1/audio/speech)
-    // Важно: явно передаём response_format='wav' (по умолчанию Mimvox отдаёт mp3, который Media.SoundPlayer не проиграет!)
+    // - Автоматически поднимает mimvox-server.exe (если не открыто окно mimvox.exe)
+    // - Ждёт готовности моделей с повтором на HTTP 503 (загрузка OmniVoice ~10–15 сек на GPU)
+    // - Передаёт JSON в UTF-8 через Base64 (без потерь кириллицы, кавычек и переносов строк)
+    // - Явно запрашивает response_format='wav' (чтобы Media.SoundPlayer гарантированно воспроизвёл файл)
     const MimvoxInfo mv = detectMimvox();
     const bool guiRunning = isMimvoxGuiRunning();
     const QString wav = QDir::toNativeSeparators(storageDir() + "/mimvox_last.wav");
@@ -328,45 +339,66 @@ void StereoTts::speakVoiceClone(const QString& text) {
     if ((voice.isEmpty() || voice == "My voice") && !mv.activeVoice.isEmpty()) {
         voice = mv.activeVoice;
     }
-    voice.replace("'", "''");
-    QString model = mimvoxModel();
-    model.replace("'", "''");
+    const QString model = mimvoxModel();
     const double speed = mimvoxSpeed();
     const double expr = mimvoxExpressiveness();
-    QString t = text;
-    t.replace("'", "''");
+
+    QJsonObject payload;
+    payload["model"] = model;
+    payload["voice"] = voice;
+    payload["input"] = text;
+    payload["language"] = "ru";
+    payload["response_format"] = "wav";
+    payload["speed"] = speed;
+    payload["exaggeration"] = expr;
+    const QString bodyB64 = QString::fromLatin1(QJsonDocument(payload).toJson(QJsonDocument::Compact).toBase64());
+
     QString tokPath = QDir::toNativeSeparators(mv.tokenPath);
     tokPath.replace("'", "''");
     QString srvExe = QDir::toNativeSeparators(mv.serverExePath);
     srvExe.replace("'", "''");
     QString mvDir = QDir::toNativeSeparators(mv.installDir);
     mvDir.replace("'", "''");
+    QString wavEsc = wav;
+    wavEsc.replace("'", "''");
+    QString urlEsc = url;
+    urlEsc.replace("'", "''");
 
-    // Автоматически запускаем mimvox-server.exe в фоне (только если окно mimvox.exe НЕ открыто) и ждём готовности API
     const QString ps = QString(
         "$ErrorActionPreference='Stop';"
-        "try {"
-        "$uriBase='%3' -replace '/v1/audio/speech.*$','';"
-        "$ready=$false;"
-        "try { Invoke-WebRequest -Uri ($uriBase+'/v1/audio/voices') -UseBasicParsing -TimeoutSec 2 | Out-Null; $ready=$true } catch {}"
-        "if(-not $ready -and %9 -and '%10' -ne '' -and (Test-Path '%10')){"
-        "  Start-Process -FilePath '%10' -WorkingDirectory '%11' -WindowStyle Hidden;"
-        "  for($i=0;$i -lt 30;$i++){"
-        "    Start-Sleep -Milliseconds 1000;"
-        "    try { Invoke-WebRequest -Uri ($uriBase+'/v1/audio/voices') -UseBasicParsing -TimeoutSec 2 | Out-Null; $ready=$true; break } catch {}"
-        "  }"
-        "}"
+        "$bodyBytes=[Convert]::FromBase64String('%1');"
         "$hdr=@{};"
-        "if('%5' -ne '' -and (Test-Path '%5')){"
-        "  $tk=(Get-Content -Raw -Path '%5').Trim();"
+        "if('%2' -ne '' -and (Test-Path '%2')){"
+        "  $tk=(Get-Content -Raw -Path '%2').Trim();"
         "  if($tk){$hdr['Authorization']='Bearer '+$tk}"
         "}"
-        "$body=@{model='%6';voice='%2';input='%1';language='ru';response_format='wav';speed=%7;exaggeration=%8}|ConvertTo-Json -Compress;"
-        "Invoke-RestMethod -Uri '%3' -Method Post -Headers $hdr -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile '%4' -TimeoutSec 45;"
-        "if((Test-Path '%4') -and (Get-Item '%4').Length -gt 200){(New-Object Media.SoundPlayer '%4').PlaySync()} else { exit 2 }"
-        "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }")
-        .arg(t, voice, url, wav, tokPath, model,
-             QString::number(speed, 'f', 2), QString::number(expr, 'f', 2),
+        "$started=$false;"
+        "$ok=$false;"
+        "$lastErr='';"
+        "for($i=0;$i -lt 32;$i++){"
+        "  try {"
+        "    Invoke-RestMethod -Uri '%3' -Method Post -Headers $hdr -ContentType 'application/json; charset=utf-8' -Body $bodyBytes -OutFile '%4' -TimeoutSec 40;"
+        "    if((Test-Path '%4') -and (Get-Item '%4').Length -gt 200){ $ok=$true; break }"
+        "    $lastErr='empty wav';"
+        "  } catch {"
+        "    $lastErr=$_.Exception.Message;"
+        "    $code=0; if($_.Exception.Response){ try{$code=[int]$_.Exception.Response.StatusCode}catch{} }"
+        "    if(($code -eq 0) -and (-not $started) -and %5 -and '%6' -ne '' -and (Test-Path '%6')){"
+        "      $started=$true;"
+        "      Start-Process -FilePath '%6' -WorkingDirectory '%7' -WindowStyle Hidden;"
+        "    }"
+        "    if($code -ne 503 -and $code -ne 0){ break }"
+        "  }"
+        "  Start-Sleep -Milliseconds 1500;"
+        "}"
+        "if($ok){"
+        "  (New-Object Media.SoundPlayer '%4').PlaySync();"
+        "  exit 0"
+        "} else {"
+        "  [Console]::Error.WriteLine($lastErr);"
+        "  exit 1"
+        "}")
+        .arg(bodyB64, tokPath, urlEsc, wavEsc,
              (!guiRunning ? "$true" : "$false"), srvExe, mvDir);
 
     m_proc = new QProcess(this);

@@ -62,6 +62,7 @@ public:
     static bool isMimvoxGuiRunning();
     static bool startMimvoxServerIfNeeded();
     static void stopMimvoxServer();
+    static void prewarmMimvox();
 
 private:
     explicit StereoTts(QObject* parent = nullptr) : QObject(parent) {}

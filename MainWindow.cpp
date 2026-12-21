@@ -504,7 +504,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.1.1", m_sidebar);
+    auto* versionLbl = new QLabel("v1.1.2", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -6032,6 +6032,10 @@ QWidget* MainWindow::createAiTab() {
         : "background:rgba(252,205,65,0.14);color:#FCD252;border:1px solid rgba(252,205,65,0.42);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;");
     if (mvDetected.installed && !mvDetected.activeVoice.isEmpty()) {
         StereoTts::setCloneVoiceName(mvDetected.activeVoice);
+        // Фоновый прогрев OmniVoice на GPU при старте (только если окно Mimvox не открыто)
+        QTimer::singleShot(2500, this, []{
+            std::thread([]{ StereoTts::prewarmMimvox(); }).detach();
+        });
     }
     mvTop->addWidget(mvTitle, 1);
     mvTop->addWidget(mvStatusPill, 0, Qt::AlignTop);
@@ -6292,19 +6296,31 @@ QWidget* MainWindow::createAiTab() {
 
         const StereoTts::MimvoxInfo mv = StereoTts::detectMimvox();
         if (mv.installed) {
-            // Также копируем образец прямо в папку voices установленного Mimvox
+            // Создаём полноценный профиль голоса прямо в папке voices установленного Mimvox
+            // (sample.wav + reference.wav + voice.json), чтобы OmniVoice сразу мог им говорить
             const QString mvVoiceDir = mv.dataDir + "/voices/" + voiceName;
             QDir().mkpath(mvVoiceDir);
             QFile::remove(mvVoiceDir + "/sample.wav");
             QFile::copy(refWav, mvVoiceDir + "/sample.wav");
+            QFile::remove(mvVoiceDir + "/reference.wav");
+            QFile::copy(refWav, mvVoiceDir + "/reference.wav");
+            QJsonObject vj;
+            vj["id"] = voiceName;
+            vj["name"] = voiceName;
+            vj["created"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+            vj["language"] = "ru";
+            QFile vjf(mvVoiceDir + "/voice.json");
+            if (vjf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                vjf.write(QJsonDocument(vj).toJson(QJsonDocument::Indented));
+            }
             const bool guiOpen = StereoTts::isMimvoxGuiRunning();
             const bool up = guiOpen ? true : StereoTts::startMimvoxServerIfNeeded();
-            step2Desc->setText("Профиль «" + voiceName + "» готов ✓ (" + (up ? "Mimvox запущен" : "Mimvox найден") + ")");
+            step2Desc->setText("Профиль «" + voiceName + "» готов ✓ (" + (up ? "Mimvox прогревается" : "Mimvox найден") + ")");
             mvStatusPill->setText("● Mimvox подключён");
             mvStatusPill->setStyleSheet("background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;");
             QMessageBox::information(this, "Шаг 2 — Готово",
                 "Mimvox автоматически найден в:\n" + mv.installDir +
-                "\nПрофиль голоса «" + voiceName + "» сохранён, сервер запущен из коробки!");
+                "\nПрофиль голоса «" + voiceName + "» создан (sample.wav + reference.wav + voice.json)!\nЧерез ~10–15 секунд OmniVoice загрузится и можно нажимать Шаг 3.");
         } else {
             step2Desc->setText("Профиль «" + voiceName + "» сохранён (Mimvox не найден)");
             mvStatusPill->setText("● Ожидает Mimvox");

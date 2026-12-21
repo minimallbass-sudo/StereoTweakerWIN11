@@ -21,4 +21,4 @@ cmake --build build --target Win11Tweaker StereoTweakerSetup -j4
 ```
 
 ## Текущая версия
-`v1.1.1`
+`v1.1.2`
