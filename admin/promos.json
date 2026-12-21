@@ -1,0 +1,38 @@
+[
+  {
+    "id": "partner_kaspersky",
+    "title": "Kaspersky Standard / Plus",
+    "description": "Надёжный антивирус и защита платежей для РФ (вставьте вашу ссылку Admitad / Pampadu)",
+    "category": "Защита / Партнёры",
+    "url": "https://www.kaspersky.ru/",
+    "erid": "",
+    "advertiser": "АО «Лаборатория Касперского»",
+    "isPartner": true,
+    "isCommercial": true,
+    "enabled": true
+  },
+  {
+    "id": "partner_ssd_promo",
+    "title": "NVMe SSD и ОЗУ для ускорения ПК",
+    "description": "Подборка комплектующих для апгрейда Windows 11 (Яндекс Маркет / Ozon / Ситилинк)",
+    "category": "Геймер",
+    "url": "https://market.yandex.ru/",
+    "erid": "",
+    "advertiser": "",
+    "isPartner": true,
+    "isCommercial": true,
+    "enabled": true
+  },
+  {
+    "id": "partner_timeweb",
+    "title": "Timeweb Cloud — VDS и облако",
+    "description": "Серверы и хостинг для сайтов и ботов с оплатой в рублях",
+    "category": "Разработчик",
+    "url": "https://timeweb.cloud/",
+    "erid": "",
+    "advertiser": "ООО «Таймвэб.Клауд»",
+    "isPartner": true,
+    "isCommercial": true,
+    "enabled": true
+  }
+]

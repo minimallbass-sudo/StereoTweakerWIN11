@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>StereoTweaker — Админка промо-карточек (promos.json)</title>
+  <style>
+    :root {
+      --bg: #0f131a;
+      --card: rgba(255,255,255,0.055);
+      --border: rgba(255,255,255,0.12);
+      --accent: #60cdff;
+      --green: #6ccb5f;
+      --yellow: #fce100;
+      --red: #ff99a4;
+      --text: #f3f6fb;
+      --muted: rgba(243,246,251,0.68);
+    }
+    * { box-sizing: border-box; font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    button, .btn-file {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+    }
+    button:hover, .btn-file:hover { background: rgba(255,255,255,0.11); }
+    .primary { background: var(--accent); color: #001f2a; border: none; }
+    .success { background: var(--green); color: #002107; border: none; }
+    .danger { background: rgba(255,110,125,0.16); color: var(--red); border-color: rgba(255,110,125,0.35); }
+    .grid { display: grid; grid-template-columns: 360px 1fr; gap: 16px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+    input, select, textarea {
+      width: 100%; background: rgba(255,255,255,0.06); color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 13px;
+    }
+    textarea { resize: vertical; min-height: 60px; }
+    .row-chk { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; }
+    .row-chk input { width: auto; }
+    .item {
+      background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 14px; margin-bottom: 10px;
+      display: flex; justify-content: space-between; gap: 12px; align-items: flex-start;
+    }
+    .item.off { opacity: 0.5; }
+    .badge {
+      display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 5px;
+      margin-right: 6px; font-weight: 600;
+    }
+    .b-cat { background: rgba(96,205,255,0.16); color: var(--accent); }
+    .b-ad { background: rgba(252,225,0,0.16); color: var(--yellow); }
+    .b-on { background: rgba(108,203,95,0.16); color: var(--green); }
+    .b-off { background: rgba(255,110,125,0.16); color: var(--red); }
+    .item-url { font-size: 11.5px; color: var(--accent); word-break: break-all; margin-top: 4px; }
+    .item-desc { font-size: 12.5px; color: var(--muted); margin: 4px 0; }
+    .actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; background: #1e2a22; color: var(--green);
+      border: 1px solid rgba(108,203,95,0.45); padding: 10px 14px; border-radius: 8px;
+      font-size: 13px; display: none;
+    }
+    pre {
+      background: #0a0d12; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; max-height: 220px; overflow: auto; font-size: 11.5px; color: #cde2ff;
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>StereoTweaker — Админка промо-карточек</h1>
+  <div class="sub">Хранится только у вас. Экспортируйте <b>promos.json</b> на GitHub / Cloudflare / VPS — все копии программы подтянут изменения через WinHTTP.</div>
+
+  <div class="bar">
+    <label class="btn-file">
+      Открыть promos.json
+      <input type="file" id="fileInput" accept=".json" hidden />
+    </label>
+    <button class="success" id="downloadBtn">Скачать promos.json</button>
+    <button class="primary" id="copyBtn">Скопировать JSON</button>
+    <button id="loadTemplateBtn">Загрузить шаблон РФ</button>
+    <button class="danger" id="clearAllBtn">Очистить список</button>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <h3 style="margin:0 0 6px;font-size:15px;" id="formTitle">Новая карточка</h3>
+      <input type="hidden" id="editIndex" value="-1" />
+      <label>ID (уникальный, латиницей)</label>
+      <input id="fId" placeholder="promo_ssd_1" />
+      <label>Название</label>
+      <input id="fTitle" placeholder="NVMe SSD со скидкой" />
+      <label>Описание</label>
+      <textarea id="fDesc" placeholder="Ускорит загрузку Windows 11 и игр"></textarea>
+      <label>Категория в программе</label>
+      <select id="fCat">
+        <option>Защита / Партнёры</option>
+        <option>Геймер</option>
+        <option>Художник</option>
+        <option>Монтажёр</option>
+        <option>Разработчик</option>
+        <option>ИИ / Нейросети</option>
+        <option>Офис / Утилиты</option>
+      </select>
+      <label>Winget ID (для автоустановки, опционально, например Valve.Steam)</label>
+      <input id="fWinget" placeholder="Valve.Steam" />
+      <label>Ссылка на сайт / установщик (.exe/.msi) или партнёрская (https://...)</label>
+      <input id="fUrl" placeholder="https://..." />
+      <label>Токен маркировки рекламы (erid, 38-ФЗ РФ)</label>
+      <input id="fErid" placeholder="2Vtzq..." />
+      <label>Рекламодатель (по 38-ФЗ РФ)</label>
+      <input id="fAdv" placeholder="ООО «...» / ИНН ..." />
+      <div class="row-chk">
+        <input type="checkbox" id="fEnabled" checked />
+        <span>Показывать пользователям</span>
+      </div>
+      <div class="row-chk">
+        <input type="checkbox" id="fPartner" checked />
+        <span>Пометить как партнёрскую / рекламу</span>
+      </div>
+      <div class="bar" style="margin-top:14px;margin-bottom:0;">
+        <button class="primary" id="saveItemBtn">Сохранить карточку</button>
+        <button id="cancelEditBtn" style="display:none;">Отмена</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3 style="margin:0 0 10px;font-size:15px;">Активные и скрытые карточки (<span id="countLbl">0</span>)</h3>
+      <div id="itemsList"></div>
+      <h4 style="margin:16px 0 6px;font-size:12.5px;color:var(--muted);">Предпросмотр promos.json</h4>
+      <pre id="jsonPreview">[]</pre>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const STORAGE_KEY = "stereotweaker_admin_promos_v1";
+const TEMPLATE = [
+  {
+    id: "partner_kaspersky",
+    title: "Kaspersky Standard / Plus",
+    description: "Надёжный антивирус и защита платежей для РФ (вставьте вашу ссылку Admitad / Pampadu)",
+    category: "Защита / Партнёры",
+    url: "https://www.kaspersky.ru/",
+    erid: "",
+    advertiser: "АО «Лаборатория Касперского»",
+    isPartner: true,
+    isCommercial: true,
+    enabled: true
+  },
+  {
+    id: "partner_ssd_promo",
+    title: "NVMe SSD и ОЗУ для ускорения ПК",
+    description: "Подборка комплектующих для апгрейда Windows 11 (Яндекс Маркет / Ozon / Ситилинк)",
+    category: "Геймер",
+    url: "https://market.yandex.ru/",
+    erid: "",
+    advertiser: "",
+    isPartner: true,
+    isCommercial: true,
+    enabled: true
+  },
+  {
+    id: "partner_timeweb",
+    title: "Timeweb Cloud — VDS и облако",
+    description: "Серверы и хостинг для сайтов и ботов с оплатой в рублях",
+    category: "Разработчик",
+    url: "https://timeweb.cloud/",
+    erid: "",
+    advertiser: "ООО «Таймвэб.Клауд»",
+    isPartner: true,
+    isCommercial: true,
+    enabled: true
+  }
+];
+
+let items = [];
+try {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  items = saved ? JSON.parse(saved) : JSON.parse(JSON.stringify(TEMPLATE));
+} catch { items = JSON.parse(JSON.stringify(TEMPLATE)); }
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(window.__t);
+  window.__t = setTimeout(() => { t.style.display = "none"; }, 2200);
+}
+
+function saveAndRender() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  document.getElementById("countLbl").textContent = items.length;
+  document.getElementById("jsonPreview").textContent = JSON.stringify(items, null, 2);
+  const box = document.getElementById("itemsList");
+  box.innerHTML = "";
+  if (!items.length) {
+    box.innerHTML = '<div style="color:var(--muted);font-size:13px;">Список пуст — добавьте карточку слева или загрузите шаблон РФ.</div>';
+    return;
+  }
+  items.forEach((it, idx) => {
+    const div = document.createElement("div");
+    div.className = "item" + (it.enabled ? "" : " off");
+    div.innerHTML = `
+      <div style="flex:1;min-width:0;">
+        <div>
+          <span class="badge b-cat">${esc(it.category)}</span>
+          ${it.isPartner ? `<span class="badge b-ad">${it.erid ? "Реклама • erid" : "Партнёр"}</span>` : ""}
+          <span class="badge ${it.enabled ? "b-on" : "b-off"}">${it.enabled ? "Активна" : "Скрыта"}</span>
+        </div>
+        <div style="font-weight:700;margin-top:5px;">${esc(it.title)}</div>
+        <div class="item-desc">${esc(it.description || "")}</div>
+        <div class="item-url">${esc(it.url)}</div>
+        ${(it.erid || it.advertiser) ? `<div style="font-size:11px;color:var(--muted);margin-top:3px;">erid: ${esc(it.erid || "—")} • ${esc(it.advertiser || "")}</div>` : ""}
+      </div>
+      <div class="actions">
+        <button onclick="toggleItem(${idx})">${it.enabled ? "Скрыть" : "Показать"}</button>
+        <button onclick="editItem(${idx})">Изменить</button>
+        <button class="danger" onclick="delItem(${idx})">✕</button>
+      </div>
+    `;
+    box.appendChild(div);
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+function resetForm() {
+  document.getElementById("editIndex").value = "-1";
+  document.getElementById("formTitle").textContent = "Новая карточка";
+  document.getElementById("fId").value = "";
+  document.getElementById("fTitle").value = "";
+  document.getElementById("fDesc").value = "";
+  document.getElementById("fCat").value = "Защита / Партнёры";
+  document.getElementById("fWinget").value = "";
+  document.getElementById("fUrl").value = "";
+  document.getElementById("fErid").value = "";
+  document.getElementById("fAdv").value = "";
+  document.getElementById("fEnabled").checked = true;
+  document.getElementById("fPartner").checked = true;
+  document.getElementById("cancelEditBtn").style.display = "none";
+}
+
+window.toggleItem = (idx) => { items[idx].enabled = !items[idx].enabled; saveAndRender(); };
+window.delItem = (idx) => { if (confirm("Удалить карточку «" + items[idx].title + "»?")) { items.splice(idx, 1); saveAndRender(); } };
+window.editItem = (idx) => {
+  const it = items[idx];
+  document.getElementById("editIndex").value = idx;
+  document.getElementById("formTitle").textContent = "Редактирование: " + it.title;
+  document.getElementById("fId").value = it.id || "";
+  document.getElementById("fTitle").value = it.title || "";
+  document.getElementById("fDesc").value = it.description || "";
+  document.getElementById("fCat").value = it.category || "Защита / Партнёры";
+  document.getElementById("fWinget").value = it.wingetId || "";
+  document.getElementById("fUrl").value = it.url || "";
+  document.getElementById("fErid").value = it.erid || "";
+  document.getElementById("fAdv").value = it.advertiser || "";
+  document.getElementById("fEnabled").checked = !!it.enabled;
+  document.getElementById("fPartner").checked = !!it.isPartner;
+  document.getElementById("cancelEditBtn").style.display = "inline-block";
+};
+
+document.getElementById("cancelEditBtn").onclick = resetForm;
+document.getElementById("saveItemBtn").onclick = () => {
+  const title = document.getElementById("fTitle").value.trim();
+  const url = document.getElementById("fUrl").value.trim();
+  if (!title || !url || !/^https?:\/\//i.test(url)) {
+    alert("Заполните название и корректный URL (https://...)");
+    return;
+  }
+  const id = document.getElementById("fId").value.trim() || ("promo_" + Date.now());
+  const obj = {
+    id,
+    title,
+    description: document.getElementById("fDesc").value.trim(),
+    category: document.getElementById("fCat").value,
+    wingetId: document.getElementById("fWinget").value.trim(),
+    url,
+    erid: document.getElementById("fErid").value.trim(),
+    advertiser: document.getElementById("fAdv").value.trim(),
+    isPartner: document.getElementById("fPartner").checked,
+    isCommercial: document.getElementById("fPartner").checked,
+    enabled: document.getElementById("fEnabled").checked
+  };
+  const idx = parseInt(document.getElementById("editIndex").value, 10);
+  if (idx >= 0) items[idx] = obj;
+  else items.unshift(obj);
+  saveAndRender();
+  resetForm();
+  toast("Карточка сохранена");
+};
+
+document.getElementById("downloadBtn").onclick = () => {
+  const blob = new Blob([JSON.stringify(items, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "promos.json";
+  a.click();
+  toast("promos.json скачан");
+};
+
+document.getElementById("copyBtn").onclick = async () => {
+  await navigator.clipboard.writeText(JSON.stringify(items, null, 2));
+  toast("JSON скопирован в буфер обмена");
+};
+
+document.getElementById("loadTemplateBtn").onclick = () => {
+  if (confirm("Заменить текущий список стартовым шаблоном РФ?")) {
+    items = JSON.parse(JSON.stringify(TEMPLATE));
+    saveAndRender();
+  }
+};
+
+document.getElementById("clearAllBtn").onclick = () => {
+  if (confirm("Очистить все карточки?")) { items = []; saveAndRender(); }
+};
+
+document.getElementById("fileInput").onchange = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(reader.result);
+      if (!Array.isArray(parsed)) throw new Error("not array");
+      items = parsed;
+      saveAndRender();
+      toast("Загружено карточек: " + items.length);
+    } catch { alert("Неверный формат promos.json (ожидается JSON-массив)."); }
+  };
+  reader.readAsText(file);
+};
+
+saveAndRender();
+</script>
+</body>
+</html>

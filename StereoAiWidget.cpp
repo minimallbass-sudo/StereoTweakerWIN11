@@ -1,0 +1,1077 @@
+#include "StereoAiWidget.h"
+#include "AiAssistant.h"
+#include "AppLogger.h"
+#include "StereoTts.h"
+#include <QApplication>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QEasingCurve>
+#include <QFile>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPointer>
+#include <QProcess>
+#include <QPropertyAnimation>
+#include <QPushButton>
+#include <QScreen>
+#include <QSettings>
+#include <QSystemTrayIcon>
+#include <QTextBrowser>
+#include <QTimer>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QtMath>
+#include <thread>
+#include <memory>
+#include <functional>
+#include <windows.h>
+
+// Кастомная 3D-капсула управления музыкой (плавный векторный переворот Play <-> Pause + выезд Prev/Next)
+class MediaFlipWidget : public QWidget {
+public:
+    explicit MediaFlipWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus);
+        setMouseTracking(true);
+        setCursor(Qt::PointingHandCursor);
+        resize(168, 76);
+    }
+
+    qreal opacityFactor = 0.0;
+    qreal sideSlide = 0.0;     // 0..1 выезд Prev/Next
+    qreal flipProgress = 0.0;  // 0..1 3D-переворот
+    qreal phase = 0.0;
+    bool isPlaying = true;
+    int hoverBtn = 0;          // 0=none, 1=prev, 2=play, 3=next
+    int pressedBtn = 0;
+
+    std::function<void()> onPrev;
+    std::function<void()> onPlayPause;
+    std::function<void()> onNext;
+
+    QRectF centerRect() const { return QRectF(56, 10, 56, 56); }
+    QRectF prevRect() const {
+        const qreal d = 46.0 * sideSlide;
+        return QRectF(65 - d, 19, 38, 38);
+    }
+    QRectF nextRect() const {
+        const qreal d = 46.0 * sideSlide;
+        return QRectF(65 + d, 19, 38, 38);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (opacityFactor <= 0.01) return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setOpacity(qBound(0.0, opacityFactor, 1.0));
+
+        // 1. Боковые кнопки Prev / Next
+        if (sideSlide > 0.05) {
+            auto drawSide = [&](const QRectF& r, bool isPrev, bool hovered, bool pressed) {
+                p.save();
+                const qreal sc = pressed ? 0.88 : (hovered ? 1.08 : 1.0);
+                p.translate(r.center());
+                p.scale(sc, sc);
+                p.translate(-r.center());
+                p.setOpacity(qBound(0.0, opacityFactor * sideSlide, 1.0));
+
+                QRadialGradient bg(r.center() - QPointF(5, 6), r.width() * 0.72);
+                bg.setColorAt(0.0, hovered ? QColor(80, 175, 255, 220) : QColor(36, 72, 130, 215));
+                bg.setColorAt(1.0, QColor(12, 24, 52, 232));
+                p.setBrush(bg);
+                p.setPen(QPen(hovered ? QColor(255, 255, 255, 235) : QColor(110, 210, 255, 170), 1.4));
+                p.drawEllipse(r);
+
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(235, 248, 255));
+                const QPointF c = r.center();
+                if (isPrev) {
+                    p.drawRoundedRect(QRectF(c.x() - 7.5, c.y() - 5.5, 2.5, 11.0), 1.0, 1.0);
+                    QPolygonF tri;
+                    tri << QPointF(c.x() + 6.5, c.y() - 6.0)
+                        << QPointF(c.x() - 3.5, c.y())
+                        << QPointF(c.x() + 6.5, c.y() + 6.0);
+                    p.drawPolygon(tri);
+                } else {
+                    p.drawRoundedRect(QRectF(c.x() + 5.0, c.y() - 5.5, 2.5, 11.0), 1.0, 1.0);
+                    QPolygonF tri;
+                    tri << QPointF(c.x() - 6.5, c.y() - 6.0)
+                        << QPointF(c.x() + 3.5, c.y())
+                        << QPointF(c.x() - 6.5, c.y() + 6.0);
+                    p.drawPolygon(tri);
+                }
+                p.restore();
+            };
+            drawSide(prevRect(), true, hoverBtn == 1, pressedBtn == 1);
+            drawSide(nextRect(), false, hoverBtn == 3, pressedBtn == 3);
+        }
+
+        // 2. Центральная 3D-кнопка Play/Pause с плавным переворотом вокруг вертикальной оси
+        const QRectF cr = centerRect();
+        const QPointF c = cr.center();
+        const qreal flipCos = qCos(flipProgress * M_PI);
+        const qreal sx = qMax(0.08, qAbs(flipCos));
+        const qreal pressScale = (pressedBtn == 2) ? 0.90 : ((hoverBtn == 2) ? 1.07 : 1.0);
+        const qreal breath = 1.0 + 0.03 * qSin(phase * 1.4);
+
+        // мягкое внешнее свечение
+        QRadialGradient glow(c, cr.width() * 0.68);
+        glow.setColorAt(0.0, QColor(96, 205, 255, hoverBtn == 2 ? 120 : 80));
+        glow.setColorAt(1.0, QColor(96, 205, 255, 0));
+        p.setBrush(glow);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(c, cr.width() * 0.68, cr.height() * 0.68);
+
+        p.save();
+        p.translate(c);
+        p.scale(sx * pressScale * breath, pressScale * breath);
+
+        // 3D-диск с подвижным бликом
+        const qreal r = cr.width() * 0.5;
+        QRadialGradient sphere(QPointF(-r * 0.28 + 6.0 * (1.0 - sx), -r * 0.32), r * 1.25);
+        sphere.setColorAt(0.0, QColor(175, 238, 255, 245));
+        sphere.setColorAt(0.45, QColor(36, 118, 224, 242));
+        sphere.setColorAt(1.0, QColor(10, 26, 66, 248));
+        p.setBrush(sphere);
+        p.setPen(QPen(hoverBtn == 2 ? QColor(255, 255, 255, 245) : QColor(150, 230, 255, 220), 2.0));
+        p.drawEllipse(QPointF(0, 0), r, r);
+
+        // верхний стеклянный блик
+        QLinearGradient spec(QPointF(0, -r + 3), QPointF(0, -2));
+        spec.setColorAt(0.0, QColor(255, 255, 255, 115));
+        spec.setColorAt(1.0, QColor(255, 255, 255, 0));
+        p.setBrush(spec);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(0, -r * 0.42), r * 0.58, r * 0.28);
+
+        // чёткая векторная иконка Pause / Play
+        p.setBrush(QColor(255, 255, 255, 248));
+        if (isPlaying) {
+            p.drawRoundedRect(QRectF(-8.5, -10.0, 5.8, 20.0), 2.2, 2.2);
+            p.drawRoundedRect(QRectF(2.7, -10.0, 5.8, 20.0), 2.2, 2.2);
+        } else {
+            QPolygonF play;
+            play << QPointF(-6.5, -10.5)
+                 << QPointF(10.5, 0.0)
+                 << QPointF(-6.5, 10.5);
+            p.drawPolygon(play);
+        }
+        p.restore();
+    }
+
+    int hitTest(const QPointF& pos) const {
+        if (centerRect().contains(pos)) return 2;
+        if (sideSlide > 0.2 && prevRect().contains(pos)) return 1;
+        if (sideSlide > 0.2 && nextRect().contains(pos)) return 3;
+        return 0;
+    }
+
+    void mouseMoveEvent(QMouseEvent* e) override {
+        const int h = hitTest(e->position());
+        if (h != hoverBtn) { hoverBtn = h; update(); }
+    }
+    void leaveEvent(QEvent*) override {
+        if (hoverBtn != 0 || pressedBtn != 0) { hoverBtn = 0; pressedBtn = 0; update(); }
+    }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() != Qt::LeftButton) return;
+        pressedBtn = hitTest(e->position());
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        const int h = hitTest(e->position());
+        const int pBtn = pressedBtn;
+        pressedBtn = 0;
+        if (e->button() == Qt::LeftButton && h == pBtn && h != 0) {
+            if (h == 1 && onPrev) onPrev();
+            else if (h == 2 && onPlayPause) onPlayPause();
+            else if (h == 3 && onNext) onNext();
+        }
+        update();
+    }
+};
+
+static const QSize kChat(400, 480);
+static const int kHotkeyId = 0x57A1;
+
+static QString defaultSystemPrompt() {
+    return "Ты — Stereo Agent, краткий умный помощник в Windows 11. Отвечай по-русски, 1–3 предложения.";
+}
+
+static QIcon makeAgentTrayIcon(qreal phase = 0.7) {
+    QPixmap pm(64, 64);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    StereoAiOrb::drawOrb(p, QRectF(2, 2, 60, 60), phase);
+    return QIcon(pm);
+}
+
+StereoAgentSettings StereoAiWidget::loadSettings() {
+    QSettings s;
+    StereoAgentSettings cfg;
+    cfg.autoExpandOnDrop = s.value("StereoAgent/AutoExpandOnDrop", true).toBool();
+    cfg.soundCue = s.value("StereoAgent/SoundCue", true).toBool();
+    cfg.cueStyle = qBound(0, s.value("StereoAgent/CueStyle", 0).toInt(), 2);
+    cfg.escCloses = s.value("StereoAgent/EscCloses", true).toBool();
+    cfg.globalHotkey = s.value("StereoAgent/GlobalHotkey", true).toBool();
+    cfg.hotkeyPreset = qBound(0, s.value("StereoAgent/HotkeyPreset", 0).toInt(), 3);
+    cfg.orbSize = qBound(88, s.value("StereoAgent/OrbSize", 116).toInt(), 156);
+    cfg.ttsEnabled = s.value("StereoTts/Enabled", true).toBool();
+    cfg.ttsRate = qBound(-10, s.value("StereoTts/Rate", 0).toInt(), 10);
+    cfg.showTrayIcon = s.value("StereoAgent/ShowTrayIcon", true).toBool();
+    cfg.mediaButtonEnabled = s.value("StereoAgent/MediaButtonEnabled", true).toBool();
+    cfg.micDevice = s.value("StereoAgent/MicDevice", "").toString();
+    cfg.systemPrompt = s.value("StereoAgent/SystemPrompt", defaultSystemPrompt()).toString();
+    return cfg;
+}
+
+void StereoAiWidget::saveSettings(const StereoAgentSettings& cfg) {
+    QSettings s;
+    s.setValue("StereoAgent/AutoExpandOnDrop", cfg.autoExpandOnDrop);
+    s.setValue("StereoAgent/SoundCue", cfg.soundCue);
+    s.setValue("StereoAgent/CueStyle", cfg.cueStyle);
+    s.setValue("StereoAgent/EscCloses", cfg.escCloses);
+    s.setValue("StereoAgent/GlobalHotkey", cfg.globalHotkey);
+    s.setValue("StereoAgent/HotkeyPreset", cfg.hotkeyPreset);
+    s.setValue("StereoAgent/OrbSize", cfg.orbSize);
+    s.setValue("StereoTts/Enabled", cfg.ttsEnabled);
+    s.setValue("StereoTts/Rate", cfg.ttsRate);
+    s.setValue("StereoAgent/ShowTrayIcon", cfg.showTrayIcon);
+    s.setValue("StereoAgent/MediaButtonEnabled", cfg.mediaButtonEnabled);
+    s.setValue("StereoAgent/MicDevice", cfg.micDevice);
+    s.setValue("StereoAgent/SystemPrompt", cfg.systemPrompt.trimmed().isEmpty() ? defaultSystemPrompt() : cfg.systemPrompt);
+}
+
+QString StereoAiWidget::historyFilePath() {
+    const QString dir = qEnvironmentVariable("LOCALAPPDATA") + "/StereoTweaker/StereoAgent";
+    QDir().mkpath(dir);
+    return dir + "/history.json";
+}
+
+QJsonArray StereoAiWidget::loadHistory() {
+    QFile f(historyFilePath());
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    return doc.isArray() ? doc.array() : QJsonArray{};
+}
+
+void StereoAiWidget::appendHistory(const QString& question, const QString& answer, const QString& windowTitle) {
+    QJsonArray arr = loadHistory();
+    QJsonObject obj;
+    obj["time"] = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
+    obj["window"] = windowTitle;
+    obj["question"] = question;
+    obj["answer"] = answer;
+    arr.prepend(obj);
+    while (arr.size() > 200) arr.removeLast();
+    QFile f(historyFilePath());
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
+    }
+}
+
+void StereoAiWidget::clearHistory() {
+    QFile::remove(historyFilePath());
+}
+
+QString StereoAiWidget::bindingsFilePath() {
+    const QString dir = qEnvironmentVariable("LOCALAPPDATA") + "/StereoTweaker/StereoAgent";
+    QDir().mkpath(dir);
+    return dir + "/bindings.json";
+}
+
+QVector<StereoAgentBinding> StereoAiWidget::loadBindings() {
+    QVector<StereoAgentBinding> out;
+    QFile f(bindingsFilePath());
+    if (!f.open(QIODevice::ReadOnly)) return out;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isArray()) return out;
+    for (const auto& v : doc.array()) {
+        const QJsonObject o = v.toObject();
+        StereoAgentBinding b{o["trigger"].toString(), o["path"].toString()};
+        if (!b.trigger.isEmpty() && !b.path.isEmpty()) out.append(b);
+    }
+    return out;
+}
+
+void StereoAiWidget::saveBindings(const QVector<StereoAgentBinding>& list) {
+    QJsonArray arr;
+    for (const auto& b : list) {
+        QJsonObject o;
+        o["trigger"] = b.trigger;
+        o["path"] = b.path;
+        arr.append(o);
+    }
+    QFile f(bindingsFilePath());
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
+    }
+}
+
+QString StereoAiWidget::skillsFilePath() {
+    const QString dir = qEnvironmentVariable("LOCALAPPDATA") + "/StereoTweaker/StereoAgent";
+    QDir().mkpath(dir);
+    return dir + "/skills.json";
+}
+
+QVector<StereoAgentSkill> StereoAiWidget::loadSkills() {
+    QVector<StereoAgentSkill> out;
+    QFile f(skillsFilePath());
+    if (f.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        if (doc.isArray()) {
+            for (const auto& v : doc.array()) {
+                const QJsonObject o = v.toObject();
+                StereoAgentSkill sk{o["name"].toString(), o["instruction"].toString(), o.value("enabled").toBool(true)};
+                if (!sk.name.trimmed().isEmpty()) out.append(sk);
+            }
+            return out;
+        }
+    }
+    // Встроенные скиллы по умолчанию
+    out.append({"Анализ окон", "Если передан заголовок окна, кратко объясняй, что в нём происходит, и предлагай полезные действия.", true});
+    out.append({"Краткость", "Отвечай по-русски, чётко и по делу, 1–3 предложения без лишней воды.", true});
+    out.append({"Эксперт Windows 11", "Давай безопасные практические советы по службам, процессам, автозапуску и очистке Windows 11.", true});
+    out.append({"Переводчик", "Если пользователь просит перевести текст, выдавай сразу естественный русский перевод.", true});
+    saveSkills(out);
+    return out;
+}
+
+void StereoAiWidget::saveSkills(const QVector<StereoAgentSkill>& list) {
+    QJsonArray arr;
+    for (const auto& sk : list) {
+        QJsonObject o;
+        o["name"] = sk.name.trimmed();
+        o["instruction"] = sk.instruction.trimmed();
+        o["enabled"] = sk.enabled;
+        arr.append(o);
+    }
+    QFile f(skillsFilePath());
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
+    }
+}
+
+QString StereoAiWidget::activeSkillsPromptSuffix() {
+    QStringList parts;
+    for (const auto& sk : loadSkills()) {
+        if (sk.enabled && !sk.instruction.trimmed().isEmpty()) {
+            parts << ("[" + sk.name + "]: " + sk.instruction);
+        }
+    }
+    return parts.isEmpty() ? QString() : (" Активные скиллы: " + parts.join(" "));
+}
+
+StereoAiWidget& StereoAiWidget::instance() {
+    static StereoAiWidget* w = new StereoAiWidget();
+    return *w;
+}
+
+StereoAiWidget::StereoAiWidget()
+    : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
+    setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_ShowWithoutActivating);
+    m_settings = loadSettings();
+    resize(m_settings.orbSize, m_settings.orbSize);
+
+    auto* lay = new QVBoxLayout(this);
+    lay->setContentsMargins(16, 62, 16, 14);
+    lay->setSpacing(8);
+
+    auto* hdrRow = new QHBoxLayout();
+    m_ctxLbl = new QLabel("Stereo Agent готов", this);
+    m_ctxLbl->setStyleSheet("color:#9fd8ff;font-size:11px;font-weight:600;");
+    m_ctxLbl->setWordWrap(true);
+    auto* closeBtn = new QPushButton("×", this);
+    closeBtn->setFixedSize(26, 26);
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    closeBtn->setToolTip("Свернуть (Esc)");
+    closeBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#cfe9ff;border:none;border-radius:13px;font-size:15px;font-weight:700;}QPushButton:hover{background:rgba(96,205,255,0.3);}");
+    hdrRow->addWidget(m_ctxLbl, 1);
+    hdrRow->addWidget(closeBtn);
+    lay->addLayout(hdrRow);
+
+    m_out = new QTextBrowser(this);
+    m_out->setOpenExternalLinks(true);
+    m_out->setPlaceholderText(
+        "Как пользоваться Stereo Agent:\n\n"
+        "Перетащите этот виджет на нужное окно — я сразу раскроюсь, "
+        "увижу, что в нём открыто, и отвечу по его содержимому.\n\n"
+        "ПКМ по шару — быстрые капсулы с программами.\n"
+        "Esc — свернуть.");
+    m_out->setStyleSheet(
+        "QTextBrowser{background:rgba(255,255,255,0.06);color:#fff;border:1px solid rgba(96,205,255,0.16);border-radius:12px;padding:8px;font-size:13px;}");
+
+    m_input = new QLineEdit(this);
+    m_input->setPlaceholderText("Спросите про это окно или что угодно…");
+    m_input->setStyleSheet(
+        "QLineEdit{background:rgba(255,255,255,0.10);color:#fff;border:1px solid rgba(96,205,255,0.4);border-radius:14px;padding:7px 12px;}");
+
+    auto* row = new QHBoxLayout();
+    auto* micBtn = new QPushButton("🎤", this);
+    micBtn->setFixedSize(36, 36);
+    micBtn->setCursor(Qt::PointingHandCursor);
+    micBtn->setToolTip("Сказать голосом (StereoTalk → Stereo Agent → голосовой ответ)");
+    micBtn->setStyleSheet(
+        "QPushButton{background:rgba(96,205,255,0.22);color:#fff;border:1px solid rgba(96,205,255,0.55);border-radius:18px;font-size:15px;}"
+        "QPushButton:hover{background:rgba(96,205,255,0.45);}");
+    auto* go = new QPushButton("Ответить", this);
+    auto* gg = new QPushButton("Google", this);
+    for (auto* b : {go, gg}) {
+        b->setCursor(Qt::PointingHandCursor);
+        b->setStyleSheet(
+            "QPushButton{background:rgba(96,205,255,0.22);color:#fff;border:none;border-radius:14px;padding:7px 12px;font-weight:600;}"
+            "QPushButton:hover{background:rgba(96,205,255,0.42);}");
+    }
+    row->addWidget(micBtn);
+    row->addWidget(m_input, 1);
+    row->addWidget(go);
+    row->addWidget(gg);
+    lay->addWidget(m_out, 1);
+    lay->addLayout(row);
+    for (auto* w : findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) w->hide();
+
+    connect(closeBtn, &QPushButton::clicked, this, [this]{ expand(false); });
+    connect(micBtn, &QPushButton::clicked, this, [this]{ playCue(true); emit voiceButtonClicked(); });
+    connect(go, &QPushButton::clicked, this, [this]{ ask(); });
+    connect(m_input, &QLineEdit::returnPressed, this, [this]{ ask(); });
+    connect(gg, &QPushButton::clicked, this, [this]{
+        QDesktopServices::openUrl(QUrl("https://www.google.com/search?q=" + QUrl::toPercentEncoding(m_input->text())));
+    });
+
+    m_geoAnim = new QPropertyAnimation(this, "geometry", this);
+    m_geoAnim->setEasingCurve(QEasingCurve::InOutCubic);
+
+    // Независимая 3D-кнопка Play/Pause с плавным векторным переворотом + боковые Prev / Next (60 fps)
+    auto* mediaWin = new MediaFlipWidget(nullptr);
+    mediaWin->onPrev = [this]{
+        keybd_event(VK_MEDIA_PREV_TRACK, 0, 0, 0);
+        keybd_event(VK_MEDIA_PREV_TRACK, 0, KEYEVENTF_KEYUP, 0);
+        playCue(false);
+    };
+    mediaWin->onNext = [this]{
+        keybd_event(VK_MEDIA_NEXT_TRACK, 0, 0, 0);
+        keybd_event(VK_MEDIA_NEXT_TRACK, 0, KEYEVENTF_KEYUP, 0);
+        playCue(false);
+    };
+    mediaWin->onPlayPause = [this]{
+        sendPlayPauseKey();
+        m_flipping = true;
+        m_flipProgress = 0.0;
+        playCue(false);
+    };
+    m_mediaBtnWin = mediaWin;
+
+    // Плавный таймер 60 fps: дыхание орбиты, независимое парение кнопки, 3D-переворот и вылет Prev/Next
+    auto* t = new QTimer(this);
+    connect(t, &QTimer::timeout, this, [this, mediaWin]{
+        m_phase += 0.032;
+        const qreal targetSlide = (m_settings.mediaButtonEnabled && m_mediaActive && m_mediaDelaySec >= 2.5 && isVisible() && !m_expanded) ? 1.0 : 0.0;
+        m_mediaSlide += (targetSlide - m_mediaSlide) * 0.075;
+        m_prevNextSlide += (targetSlide - m_prevNextSlide) * 0.06;
+
+        // 3D-переворот центральной кнопки (гладкое сжатие -> смена иконки -> раскрытие)
+        if (m_flipping) {
+            const qreal prev = m_flipProgress;
+            m_flipProgress += 0.055;
+            if (prev < 0.5 && m_flipProgress >= 0.5) {
+                m_isPlaying = !m_isPlaying;
+            }
+            if (m_flipProgress >= 1.0) {
+                m_flipProgress = 0.0;
+                m_flipping = false;
+            }
+        }
+
+        if (m_mediaSlide > 0.02 && mediaWin) {
+            // независимое мягкое парение рядом с шаром
+            const qreal floatX = 5.0 * qSin(m_phase * 0.9);
+            const qreal floatY = 6.0 * qCos(m_phase * 1.15);
+            const bool rightSide = geometry().center().x() > QGuiApplication::primaryScreen()->availableGeometry().center().x();
+            int baseX = rightSide ? (geometry().left() - 170) : (geometry().right() + 2);
+            int targetX = int(baseX + floatX);
+            int targetY = int(geometry().center().y() - 38 + floatY);
+            mediaWin->move(targetX, targetY);
+            mediaWin->opacityFactor = qBound(0.0, m_mediaSlide, 1.0);
+            mediaWin->sideSlide = qBound(0.0, m_prevNextSlide, 1.0);
+            mediaWin->flipProgress = m_flipProgress;
+            mediaWin->isPlaying = m_isPlaying;
+            mediaWin->phase = m_phase;
+            if (!mediaWin->isVisible()) {
+                mediaWin->show();
+                mediaWin->raise();
+            }
+            mediaWin->update();
+        } else if (mediaWin && mediaWin->isVisible()) {
+            mediaWin->hide();
+        }
+        update();
+    });
+    t->start(16);
+    // Опрос активной музыки (легковесная проверка раз в 0.8 сек)
+    auto* mediaPoll = new QTimer(this);
+    connect(mediaPoll, &QTimer::timeout, this, [this]{ pollMediaState(); });
+    mediaPoll->start(800);
+
+    registerHotkey(m_settings.globalHotkey);
+    updateTrayIcon();
+}
+
+StereoAiWidget::~StereoAiWidget() {
+    registerHotkey(false);
+    hideCapsuleMenu();
+    if (m_mediaBtnWin) { m_mediaBtnWin->deleteLater(); m_mediaBtnWin = nullptr; }
+}
+
+void StereoAiWidget::setMediaPlayingHint(bool playing) {
+    m_mediaActive = playing;
+    if (!playing) m_mediaDelaySec = 0.0;
+}
+
+void StereoAiWidget::sendPlayPauseKey() {
+    keybd_event(VK_MEDIA_PLAY_PAUSE, 0, 0, 0);
+    keybd_event(VK_MEDIA_PLAY_PAUSE, 0, KEYEVENTF_KEYUP, 0);
+}
+
+void StereoAiWidget::pollMediaState() {
+    if (!m_settings.mediaButtonEnabled || !isVisible()) {
+        m_mediaActive = false;
+        m_mediaDelaySec = 0.0;
+        return;
+    }
+    bool foundMedia = false;
+    for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(h)) continue;
+        wchar_t t[256]{};
+        if (GetWindowTextW(h, t, 255) <= 0) continue;
+        QString title = QString::fromWCharArray(t).toLower();
+        if (title.contains("spotify") || title.contains("yandex music") || title.contains("яндекс музыка") ||
+            title.contains("youtube") || title.contains("soundcloud") || title.contains("vlc") ||
+            title.contains("aimp") || title.contains("itunes") || title.contains("apple music") ||
+            title.contains("vk music") || title.contains("медиаплеер") || title.contains("media player") ||
+            title.contains("music") || title.contains("музыка") || title.contains("плеер") ||
+            title.contains("foobar") || title.contains("winamp") || title.contains("deezer") ||
+            title.contains("tidal") || title.contains("zvuk") || title.contains("звук") ||
+            title.contains("vk video") || title.contains("вк видео") || title.contains("rutube") ||
+            title.contains("twitch") || title.contains("netflix") || title.contains("кинопоиск")) {
+            foundMedia = true;
+            break;
+        }
+    }
+    if (foundMedia) {
+        m_mediaActive = true;
+        m_mediaDelaySec = qMin(10.0, m_mediaDelaySec + 0.8);
+    } else {
+        m_mediaActive = false;
+        m_mediaDelaySec = 0.0;
+    }
+}
+
+void StereoAiWidget::updateTrayIcon() {
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
+    if (m_settings.showTrayIcon) {
+        if (!m_tray) {
+            m_tray = new QSystemTrayIcon(makeAgentTrayIcon(0.0), this);
+            m_tray->setToolTip("Stereo Agent — локальный ИИ-помощник");
+            auto* m = new QMenu(this);
+            m->setStyleSheet(
+                "QMenu{background:#121A2C;color:#EAF6FF;border:1px solid rgba(96,205,255,0.45);border-radius:10px;padding:6px;font-size:12.5px;}"
+                "QMenu::item{padding:7px 18px;border-radius:7px;}"
+                "QMenu::item:selected{background:rgba(96,205,255,0.28);color:#FFFFFF;}"
+                "QMenu::separator{height:1px;background:rgba(96,205,255,0.18);margin:4px 8px;}");
+            m->addAction("✨ Показать / скрыть виджет", this, [this]{ toggleWidget(); });
+            m->addAction("💬 Открыть чат", this, [this]{ showWidget(); expand(true); });
+            m->addAction("🎤 Сказать голосом", this, [this]{ showWidget(); expand(true); emit voiceButtonClicked(); });
+            m->addSeparator();
+            m->addAction("⏯ Пауза / Плей (медиа)", this, [this]{ sendPlayPauseKey(); });
+            m->addAction("🔎 Google поиск", this, []{ QDesktopServices::openUrl(QUrl("https://www.google.com")); });
+            m->addSeparator();
+            m->addAction("Скрыть виджет", this, [this]{ hide(); });
+            m_tray->setContextMenu(m);
+            connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
+                if (r == QSystemTrayIcon::Trigger || r == QSystemTrayIcon::DoubleClick) {
+                    toggleWidget();
+                }
+            });
+            // Анимация иконки в трее (~8 кадров/сек, минимальная нагрузка на ЦП)
+            auto* trayAnim = new QTimer(this);
+            trayAnim->setInterval(125);
+            auto frames = std::make_shared<QVector<QIcon>>();
+            for (int f = 0; f < 16; ++f) {
+                frames->append(makeAgentTrayIcon((2.0 * M_PI * f) / 16.0));
+            }
+            auto idx = std::make_shared<int>(0);
+            connect(trayAnim, &QTimer::timeout, this, [this, frames, idx]{
+                if (m_tray && m_tray->isVisible() && !frames->isEmpty()) {
+                    m_tray->setIcon((*frames)[*idx]);
+                    *idx = (*idx + 1) % frames->size();
+                }
+            });
+            trayAnim->start();
+        }
+        m_tray->show();
+    } else if (m_tray) {
+        m_tray->hide();
+    }
+}
+
+void StereoAiWidget::registerHotkey(bool enable) {
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    if (m_hotkeyRegistered) {
+        UnregisterHotKey(hwnd, kHotkeyId);
+        m_hotkeyRegistered = false;
+    }
+    if (enable) {
+        UINT mods = MOD_CONTROL | MOD_ALT;
+        UINT vk = VK_SPACE;
+        switch (m_settings.hotkeyPreset) {
+        case 1: mods = MOD_CONTROL | MOD_SHIFT; vk = VK_SPACE; break;
+        case 2: mods = MOD_ALT; vk = VK_SPACE; break;
+        case 3: mods = MOD_CONTROL | MOD_ALT; vk = 'A'; break;
+        default: break;
+        }
+        if (RegisterHotKey(hwnd, kHotkeyId, mods | MOD_NOREPEAT, vk)) {
+            m_hotkeyRegistered = true;
+            AppLogger::log("Stereo Agent: глобальная горячая клавиша зарегистрирована");
+        }
+    }
+}
+
+bool StereoAiWidget::nativeEvent(const QByteArray&, void* message, qintptr* result) {
+    MSG* msg = static_cast<MSG*>(message);
+    if (msg && msg->message == WM_HOTKEY && msg->wParam == kHotkeyId) {
+        playCue(true);
+        if (!isVisible()) {
+            showWidget();
+            expand(true);
+        } else {
+            expand(!m_expanded);
+        }
+        if (result) *result = 0;
+        return true;
+    }
+    return false;
+}
+
+void StereoAiWidget::applySettings(const StereoAgentSettings& s) {
+    m_settings = s;
+    saveSettings(s);
+    if (!m_expanded) {
+        QRect r = geometry();
+        QPoint c = r.center();
+        QRect nr(0, 0, m_settings.orbSize, m_settings.orbSize);
+        nr.moveCenter(c);
+        setGeometry(nr);
+        m_collapsedRect = nr;
+    }
+    registerHotkey(m_settings.globalHotkey);
+    updateTrayIcon();
+    update();
+}
+
+void StereoAiWidget::playCue(bool startCue) {
+    if (!m_settings.soundCue) return;
+    int style = m_settings.cueStyle;
+    std::thread([startCue, style]() {
+        if (style == 1) {
+            Beep(startCue ? 520 : 380, 90);
+        } else if (style == 2) {
+            Beep(startCue ? 1040 : 720, 45);
+        } else {
+            if (startCue) { Beep(660, 65); Beep(880, 80); }
+            else { Beep(520, 55); }
+        }
+    }).detach();
+}
+
+void StereoAiWidget::triggerTest() {
+    showWidget();
+    playCue(true);
+    if (!m_expanded) expand(true);
+    if (m_settings.ttsEnabled) {
+        StereoTts::instance().speak("Привет! Я Стерео Агент. Готов помочь с любым окном.");
+    }
+}
+
+void StereoAiWidget::submitExternalPrompt(const QString& text) {
+    if (text.trimmed().isEmpty()) return;
+    showWidget();
+    if (!m_expanded) expand(true);
+    m_input->setText(text.trimmed());
+    ask();
+}
+
+void StereoAiWidget::enforceTop() {
+    SetWindowPos(reinterpret_cast<HWND>(winId()), HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void StereoAiWidget::showWidget() {
+    if (!isVisible()) {
+        QRect a = QGuiApplication::primaryScreen()->availableGeometry();
+        int sz = m_settings.orbSize;
+        resize(sz, sz);
+        move(a.right() - sz - 12, a.center().y() - sz / 2);
+        m_collapsedRect = geometry();
+        setWindowOpacity(0);
+        show();
+        playCue(true);
+        auto* f = new QPropertyAnimation(this, "windowOpacity", this);
+        f->setDuration(550);
+        f->setStartValue(0.0);
+        f->setEndValue(1.0);
+        f->setEasingCurve(QEasingCurve::InOutCubic);
+        f->start(QAbstractAnimation::DeleteWhenStopped);
+        AppLogger::log("Stereo Agent: виджет показан");
+    }
+    enforceTop();
+}
+
+void StereoAiWidget::toggleWidget() {
+    if (isVisible()) {
+        hideCapsuleMenu();
+        hide();
+        if (m_mediaBtnWin) m_mediaBtnWin->hide();
+    } else {
+        showWidget();
+    }
+}
+
+void StereoAiWidget::animateTo(const QRect& r, int ms) {
+    m_geoAnim->stop();
+    QEasingCurve ec(ms == 520 ? QEasingCurve::OutBack : QEasingCurve::InOutCubic);
+    ec.setOvershoot(0.65);
+    m_geoAnim->setEasingCurve(ec);
+    m_geoAnim->setDuration(ms);
+    m_geoAnim->setStartValue(geometry());
+    m_geoAnim->setEndValue(r);
+    m_geoAnim->start();
+}
+
+void StereoAiWidget::snapToEdge() {
+    QScreen* s = QGuiApplication::screenAt(geometry().center());
+    if (!s) s = QGuiApplication::primaryScreen();
+    QRect a = s->availableGeometry();
+    int x = (geometry().center().x() < a.center().x()) ? a.left() + 10 : a.right() - width() - 10;
+    int y = qBound(a.top() + 10, geometry().y(), a.bottom() - height() - 10);
+    animateTo(QRect(x, y, width(), height()), 450);
+}
+
+void StereoAiWidget::hideCapsuleMenu() {
+    if (m_capsulePopup) {
+        m_capsulePopup->hide();
+        m_capsulePopup->deleteLater();
+        m_capsulePopup = nullptr;
+    }
+}
+
+void StereoAiWidget::showCapsuleMenu() {
+    if (m_capsulePopup) { hideCapsuleMenu(); return; }
+    QScreen* s = QGuiApplication::screenAt(geometry().center());
+    if (!s) s = QGuiApplication::primaryScreen();
+    const QRect a = s->availableGeometry();
+    const bool openUp = geometry().center().y() > a.center().y();
+
+    QVector<QPair<QString, std::function<void()>>> items = {
+        {"💬 Чат", [this]{ expand(true); }},
+        {"⏯ Пауза / Плей", [this]{ sendPlayPauseKey(); }},
+        {"🔎 Google", [this]{ QDesktopServices::openUrl(QUrl("https://www.google.com")); }},
+        {"🧮 Калькулятор", []{ ShellExecuteW(nullptr, L"open", L"calc.exe", nullptr, nullptr, SW_SHOWNORMAL); }},
+        {"📁 Проводник", []{ ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL); }}
+    };
+    for (const auto& b : loadBindings()) {
+        QString path = b.path;
+        items.append({b.trigger, [path]{
+            if (path.startsWith("http://") || path.startsWith("https://")) QDesktopServices::openUrl(QUrl(path));
+            else QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        }});
+    }
+
+    auto* pop = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+    pop->setAttribute(Qt::WA_TranslucentBackground);
+    m_capsulePopup = pop;
+
+    const int capW = 196;
+    const int capH = 38;
+    const int gap = 8;
+    const int totalH = items.size() * (capH + gap) + gap;
+    int px = qBound(a.left() + 8, geometry().center().x() - capW / 2, a.right() - capW - 8);
+    int py = openUp ? (geometry().top() - totalH - 6) : (geometry().bottom() + 6);
+    py = qBound(a.top() + 8, py, a.bottom() - totalH - 8);
+    pop->setGeometry(px, py, capW, totalH);
+
+    for (int i = 0; i < items.size(); ++i) {
+        auto* btn = new QPushButton(items[i].first, pop);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setStyleSheet(
+            "QPushButton{background:rgba(20,34,62,0.88);color:#EAF6FF;border:1px solid rgba(96,205,255,0.52);"
+            "border-radius:18px;padding:6px 14px;font-size:12.5px;font-weight:600;text-align:left;}"
+            "QPushButton:hover{background:rgba(96,205,255,0.38);color:#FFFFFF;border-color:#FFFFFF;}");
+        int endY = openUp ? (totalH - (i + 1) * (capH + gap)) : (gap + i * (capH + gap));
+        int startY = openUp ? (totalH - capH) : 0;
+        btn->setGeometry(0, startY, capW, capH);
+        auto fn = items[i].second;
+        connect(btn, &QPushButton::clicked, this, [this, fn]{ hideCapsuleMenu(); fn(); });
+        auto* anim = new QPropertyAnimation(btn, "geometry", pop);
+        anim->setDuration(300 + i * 45);
+        anim->setStartValue(QRect(14, startY, capW - 28, capH));
+        anim->setEndValue(QRect(0, endY, capW, capH));
+        anim->setEasingCurve(QEasingCurve::OutBack);
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+    pop->show();
+    playCue(true);
+}
+
+void StereoAiWidget::captureUnder() {
+    m_shot = QPixmap();
+    m_winInfo.clear();
+    HWND self = reinterpret_cast<HWND>(winId());
+    QPoint c = geometry().center();
+    HWND found = nullptr;
+    for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        if (h == self || !IsWindowVisible(h) || IsIconic(h)) continue;
+        if (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) continue;
+        RECT r; GetWindowRect(h, &r);
+        if (c.x() >= r.left && c.x() <= r.right && c.y() >= r.top && c.y() <= r.bottom) {
+            wchar_t t[256] = {}; GetWindowTextW(h, t, 255);
+            if (t[0]) { found = h; break; }
+        }
+    }
+    if (!found) {
+        m_ctxLbl->setText("Вижу: рабочий стол");
+        return;
+    }
+    wchar_t title[256] = {}; GetWindowTextW(found, title, 255);
+    RECT r; GetWindowRect(found, &r);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    if (w > 0 && h > 0) {
+        HDC dc = GetDC(nullptr), mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+        SelectObject(mem, bmp);
+        if (PrintWindow(found, mem, 2))
+            m_shot = QPixmap::fromImage(QImage::fromHBITMAP(bmp).convertToFormat(QImage::Format_RGB32));
+        DeleteObject(bmp); DeleteDC(mem); ReleaseDC(nullptr, dc);
+    }
+    m_winInfo = QString::fromWCharArray(title);
+    m_ctxLbl->setText("Вижу окно: " + m_winInfo.left(70));
+    AppLogger::log("Stereo Agent: окно под виджетом — " + m_winInfo);
+}
+
+void StereoAiWidget::expand(bool on) {
+    hideCapsuleMenu();
+    m_expanded = on;
+    QScreen* scr = QGuiApplication::screenAt(geometry().center());
+    if (!scr) scr = QGuiApplication::primaryScreen();
+    QRect a = scr->availableGeometry();
+    if (on) {
+        m_collapsedRect = QRect(geometry().topLeft(), QSize(m_settings.orbSize, m_settings.orbSize));
+        captureUnder();
+        playCue(true);
+        bool right = m_collapsedRect.center().x() > a.center().x();
+        int x = right ? m_collapsedRect.right() - kChat.width() + 1 : m_collapsedRect.left();
+        x = qBound(a.left() + 8, x, a.right() - kChat.width() - 8);
+        int y = qBound(a.top() + 8, m_collapsedRect.top(), a.bottom() - kChat.height() - 8);
+        animateTo(QRect(x, y, kChat.width(), kChat.height()), 520);
+        QTimer::singleShot(240, this, [this]{
+            if (!m_expanded) return;
+            for (auto* w : findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) w->show();
+            m_input->setFocus();
+        });
+        setWindowFlag(Qt::WindowDoesNotAcceptFocus, false);
+        show();
+        activateWindow();
+        enforceTop();
+    } else {
+        playCue(false);
+        for (auto* w : findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) w->hide();
+        int sz = m_settings.orbSize;
+        animateTo(QRect(m_collapsedRect.topLeft(), QSize(sz, sz)), 440);
+    }
+    update();
+}
+
+void StereoAiWidget::ask() {
+    const QString q = m_input->text().trimmed();
+    if (q.isEmpty()) return;
+    m_input->clear();
+    m_out->append("<p><b style='color:#60CDFF'>Вы:</b> " + q.toHtmlEscaped() + "</p>");
+    AppLogger::log("Stereo Agent вопрос: " + q);
+
+    // Проверка пользовательских привязок файлов
+    const QString qLow = q.toLower();
+    for (const auto& b : loadBindings()) {
+        if (!b.trigger.isEmpty() && qLow.contains(b.trigger.toLower())) {
+            if (b.path.startsWith("http://") || b.path.startsWith("https://"))
+                QDesktopServices::openUrl(QUrl(b.path));
+            else
+                QDesktopServices::openUrl(QUrl::fromLocalFile(b.path));
+            QString msg = "Открываю привязку «" + b.trigger + "».";
+            m_out->append("<p><b style='color:#60CDFF'>Stereo Agent:</b> " + msg.toHtmlEscaped() + "</p>");
+            appendHistory(q, msg, m_winInfo);
+            emit historyChanged();
+            return;
+        }
+    }
+
+    const QString win = m_winInfo;
+    const QString baseSys = m_settings.systemPrompt.trimmed().isEmpty() ? defaultSystemPrompt() : m_settings.systemPrompt;
+    const QString sys = baseSys + activeSkillsPromptSuffix() + (win.isEmpty() ? QString() : (" Пользователь сейчас смотрит на окно: «" + win + "»."));
+    QPointer<StereoAiWidget> self(this);
+    std::thread([self, sys, q, win]{
+        bool u = false;
+        QString ans = AiAssistant::ask(sys, q, &u);
+        if (!self) return;
+        QMetaObject::invokeMethod(self.data(), [self, q, ans, win]() mutable {
+            if (!self) return;
+            if (ans.trimmed().isEmpty()) {
+                ans = "Локальная модель не запущена. Запустите LM Studio или Ollama (вкладка Stereo Agent → Модели) — или нажмите Google.";
+            }
+            self->m_out->append("<p><b style='color:#60CDFF'>Stereo Agent:</b> " + ans.toHtmlEscaped().replace("\n", "<br>") + "</p>");
+            StereoAiWidget::appendHistory(q, ans, win);
+            emit self->historyChanged();
+            AppLogger::log("Stereo Agent ответ: " + ans.left(200));
+            if (self->m_settings.ttsEnabled) StereoTts::instance().speak(ans);
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void StereoAiWidget::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (m_expanded) {
+        p.setBrush(QColor(18, 24, 38, 238));
+        p.setPen(QColor(96, 205, 255, 110));
+        p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 22, 22);
+    }
+    QRectF orb = m_expanded ? QRectF(width() - 78, 6, 70, 52) : QRectF(rect()).adjusted(2, 2, -2, -2);
+    if (m_expanded && m_collapsedRect.center().x() < QGuiApplication::primaryScreen()->availableGeometry().center().x())
+        orb.moveLeft(8);
+    StereoAiOrb::drawOrb(p, orb, m_phase);
+}
+
+void StereoAiOrb::drawOrb(QPainter& p, QRectF box, qreal phase) {
+    const qreal breath = 0.5 + 0.5 * qSin(phase);
+    const qreal swayX = box.width() * 0.045 * qSin(phase * 0.65);
+    const qreal swayY = box.height() * 0.045 * qCos(phase * 0.85);
+    const QPointF c = box.center() + QPointF(swayX, swayY);
+    const qreal R = qMin(box.width() * 0.5, box.height()) * 0.5 * (0.76 + 0.08 * breath);
+    const qreal A = box.width() * 0.44, B = box.height() * 0.36;
+    p.setPen(Qt::NoPen);
+
+    QRadialGradient halo(c, R * 1.9);
+    halo.setColorAt(0.35, QColor(96, 205, 255, int(65 + 75 * breath)));
+    halo.setColorAt(1, QColor(96, 205, 255, 0));
+    p.setBrush(halo);
+    p.drawEllipse(c, R * 1.9, R * 1.9);
+
+    auto lemniscate = [&](qreal t, qreal& z) {
+        z = qSin(t);
+        return c + QPointF(A * qCos(t), B * qSin(t) * qCos(t) * 2.0);
+    };
+    auto drawTrail = [&](bool front) {
+        const int N = 52;
+        for (int i = 0; i < N; ++i) {
+            qreal t = phase * 1.35 - i * 0.065, z;
+            QPointF pt = lemniscate(t, z);
+            if ((z >= 0) != front) continue;
+            qreal k = 1.0 - qreal(i) / N;
+            QColor col(165, 232, 255, int(235 * k * (0.5 + 0.5 * (z * 0.5 + 0.5))));
+            p.setBrush(col);
+            qreal r = (1.4 + 3.0 * k) * (0.8 + 0.32 * z);
+            p.drawEllipse(pt, r, r);
+        }
+    };
+    drawTrail(false);
+
+    QRadialGradient g(c + QPointF(-R * 0.35, -R * 0.4), R * 1.55);
+    g.setColorAt(0, QColor(185, 235, 255));
+    g.setColorAt(0.35, QColor(65, 145, 245));
+    g.setColorAt(1, QColor(8, 22, 74));
+    p.setBrush(g);
+    p.drawEllipse(c, R, R);
+
+    QRadialGradient rim(c, R);
+    rim.setColorAt(0.76, QColor(0, 0, 0, 0));
+    rim.setColorAt(1, QColor(150, 225, 255, 135));
+    p.setBrush(rim);
+    p.drawEllipse(c, R, R);
+
+    QRadialGradient spec(c + QPointF(-R * 0.36, -R * 0.42), R * 0.36);
+    spec.setColorAt(0, QColor(255, 255, 255, 235));
+    spec.setColorAt(1, QColor(255, 255, 255, 0));
+    p.setBrush(spec);
+    p.drawEllipse(c + QPointF(-R * 0.36, -R * 0.42), R * 0.36, R * 0.28);
+
+    drawTrail(true);
+}
+
+StereoAiOrb::StereoAiOrb(QWidget* parent, int sizePx) : QWidget(parent) {
+    setFixedSize(sizePx, int(sizePx * 0.72));
+    auto* t = new QTimer(this);
+    connect(t, &QTimer::timeout, this, [this]{ m_phase += 0.032; update(); });
+    t->start(16);
+}
+
+void StereoAiOrb::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    drawOrb(p, QRectF(rect()).adjusted(8, 4, -8, -4), m_phase);
+}
+
+void StereoAiWidget::mousePressEvent(QMouseEvent* e) {
+    if (e->button() == Qt::RightButton) {
+        showCapsuleMenu();
+        return;
+    }
+    hideCapsuleMenu();
+    m_dragging = true;
+    m_moved = false;
+    m_dragOff = e->globalPosition().toPoint() - frameGeometry().topLeft();
+}
+
+void StereoAiWidget::mouseMoveEvent(QMouseEvent* e) {
+    if (!m_dragging) return;
+    QPoint np = e->globalPosition().toPoint() - m_dragOff;
+    if ((np - pos()).manhattanLength() > 4) m_moved = true;
+    if (m_moved) {
+        m_geoAnim->stop();
+        move(np);
+    }
+}
+
+void StereoAiWidget::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::RightButton) return;
+    m_dragging = false;
+    if (m_moved) {
+        captureUnder();
+        if (m_expanded) return;
+        if (m_settings.autoExpandOnDrop && !m_winInfo.isEmpty()) expand(true);
+        else snapToEdge();
+    } else {
+        expand(!m_expanded);
+    }
+}
+
+void StereoAiWidget::keyPressEvent(QKeyEvent* e) {
+    if (e->key() == Qt::Key_Escape && m_settings.escCloses) {
+        hideCapsuleMenu();
+        if (m_expanded) expand(false);
+        else hide();
+        return;
+    }
+    QWidget::keyPressEvent(e);
+}

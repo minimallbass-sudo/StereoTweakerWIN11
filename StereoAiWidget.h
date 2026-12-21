@@ -1,0 +1,137 @@
+#pragma once
+#include <QWidget>
+#include <QPixmap>
+#include <QRectF>
+#include <QJsonArray>
+#include <QVector>
+
+class QLineEdit;
+class QTextBrowser;
+class QPropertyAnimation;
+class QLabel;
+class QSystemTrayIcon;
+class QPushButton;
+
+struct StereoAgentBinding {
+    QString trigger;
+    QString path;
+};
+
+struct StereoAgentSkill {
+    QString name;
+    QString instruction;
+    bool enabled = true;
+};
+
+struct StereoAgentSettings {
+    bool autoExpandOnDrop = true;
+    bool soundCue = true;
+    int cueStyle = 0;           // 0=колокольчик, 1=мягкий импульс, 2=высокий пинг
+    bool escCloses = true;
+    bool globalHotkey = true;
+    int hotkeyPreset = 0;       // 0=Ctrl+Alt+Space, 1=Ctrl+Shift+Space, 2=Alt+Space, 3=Ctrl+Alt+A
+    int orbSize = 116;          // 96, 116, 136
+    bool ttsEnabled = true;
+    int ttsRate = 0;            // -10..+10
+    bool showTrayIcon = true;
+    bool mediaButtonEnabled = true;
+    QString micDevice;
+    QString systemPrompt;
+};
+
+// Живой синий 3D-значок Stereo Agent (дыхание, покачивание, летающая горизонтальная «S»-бесконечность)
+class StereoAiOrb : public QWidget {
+public:
+    explicit StereoAiOrb(QWidget* parent = nullptr, int sizePx = 112);
+    static void drawOrb(class QPainter& p, QRectF box, qreal phase);
+protected:
+    void paintEvent(QPaintEvent*) override;
+private:
+    qreal m_phase = 0;
+};
+
+// Плавающий виджет Stereo Agent:
+// - крупный живой 3D-шар с орбитой-бесконечностью (60 fps)
+// - при перетаскивании на окно сразу захватывает контекст и раскрывается в чат
+// - при воспроизведении музыки через ~2.5 сек плавно выезжает 3D-кнопка паузы/плей
+// - по правому клику вверх или вниз вылетают полупрозрачные капсулы быстрого запуска
+class StereoAiWidget : public QWidget {
+    Q_OBJECT
+public:
+    static StereoAiWidget& instance();
+    void showWidget();
+    void toggleWidget();
+    void applySettings(const StereoAgentSettings& s);
+    void playCue(bool startCue = true);
+    void triggerTest();
+    void submitExternalPrompt(const QString& text);
+    void setMediaPlayingHint(bool playing);
+    void sendPlayPauseKey();
+
+    static StereoAgentSettings loadSettings();
+    static void saveSettings(const StereoAgentSettings& s);
+
+    static QString historyFilePath();
+    static QJsonArray loadHistory();
+    static void appendHistory(const QString& question, const QString& answer, const QString& windowTitle);
+    static void clearHistory();
+
+    static QString bindingsFilePath();
+    static QVector<StereoAgentBinding> loadBindings();
+    static void saveBindings(const QVector<StereoAgentBinding>& list);
+
+    static QString skillsFilePath();
+    static QVector<StereoAgentSkill> loadSkills();
+    static void saveSkills(const QVector<StereoAgentSkill>& list);
+    static QString activeSkillsPromptSuffix();
+
+signals:
+    void historyChanged();
+    void voiceButtonClicked();
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
+    bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
+
+private:
+    StereoAiWidget();
+    ~StereoAiWidget() override;
+    void expand(bool on);
+    void snapToEdge();
+    void animateTo(const QRect& r, int ms = 420);
+    void captureUnder();
+    void ask();
+    void enforceTop();
+    void registerHotkey(bool enable);
+    void updateTrayIcon();
+    void showCapsuleMenu();
+    void hideCapsuleMenu();
+    void pollMediaState();
+
+    bool m_expanded = false, m_dragging = false, m_moved = false;
+    bool m_hotkeyRegistered = false;
+    bool m_mediaActive = false;
+    bool m_isPlaying = true;
+    qreal m_mediaDelaySec = 0.0;
+    qreal m_mediaSlide = 0.0;
+    qreal m_flipProgress = 0.0; // 0..1 плавный 3D-переворот Play <-> Pause
+    bool m_flipping = false;
+    qreal m_prevNextSlide = 0.0;
+    QPoint m_dragOff;
+    QRect m_collapsedRect;
+    QPixmap m_shot;
+    QString m_winInfo;
+    StereoAgentSettings m_settings;
+    QLineEdit* m_input = nullptr;
+    QTextBrowser* m_out = nullptr;
+    QLabel* m_ctxLbl = nullptr;
+    QPropertyAnimation* m_geoAnim = nullptr;
+    QSystemTrayIcon* m_tray = nullptr;
+    QWidget* m_capsulePopup = nullptr;
+    QWidget* m_mediaBtnWin = nullptr;
+    qreal m_phase = 0;
+};

@@ -1,0 +1,159 @@
+cmake_minimum_required(VERSION 3.21)
+project(Win11Tweaker VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+
+set(SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+
+qt_add_executable(Win11Tweaker
+    WIN32
+    "${SRC_DIR}/main.cpp"
+    "${SRC_DIR}/WinVersionInfo.h"
+    "${SRC_DIR}/WinVersionInfo.cpp"
+    "${SRC_DIR}/Win11Backdrop.h"
+    "${SRC_DIR}/SystemTweaks.h"
+    "${SRC_DIR}/SystemTweaks.cpp"
+    "${SRC_DIR}/LogonImageTweaker.h"
+    "${SRC_DIR}/LogonImageTweaker.cpp"
+    "${SRC_DIR}/ContextMenuEditor.h"
+    "${SRC_DIR}/ContextMenuEditor.cpp"
+    "${SRC_DIR}/ContextMenuPresets.h"
+    "${SRC_DIR}/ContextMenuPresets.cpp"
+    "${SRC_DIR}/ContextMenuPreviewWidget.h"
+    "${SRC_DIR}/ContextMenuPreviewWidget.cpp"
+    "${SRC_DIR}/ContextMenuSandboxWidget.h"
+    "${SRC_DIR}/ContextMenuSandboxWidget.cpp"
+    "${SRC_DIR}/BuiltinAppsManager.h"
+    "${SRC_DIR}/BuiltinAppsManager.cpp"
+    "${SRC_DIR}/UpdatesManager.h"
+    "${SRC_DIR}/UpdatesManager.cpp"
+    "${SRC_DIR}/RecommendedSoftware.h"
+    "${SRC_DIR}/RecommendedSoftware.cpp"
+    "${SRC_DIR}/AppUninstaller.h"
+    "${SRC_DIR}/AppUninstaller.cpp"
+    "${SRC_DIR}/AppCatalogView.h"
+    "${SRC_DIR}/AppCatalogView.cpp"
+    "${SRC_DIR}/StartupManager.h"
+    "${SRC_DIR}/StartupManager.cpp"
+    "${SRC_DIR}/ServicesManager.h"
+    "${SRC_DIR}/ServicesManager.cpp"
+    "${SRC_DIR}/SystemCleaner.h"
+    "${SRC_DIR}/SystemCleaner.cpp"
+    "${SRC_DIR}/ProcessManager.h"
+    "${SRC_DIR}/ProcessManager.cpp"
+    "${SRC_DIR}/ResourceWaveGraphWidget.h"
+    "${SRC_DIR}/ResourceWaveGraphWidget.cpp"
+    "${SRC_DIR}/AiAssistant.h"
+    "${SRC_DIR}/AiAssistant.cpp"
+    "${SRC_DIR}/StereoTts.h"
+    "${SRC_DIR}/StereoTts.cpp"
+    "${SRC_DIR}/StereoAiWidget.h"
+    "${SRC_DIR}/StereoAiWidget.cpp"
+    "${SRC_DIR}/CleanupOrbWidget.h"
+    "${SRC_DIR}/CleanupOrbWidget.cpp"
+    "${SRC_DIR}/AppLogger.h"
+    "${SRC_DIR}/AppLogger.cpp"
+    "${SRC_DIR}/SelectionTranslator.h"
+    "${SRC_DIR}/SelectionTranslator.cpp"
+    "${SRC_DIR}/PillExpandButton.h"
+    "${SRC_DIR}/PillExpandButton.cpp"
+    "${SRC_DIR}/StereoTalkEngine.h"
+    "${SRC_DIR}/StereoTalkEngine.cpp"
+    "${SRC_DIR}/StereoTalkWidget.h"
+    "${SRC_DIR}/StereoTalkWidget.cpp"
+    "${SRC_DIR}/WindhawkBridge.h"
+    "${SRC_DIR}/WindhawkBridge.cpp"
+    "${SRC_DIR}/WindhawkSourceParser.h"
+    "${SRC_DIR}/WindhawkSourceParser.cpp"
+    "${SRC_DIR}/WindhawkModSandboxWidget.h"
+    "${SRC_DIR}/WindhawkModSandboxWidget.cpp"
+    "${SRC_DIR}/NativeModEngine.h"
+    "${SRC_DIR}/NativeModEngine.cpp"
+    "${SRC_DIR}/MainWindow.h"
+    "${SRC_DIR}/MainWindow.cpp"
+    "${SRC_DIR}/app.manifest"
+)
+
+if(MINGW)
+    set(MANIFEST_RC "${CMAKE_CURRENT_BINARY_DIR}/app_manifest.rc")
+    file(WRITE "${MANIFEST_RC}" "1 24 \"${SRC_DIR}/app.manifest\"\nIDI_ICON1 ICON \"${SRC_DIR}/assets/app.ico\"\n")
+    target_sources(Win11Tweaker PRIVATE "${MANIFEST_RC}")
+endif()
+
+if(EXISTS "${SRC_DIR}/assets/app.ico")
+    file(COPY "${SRC_DIR}/assets/app.ico" "${SRC_DIR}/assets/app.png"
+         DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/assets")
+endif()
+
+target_link_libraries(Win11Tweaker PRIVATE
+    Qt6::Widgets
+    dwmapi
+    advapi32
+    shell32
+    shlwapi
+    user32
+    psapi
+    dxgi
+    dnsapi
+    winhttp
+    winmm
+)
+
+set_target_properties(Win11Tweaker PROPERTIES OUTPUT_NAME "StereoTweakerWin11")
+
+set(MODS_OUTPUT_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/mods")
+if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(MODS_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/mods")
+endif()
+
+add_library(ModTaskbarScrollVolume SHARED
+    "${SRC_DIR}/mods/ModTaskbarScrollVolume.cpp"
+)
+set_target_properties(ModTaskbarScrollVolume PROPERTIES
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${MODS_OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${MODS_OUTPUT_DIR}"
+)
+target_link_libraries(ModTaskbarScrollVolume PRIVATE user32 winmm)
+
+# Футуристичный установщик StereoTipLab (StereoTweakerSetup.exe)
+qt_add_executable(StereoTweakerSetup
+    WIN32
+    "${SRC_DIR}/installer/StereoTweakerSetup.cpp"
+    "${SRC_DIR}/PillExpandButton.h"
+    "${SRC_DIR}/PillExpandButton.cpp"
+    "${SRC_DIR}/ResourceWaveGraphWidget.h"
+    "${SRC_DIR}/ResourceWaveGraphWidget.cpp"
+    "${SRC_DIR}/StereoTalkEngine.h"
+    "${SRC_DIR}/StereoTalkEngine.cpp"
+    "${SRC_DIR}/AiAssistant.h"
+    "${SRC_DIR}/AiAssistant.cpp"
+    "${SRC_DIR}/ProcessManager.h"
+    "${SRC_DIR}/ProcessManager.cpp"
+    "${SRC_DIR}/SystemCleaner.h"
+    "${SRC_DIR}/SystemCleaner.cpp"
+    "${SRC_DIR}/WinVersionInfo.h"
+    "${SRC_DIR}/WinVersionInfo.cpp"
+)
+if(MINGW)
+    target_sources(StereoTweakerSetup PRIVATE "${MANIFEST_RC}")
+endif()
+target_include_directories(StereoTweakerSetup PRIVATE "${SRC_DIR}")
+target_link_libraries(StereoTweakerSetup PRIVATE
+    Qt6::Widgets
+    dwmapi
+    shell32
+    ole32
+    uuid
+    winmm
+    winhttp
+    psapi
+    dxgi
+    advapi32
+    user32
+    dnsapi
+)

@@ -1,0 +1,80 @@
+#pragma once
+#include <QString>
+#include <QVector>
+
+struct ModSettingField {
+    QString key;          // внутренний ключ настройки
+    QString labelRu;      // название параметра на русском языке
+    QString hintRu;       // расшифровка: за что отвечает и что меняет (на русском)
+    QString type;         // "bool", "int", "string", "choice"
+    QString value;        // текущее значение (для "choice" хранит вариант из choices)
+    int minInt = 0;       // минимум для "int"
+    int maxInt = 100;     // максимум для "int"
+    QStringList choices;  // список вариантов выбора
+};
+
+struct RecommendedModPack {
+    QString id;           // "liquid_glass", "dock_pro", "perf", "usability", "visual", "balanced"
+    QString titleRu;      // название профиля
+    QString descriptionRu;// пояснение, какие моды включаются и зачем
+    QStringList modIds;   // список ID рекомендуемых модов
+    bool isCustomProfile = false;
+};
+
+struct SystemModItem {
+    QString id;
+    QString title;
+    QString description;
+    QString purposeRu;
+    QString category;
+    QString targetProcess;
+    QString sourceBadge;
+    QString windhawkModId;
+    bool isWindhawkMod = false;
+    bool isCustom = false;
+    bool isEnabled = false;
+    bool isFavorite = false;
+    bool hasPreview = false;
+    QVector<ModSettingField> detailedSettings;
+};
+
+class WindhawkBridge {
+public:
+    static bool isWindhawkInstalled();
+    static bool isWindhawkRunning();
+    static QString windhawkExecutablePath();
+    static QString windhawkDownloadUrl();
+    static bool launchWindhawk(QString* errorOut = nullptr);
+    static bool stopWindhawk(QString* errorOut = nullptr);
+    static bool openModInWindhawk(const QString& modId, QString* messageOut = nullptr);
+    static bool openModSourceFile(const QString& modId, QString* errorOut = nullptr);
+    static bool openModsSourceFolder(QString* errorOut = nullptr);
+    static QString resolveEffectiveModId(const SystemModItem& mod);
+
+    static QString donateUrl();
+static bool addDefenderExclusionPath(const QString& targetPath, QString* messageOut = nullptr);
+static QStringList defenderExclusionPaths();
+
+    static void setDonateUrl(const QString& url);
+
+    static QVector<RecommendedModPack> recommendedPacks();
+    static int applyRecommendedPack(const QString& packId, bool exclusiveInCatalog, QString* summaryOut = nullptr);
+    static QVector<RecommendedModPack> loadCustomProfiles();
+    static bool saveCurrentAsCustomProfile(const QString& titleRu, const QVector<SystemModItem>& currentMods, QString* summaryOut = nullptr);
+    static bool deleteCustomProfile(const QString& profileId);
+    static QString exportCustomProfilesJsonPath(QString* errorOut = nullptr);
+    static int disableAllMods(QString* summaryOut = nullptr);
+    static int restoreLastEnabledMods(QString* summaryOut = nullptr);
+    static QStringList lastEnabledModIds();
+    static bool addCustomMod(const SystemModItem& mod, QString* errorOut = nullptr);
+    static bool importModFromFile(const QString& filePath, SystemModItem* outMod = nullptr, QString* errorOut = nullptr);
+    static bool removeCustomMod(const QString& modId, bool alsoRemoveFromRegistry, QString* errorOut = nullptr);
+
+    static QStringList categories();
+    static QVector<SystemModItem> loadMods();
+    static bool setModEnabled(SystemModItem& mod, bool enable, QString* errorOut = nullptr);
+    static bool setModFieldValue(SystemModItem& mod, const QString& fieldKey, const QString& newValue, QString* errorOut = nullptr);
+    static bool setModFullState(SystemModItem& mod, bool enabled, QString* errorOut = nullptr);
+    static bool saveAndApplyMod(SystemModItem& mod, bool restartExplorerIfNeeded = false, QString* messageOut = nullptr);
+    static void setModFavorite(SystemModItem& mod, bool favorite);
+};

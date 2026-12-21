@@ -1,0 +1,12 @@
+build/
+cmake-build-*/
+*.obj
+*.o
+*.pdb
+*.log
+*.user
+*.tmp
+.vs/
+.vscode/
+api/token
+*.env
