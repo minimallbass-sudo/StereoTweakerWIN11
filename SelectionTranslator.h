@@ -82,9 +82,11 @@ private:
     bool m_hovered = false;
     bool m_thinking = false;
     qreal m_spinAngle = 0.0;
+    qreal m_idlePhase = 0.0;
     qreal m_visualOpacity = 1.0;
     QPropertyAnimation* m_opacityAnim = nullptr;
     QTimer* m_spinTimer = nullptr;
+    QTimer* m_idleTimer = nullptr;
     QTimer* m_autoHideTimer = nullptr;
 };
 

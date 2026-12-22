@@ -45,8 +45,12 @@ void CleanupOrbWidget::setCategories(const QVector<CleanupCategory>& cats) {
 }
 
 void CleanupOrbWidget::setSpinning(bool on) {
+    if (m_spinning && !on) {
+        // Очистка завершилась — капсулы вылетают обратно из центрального шара чистыми!
+        m_cleanedGlow = 1.0;
+    }
     m_spinning = on;
-    m_targetSpin = on ? 0.085 : 0.0022;
+    m_targetSpin = on ? 0.095 : 0.0022;
 }
 
 void CleanupOrbWidget::setRamUsage(int percent, double usedGb, double totalGb) {
@@ -81,6 +85,14 @@ void CleanupOrbWidget::tick() {
     // плавное ускорение / замедление вращения
     m_spinSpeed += (m_targetSpin - m_spinSpeed) * (m_spinning ? 0.08 : 0.04);
     m_orbitAngle += m_spinSpeed;
+
+    // плавное затягивание выбранных капсул внутрь шара при очистке и обратный вылет после
+    const qreal targetSuck = m_spinning ? 1.0 : 0.0;
+    m_suckProgress += (targetSuck - m_suckProgress) * (m_spinning ? 0.055 : 0.065);
+    if (m_suckProgress < 0.002 && !m_spinning) m_suckProgress = 0.0;
+    if (m_cleanedGlow > 0.0 && !m_spinning) {
+        m_cleanedGlow = qMax(0.0, m_cleanedGlow - 0.0045);
+    }
 
     m_centerHover += ((m_hoverCenter ? 1.0 : 0.0) - m_centerHover) * 0.12;
     for (int i = 0; i < m_bubbles.size(); ++i) {
@@ -155,26 +167,38 @@ void CleanupOrbWidget::paintEvent(QPaintEvent*) {
     // рисуем летающие капсулы-пузыри (сначала не-hovered, потом hovered сверху)
     auto drawBubble = [&](int i) {
         auto& b = m_bubbles[i];
-        const qreal ang = b.baseAngle + m_orbitAngle;
-        const qreal floatY = 5.5 * qSin(m_pulse * 0.9 + b.baseAngle * 2.0);
-        QPointF pos(center.x() + rx * b.radiusFactor * qCos(ang),
-                    center.y() + ry * b.radiusFactor * qSin(ang) + floatY);
+        // Выбранные капсулы залетают по спирали внутрь центрального шара и потом вылетают обратно чистыми!
+        const qreal suck = b.selected ? m_suckProgress : 0.0;
+        const qreal spiralSwirl = suck * 2.4;
+        const qreal radScale = 1.0 - suck * 0.96;
+        const qreal ang = b.baseAngle + m_orbitAngle + spiralSwirl;
+        const qreal floatY = (1.0 - suck) * 5.5 * qSin(m_pulse * 0.9 + b.baseAngle * 2.0);
+        QPointF pos(center.x() + rx * b.radiusFactor * radScale * qCos(ang),
+                    center.y() + ry * b.radiusFactor * radScale * qSin(ang) + floatY);
 
-        const qreal sizeW = 148.0 + 78.0 * b.hoverAnim;
-        const qreal sizeH = 44.0 + 28.0 * b.hoverAnim;
+        const qreal bubbleScale = qMax(0.18, 1.0 - suck * 0.78);
+        const qreal sizeW = (148.0 + 78.0 * b.hoverAnim) * bubbleScale;
+        const qreal sizeH = (44.0 + 28.0 * b.hoverAnim) * bubbleScale;
         QRectF r(pos.x() - sizeW * 0.5, pos.y() - sizeH * 0.5, sizeW, sizeH);
-        // удерживаем в границах виджета
-        if (r.left() < 8) r.moveLeft(8);
-        if (r.right() > width() - 8) r.moveRight(width() - 8);
-        if (r.top() < 8) r.moveTop(8);
-        if (r.bottom() > height() - 8) r.moveBottom(height() - 8);
+        if (suck < 0.08) {
+            if (r.left() < 8) r.moveLeft(8);
+            if (r.right() > width() - 8) r.moveRight(width() - 8);
+            if (r.top() < 8) r.moveTop(8);
+            if (r.bottom() > height() - 8) r.moveBottom(height() - 8);
+        }
         b.lastRect = r;
+        if (suck > 0.92) return; // полностью внутри шара
 
-        // цвет капсулы зависит от её наполненности + мягкое мигание если выбрана
+        p.save();
+        p.setOpacity(qBound(0.0, 1.0 - (suck > 0.65 ? (suck - 0.65) / 0.30 : 0.0), 1.0));
+
+        // цвет капсулы зависит от её наполненности + изумрудное сияние «чистой» капсулы после вылета
         const qreal fillRatio = qBound(0.06, qSqrt(double(qMax<qint64>(0, b.bytes)) / double(maxBytes)), 1.0);
         const qreal blink = b.selected ? (0.72 + 0.28 * qSin(m_pulse * 2.2 + b.baseAngle * 3.0)) : 0.0;
         QColor baseCol;
-        if (fillRatio >= 0.72) baseCol = QColor(255, 110, 125);       // много мусора — коралловый
+        if (b.selected && m_cleanedGlow > 0.15) {
+            baseCol = QColor(62, 232, 152); // чистая изумрудная капсула вылетает из шара!
+        } else if (fillRatio >= 0.72) baseCol = QColor(255, 110, 125);       // много мусора — коралловый
         else if (fillRatio >= 0.40) baseCol = QColor(252, 205, 65);   // средне — янтарный
         else baseCol = QColor(96, 205, 255);                          // мало — голубой
 
@@ -221,6 +245,7 @@ void CleanupOrbWidget::paintEvent(QPaintEvent*) {
             sub = fmtBytesShort(b.bytes) + " — " + p.fontMetrics().elidedText(b.desc, Qt::ElideRight, int(szR.width()) - 60);
         }
         p.drawText(szR, Qt::AlignLeft | Qt::AlignVCenter, sub);
+        p.restore();
     };
 
     for (int i = 0; i < m_bubbles.size(); ++i) {

@@ -43,6 +43,14 @@ void StereoTts::setActiveEngine(int engine) {
     QSettings().setValue("StereoTts/Engine", qBound(0, engine, 3));
 }
 
+int StereoTts::sapiPreset() {
+    return qBound(0, QSettings().value("StereoTts/SapiPreset", 0).toInt(), 3);
+}
+
+void StereoTts::setSapiPreset(int preset) {
+    QSettings().setValue("StereoTts/SapiPreset", qBound(0, preset, 3));
+}
+
 QString StereoTts::edgeVoice() {
     return QSettings().value("StereoTts/EdgeVoice", "ru-RU-SvetlanaNeural").toString();
 }
@@ -259,14 +267,39 @@ void StereoTts::speak(const QString& text) {
 
 void StereoTts::speakSapi(const QString& text) {
     QString t = text;
-    t.replace("'", "''");
+    t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "''");
     const int rate = QSettings().value("StereoTts/Rate", 0).toInt();
+    const int preset = sapiPreset();
+
+    QString voicePick =
+        "$ru=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.Name -eq 'ru-RU'};"
+        "if($ru){$s.SelectVoice(($ru|select -First 1).VoiceInfo.Name)};";
+    if (preset == 1) {
+        // Стандартный мужской (Pavel / Male)
+        voicePick =
+            "$ru=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.Name -eq 'ru-RU'};"
+            "$m=$ru|?{$_.VoiceInfo.Gender -eq 'Male' -or $_.VoiceInfo.Name -match 'Pavel'}|select -First 1;"
+            "if($m){$s.SelectVoice($m.VoiceInfo.Name)}elseif($ru){$s.SelectVoice(($ru|select -First 1).VoiceInfo.Name)};";
+    }
+
+    QString speakCmd;
+    if (preset == 2) {
+        // Робот-Дроид: низкий металлический тембр через SSML
+        const QString ssml = QString("<speak version='1.0' xml:lang='ru-RU'><prosody pitch='-22%' rate='-10%'>%1</prosody></speak>").arg(t);
+        speakCmd = QString("$s.SpeakSsml('%1')").arg(ssml);
+    } else if (preset == 3) {
+        // Кибер-Ассистент: высокий быстрый синтетический тон через SSML
+        const QString ssml = QString("<speak version='1.0' xml:lang='ru-RU'><prosody pitch='+18%' rate='+15%'>%1</prosody></speak>").arg(t);
+        speakCmd = QString("$s.SpeakSsml('%1')").arg(ssml);
+    } else {
+        speakCmd = QString("$s.Speak('%1')").arg(t);
+    }
+
     const QString script = QString(
         "Add-Type -AssemblyName System.Speech;"
         "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
-        "$ru=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.Name -eq 'ru-RU'}|select -First 1;"
-        "if($ru){$s.SelectVoice($ru.VoiceInfo.Name)};"
-        "$s.Rate=%1;$s.Speak('%2')").arg(rate).arg(t);
+        "%1"
+        "$s.Rate=%2;%3").arg(voicePick).arg(rate).arg(speakCmd);
     m_proc = new QProcess(this);
     connect(m_proc, &QProcess::finished, m_proc, &QObject::deleteLater);
     connect(m_proc, &QProcess::finished, this, [this]{ m_proc = nullptr; });

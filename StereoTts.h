@@ -32,6 +32,8 @@ public:
 
     static int activeEngine();
     static void setActiveEngine(int engine);
+    static int sapiPreset(); // 0=Женский (Irina), 1=Мужской (Pavel), 2=Робот-Дроид, 3=Кибер-Ассистент
+    static void setSapiPreset(int preset);
     static QString edgeVoice();
     static void setEdgeVoice(const QString& voice);
     static QString cloneServerUrl();

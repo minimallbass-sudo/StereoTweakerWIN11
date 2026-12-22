@@ -42,6 +42,18 @@ public:
     static QString customModelName();
     static void setCustomModelName(const QString& model);
 
+    // Режим работы ИИ:
+    //  0 = Облачные / Бесплатные API (из коробки, локальная LLM отключена)
+    //  1 = Только локальная LLM (Ollama / LM Studio / llama-server)
+    //  2 = Гибридный (локальная LLM, при недоступности — облачный / бесплатный API)
+    enum AiMode {
+        ModeCloudFree = 0,
+        ModeLocalOnly = 1,
+        ModeHybrid = 2
+    };
+    static int aiMode();
+    static void setAiMode(int mode);
+
     // Облачный / партнёрский / онлайн резерв (AI/ML API, VseGPT, GPTunneL, Novita AI, OpenRouter :free, Groq, Gemini)
     static QString cloudEndpointUrl();
     static void setCloudEndpointUrl(const QString& url);

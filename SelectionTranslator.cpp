@@ -334,16 +334,25 @@ TranslatorBadgeWidget::TranslatorBadgeWidget(QWidget* parent)
     setAttribute(Qt::WA_ShowWithoutActivating);
     setCursor(Qt::PointingHandCursor);
     setToolTip("Перевести текст (ПКМ — настройки / выключить)");
-    setFixedSize(40, 40);
+    // Просторный холст 58×58 вокруг круга 44×44 — чтобы свечение и обводка никогда не обрезались
+    setFixedSize(58, 58);
 
     m_opacityAnim = new QPropertyAnimation(this, "visualOpacity", this);
-    m_opacityAnim->setDuration(150);
-    m_opacityAnim->setEasingCurve(QEasingCurve::OutCubic);
+    m_opacityAnim->setDuration(190);
+    m_opacityAnim->setEasingCurve(QEasingCurve::OutBack);
 
     m_autoHideTimer = new QTimer(this);
     m_autoHideTimer->setSingleShot(true);
     m_autoHideTimer->setInterval(10000);
     connect(m_autoHideTimer, &QTimer::timeout, this, &TranslatorBadgeWidget::fadeOutAndHide);
+
+    m_idleTimer = new QTimer(this);
+    m_idleTimer->setInterval(24); // ~42 FPS плавное дыхание и орбитальный блик
+    connect(m_idleTimer, &QTimer::timeout, this, [this]() {
+        if (!isVisible()) { m_idleTimer->stop(); return; }
+        m_idlePhase += 0.09;
+        update();
+    });
 
     m_spinTimer = new QTimer(this);
     m_spinTimer->setInterval(16); // ~60 FPS вращение при клике
@@ -372,21 +381,22 @@ void TranslatorBadgeWidget::showAtCursor(const QPoint& globalPos, bool oppositeT
     QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
 
     QPoint pos;
+    const int pad = 7; // внутренний отступ холста вокруг круга 44×44
     if (oppositeToContextMenu) {
-        // Стрелка курсора — центр: меню в одну сторону, иконка плотно в противоположную
+        // Стрелка курсора — центр: меню в одну сторону, край круга переводчика в 2 px с другой стороны
         QPoint opp = contextMenuOppositeDir(globalPos, avail);
-        const int gap = 4;
-        int x = (opp.x() < 0) ? (globalPos.x() - width() - gap) : (globalPos.x() + gap);
-        int y = (opp.y() < 0) ? (globalPos.y() - height() - gap) : (globalPos.y() + gap);
+        const int gap = 2;
+        int x = (opp.x() < 0) ? (globalPos.x() - width() + pad - gap) : (globalPos.x() - pad + gap);
+        int y = (opp.y() < 0) ? (globalPos.y() - height() + pad - gap) : (globalPos.y() - pad + gap);
         pos = QPoint(x, y);
     } else {
-        pos = globalPos + QPoint(8, -height() - 4);
-        if (pos.y() < avail.top() + 8) pos.setY(globalPos.y() + 8);
+        pos = globalPos + QPoint(4 - pad, -height() + pad - 2);
+        if (pos.y() < avail.top() + 4) pos.setY(globalPos.y() + 4 - pad);
     }
-    if (pos.x() + width() > avail.right() - 8) pos.setX(avail.right() - width() - 8);
-    if (pos.x() < avail.left() + 8) pos.setX(avail.left() + 8);
-    if (pos.y() + height() > avail.bottom() - 8) pos.setY(avail.bottom() - height() - 8);
-    if (pos.y() < avail.top() + 8) pos.setY(avail.top() + 8);
+    if (pos.x() + width() > avail.right() - 4) pos.setX(avail.right() - width() - 4);
+    if (pos.x() < avail.left() + 4) pos.setX(avail.left() + 4);
+    if (pos.y() + height() > avail.bottom() - 4) pos.setY(avail.bottom() - height() - 4);
+    if (pos.y() < avail.top() + 4) pos.setY(avail.top() + 4);
     move(pos);
 
     disconnect(m_opacityAnim, &QPropertyAnimation::finished, this, nullptr);
@@ -395,12 +405,14 @@ void TranslatorBadgeWidget::showAtCursor(const QPoint& globalPos, bool oppositeT
     show();
     HWND hwnd = reinterpret_cast<HWND>(winId());
     applyWin32TopmostToolStyle(hwnd);
-    SetWindowPos(hwnd, HWND_TOPMOST, pos.x(), pos.y(), width(), height(),
-                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    m_opacityAnim->setDuration(150);
+    // НЕ передаём логические координаты в SetWindowPos (иначе при DPI 125%/150% окно улетает и обрезается!)
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    m_opacityAnim->setDuration(200);
     m_opacityAnim->setStartValue(0.08);
     m_opacityAnim->setEndValue(1.0);
     m_opacityAnim->start();
+    m_idleTimer->start();
     m_autoHideTimer->start();
     update();
 }
@@ -470,37 +482,54 @@ void TranslatorBadgeWidget::contextMenuEvent(QContextMenuEvent* event) {
 void TranslatorBadgeWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setOpacity(m_visualOpacity);
+    p.setOpacity(qBound(0.0, m_visualOpacity, 1.0));
 
+    const QPointF c(width() * 0.5, height() * 0.5);
+    const qreal breath = 0.5 + 0.5 * std::sin(m_idlePhase);
+    const qreal popScale = 0.72 + 0.28 * qBound(0.0, m_visualOpacity, 1.0);
+    const qreal hoverBoost = m_hovered ? 1.06 : (1.0 + 0.025 * breath);
+    const qreal R = 21.0 * popScale * hoverBoost;
+    const QRectF r(c.x() - R, c.y() - R, R * 2.0, R * 2.0);
+
+    // Мягкий пульсирующий неоновый ореол вокруг значка
+    QRadialGradient halo(c, R + 7.0);
+    halo.setColorAt(0.55, QColor(96, 205, 255, int(45 + 55 * breath + (m_hovered ? 45 : 0))));
+    halo.setColorAt(1.0, QColor(96, 205, 255, 0));
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0, 0, 0, 95));
-    p.drawEllipse(QRectF(4, 6, 32, 32));
+    p.setBrush(halo);
+    p.drawEllipse(c, R + 7.0, R + 7.0);
 
-    QRectF r(3, 3, 34, 34);
-    if (m_thinking) {
-        p.setBrush(QColor(28, 46, 78, 250));
-        p.setPen(QPen(QColor(125, 222, 255, 110), 1.6));
-        p.drawEllipse(r);
-        p.setPen(QPen(QColor("#7DE2FF"), 2.8, Qt::SolidLine, Qt::RoundCap));
-        p.drawArc(r.adjusted(-1, -1, 1, 1), -static_cast<int>(m_spinAngle) * 16, 130 * 16);
-    } else if (m_hovered) {
-        p.setBrush(QColor(34, 52, 82, 248));
-        p.setPen(QPen(QColor(125, 222, 255, 250), 1.8));
-        p.drawEllipse(r);
+    // Глубокий объёмный градиент круга
+    QRadialGradient bg(c + QPointF(-R * 0.25, -R * 0.28), R * 1.45);
+    if (m_thinking || m_hovered) {
+        bg.setColorAt(0.0, QColor(64, 148, 245, 252));
+        bg.setColorAt(0.55, QColor(24, 52, 96, 250));
+        bg.setColorAt(1.0, QColor(12, 22, 42, 252));
     } else {
-        p.setBrush(QColor(22, 30, 44, 242));
-        p.setPen(QPen(QColor(96, 205, 255, 210), 1.4));
-        p.drawEllipse(r);
+        bg.setColorAt(0.0, QColor(42, 92, 168, 248));
+        bg.setColorAt(0.58, QColor(18, 34, 64, 246));
+        bg.setColorAt(1.0, QColor(10, 18, 34, 248));
     }
+    p.setBrush(bg);
+    p.setPen(QPen(QColor(125, 222, 255, m_hovered ? 255 : int(175 + 65 * breath)), m_hovered ? 2.0 : 1.5));
+    p.drawEllipse(r);
+
+    // Бегущая световая дуга по контуру (живая анимация)
+    const int arcStart = m_thinking ? (-static_cast<int>(m_spinAngle) * 16) : (-static_cast<int>(m_idlePhase * 48.0) * 16);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor("#8BE7FF"), m_thinking ? 2.8 : 2.0, Qt::SolidLine, Qt::RoundCap));
+    p.drawArc(r.adjusted(-1.2, -1.2, 1.2, 1.2), arcStart, (m_thinking ? 140 : 75) * 16);
 
     p.save();
     if (m_thinking) {
-        p.translate(r.center());
+        p.translate(c);
         p.rotate(m_spinAngle);
-        p.translate(-r.center());
+        p.translate(-c);
     }
-    p.setPen(QColor("#F0FAFF"));
-    p.setFont(QFont("Segoe UI", 9, QFont::Bold));
+    p.setPen(QColor("#F4FBFF"));
+    QFont f("Segoe UI", 10, QFont::Bold);
+    f.setPixelSize(13);
+    p.setFont(f);
     p.drawText(r.adjusted(0, -1, 0, 0), Qt::AlignCenter, "A⇄Я");
     p.restore();
 }

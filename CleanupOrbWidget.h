@@ -53,6 +53,8 @@ private:
     qreal m_spinSpeed = 0.0022;
     qreal m_targetSpin = 0.0022;
     qreal m_pulse = 0.0;
+    qreal m_suckProgress = 0.0; // 0..1: затягивание выбранных капсул внутрь шара при очистке
+    qreal m_cleanedGlow = 0.0;  // 0..1: изумрудное сияние «чистых» капсул при обратном вылете
     bool m_spinning = false;
     bool m_hoverCenter = false;
     qreal m_centerHover = 0.0;

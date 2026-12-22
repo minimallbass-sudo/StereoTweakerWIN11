@@ -24,11 +24,13 @@
 namespace {
     QString httpRequest(const QString& host, INTERNET_PORT port, const QString& path,
                         const QByteArray& postBody, const QString& method, int timeoutMs = 45000,
-                        bool* okOut = nullptr, bool useHttps = false, const QString& bearerToken = QString()) {
+                        bool* okOut = nullptr, bool useHttps = false, const QString& bearerToken = QString(),
+                        int* statusCodeOut = nullptr) {
         if (okOut) *okOut = false;
+        if (statusCodeOut) *statusCodeOut = 0;
 
         DWORD proxyType = useHttps ? WINHTTP_ACCESS_TYPE_DEFAULT_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY;
-        HINTERNET hSession = WinHttpOpen(L"StereoTweakerAI/1.1", proxyType,
+        HINTERNET hSession = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36", proxyType,
                                          WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!hSession) return QString();
 
@@ -61,8 +63,12 @@ namespace {
             return QString();
         }
 
-        QString hdrStr;
+        QString hdrStr = "Accept: application/json\r\n";
         if (method == "POST") hdrStr += "Content-Type: application/json; charset=utf-8\r\n";
+        if (useHttps) {
+            hdrStr += "HTTP-Referer: https://stereotiplab.app\r\n";
+            hdrStr += "X-Title: StereoTweaker Win11\r\n";
+        }
         if (!bearerToken.trimmed().isEmpty()) {
             hdrStr += "Authorization: Bearer " + bearerToken.trimmed() + "\r\n";
         }
@@ -79,6 +85,7 @@ namespace {
             DWORD sz = sizeof(statusCode);
             WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                 WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
+            if (statusCodeOut) *statusCodeOut = static_cast<int>(statusCode);
 
             DWORD avail = 0;
             while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
@@ -373,11 +380,19 @@ bool AiAssistant::startPortableServer(QString* messageOut) {
 }
 
 bool AiAssistant::stopPortableServer(QString* messageOut) {
-    int code = QProcess::execute("taskkill", {"/f", "/im", "llama-server.exe"});
-    if (messageOut) {
-        *messageOut = (code == 0) ? "llama-server.exe остановлен." : "llama-server.exe не был запущен.";
+    QStringList stopped;
+    for (const QString& procName : {QString("llama-server.exe"), QString("ollama_llama_server.exe"), QString("ollama.exe")}) {
+        QProcess p;
+        p.start("taskkill.exe", {"/F", "/T", "/IM", procName});
+        p.waitForFinished(5000);
+        if (p.exitCode() == 0) stopped << procName;
     }
-    return code == 0;
+    if (messageOut) {
+        *messageOut = stopped.isEmpty()
+            ? "Локальные LLM-серверы (Ollama / llama-server) сейчас не запущены."
+            : ("Остановлены локальные процессы: " + stopped.join(", ") + ".");
+    }
+    return !stopped.isEmpty();
 }
 
 QString AiAssistant::customEndpointUrl() {
@@ -398,6 +413,16 @@ QString AiAssistant::customModelName() {
 void AiAssistant::setCustomModelName(const QString& model) {
     QSettings st("StereoTipLab", "StereoTweaker");
     st.setValue("Ai/CustomModel", model.trimmed());
+}
+
+int AiAssistant::aiMode() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    return qBound(0, st.value("Ai/Mode", int(ModeCloudFree)).toInt(), 2);
+}
+
+void AiAssistant::setAiMode(int mode) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("Ai/Mode", qBound(0, mode, 2));
 }
 
 QString AiAssistant::cloudEndpointUrl() {
@@ -453,65 +478,74 @@ void AiAssistant::setPartnerApiRefUrl(const QString& url) {
 }
 
 AiBackendStatus AiAssistant::detectActiveBackend() {
-    // 1. Пользовательский endpoint, если задан
-    QString customUrl = customEndpointUrl();
-    if (!customUrl.isEmpty()) {
-        QString host, basePath;
-        INTERNET_PORT port = 80;
-        bool isHttps = false;
-        parseHostPort(customUrl, host, port, basePath, &isHttps);
-        bool alive = false;
-        QString model = probeOpenAiModels(host, port, basePath.isEmpty() ? "/v1/models" : basePath + "/models", &alive);
-        if (alive) {
-            if (!customModelName().isEmpty()) model = customModelName();
-            return {true, "custom", QString("Свой сервер (%1:%2) — %3").arg(host).arg(port).arg(model.isEmpty() ? "авто" : model),
-                    QString("%1://%2:%3%4").arg(isHttps ? "https" : "http", host).arg(port).arg(basePath.isEmpty() ? "/v1/chat/completions" : basePath + "/chat/completions"),
-                    model};
-        }
-    }
+    const int mode = aiMode();
+    const bool allowLocal = (mode == ModeLocalOnly || mode == ModeHybrid);
+    const bool allowCloud = (mode == ModeCloudFree || mode == ModeHybrid);
 
-    const AiHardwareInfo hw = checkHardwareRequirements();
-    if (hw.meetsLocalMin) {
-        // 2. LM Studio (127.0.0.1:1234)
-        {
+    if (allowLocal) {
+        // 1. Пользовательский endpoint, если задан
+        QString customUrl = customEndpointUrl();
+        if (!customUrl.isEmpty()) {
+            QString host, basePath;
+            INTERNET_PORT port = 80;
+            bool isHttps = false;
+            parseHostPort(customUrl, host, port, basePath, &isHttps);
             bool alive = false;
-            QString model = probeOpenAiModels("127.0.0.1", 1234, "/v1/models", &alive);
-            if (alive && !model.isEmpty()) {
-                return {true, "lmstudio", QString("LM Studio (локально) — %1").arg(model),
-                        "http://127.0.0.1:1234/v1/chat/completions", model};
-            }
-        }
-        // 3. Ollama (127.0.0.1:11434) — доступна ТОЛЬКО если есть хотя бы одна модель!
-        {
-            bool alive = false;
-            QString model = probeOpenAiModels("127.0.0.1", 11434, "/api/tags", &alive);
-            if (alive && !model.isEmpty()) {
-                return {true, "ollama", QString("Ollama (локально) — %1").arg(model),
-                        "http://127.0.0.1:11434/v1/chat/completions", model};
-            }
-        }
-        // 4. Портативный llama-server (127.0.0.1:8080)
-        {
-            bool alive = false;
-            QString model = probeOpenAiModels("127.0.0.1", 8080, "/v1/models", &alive);
+            QString model = probeOpenAiModels(host, port, basePath.isEmpty() ? "/v1/models" : basePath + "/models", &alive);
             if (alive) {
-                return {true, "llama-server", "Портативный llama-server (127.0.0.1:8080)",
-                        "http://127.0.0.1:8080/v1/chat/completions", model};
+                if (!customModelName().isEmpty()) model = customModelName();
+                return {true, "custom", QString("Свой сервер (%1:%2) — %3").arg(host).arg(port).arg(model.isEmpty() ? "авто" : model),
+                        QString("%1://%2:%3%4").arg(isHttps ? "https" : "http", host).arg(port).arg(basePath.isEmpty() ? "/v1/chat/completions" : basePath + "/chat/completions"),
+                        model};
             }
+        }
+
+        const AiHardwareInfo hw = checkHardwareRequirements();
+        if (hw.meetsLocalMin) {
+            // 2. LM Studio (127.0.0.1:1234)
+            {
+                bool alive = false;
+                QString model = probeOpenAiModels("127.0.0.1", 1234, "/v1/models", &alive);
+                if (alive && !model.isEmpty()) {
+                    return {true, "lmstudio", QString("LM Studio (локально) — %1").arg(model),
+                            "http://127.0.0.1:1234/v1/chat/completions", model};
+                }
+            }
+            // 3. Ollama (127.0.0.1:11434) — доступна ТОЛЬКО если есть хотя бы одна модель!
+            {
+                bool alive = false;
+                QString model = probeOpenAiModels("127.0.0.1", 11434, "/api/tags", &alive);
+                if (alive && !model.isEmpty()) {
+                    return {true, "ollama", QString("Ollama (локально) — %1").arg(model),
+                            "http://127.0.0.1:11434/v1/chat/completions", model};
+                }
+            }
+            // 4. Портативный llama-server (127.0.0.1:8080)
+            {
+                bool alive = false;
+                QString model = probeOpenAiModels("127.0.0.1", 8080, "/v1/models", &alive);
+                if (alive) {
+                    return {true, "llama-server", "Портативный llama-server (127.0.0.1:8080)",
+                            "http://127.0.0.1:8080/v1/chat/completions", model};
+                }
+            }
+        }
+        if (mode == ModeLocalOnly) {
+            return {false, "offline", "Локальная LLM не запущена (откройте инструкцию в Stereo Agent → Модели)", QString(), QString()};
         }
     }
 
-    // 5. Облачный OpenAI-совместимый API (если задан ключ и разрешён резерв)
-    if (cloudFallbackEnabled() && !cloudApiKey().isEmpty()) {
+    // 5. Облачный / бесплатный / партнёрский OpenAI-совместимый API (если задан ключ)
+    if (allowCloud && !cloudApiKey().isEmpty()) {
         return {true, "cloud",
-                QString("Облачный API (%1)%2").arg(cloudModelName(), hw.meetsLocalMin ? " (резерв)" : " (слабый ПК)"),
+                QString("Бесплатный / Облачный API (%1)").arg(cloudModelName()),
                 cloudEndpointUrl(), cloudModelName()};
     }
 
-    // 6. Бесплатный онлайн-поиск без ключей (Википедия + DuckDuckGo)
-    if (cloudFallbackEnabled()) {
+    // 6. Бесплатный онлайн-режим из коробки без ключей (встроенный ассистент + веб-поиск)
+    if (allowCloud) {
         return {true, "online",
-                hw.meetsLocalMin ? "Онлайн-резерв (без ключей; нажмите «Автоподключить Ollama»)" : "Онлайн-режим без ключей (слабый ПК < 8 ГБ ОЗУ)",
+                "Бесплатный API из коробки (без ключа; можно добавить ключ OpenRouter / Groq / Gemini)",
                 QString(), QString()};
     }
 
@@ -520,8 +554,11 @@ AiBackendStatus AiAssistant::detectActiveBackend() {
 
 static QString callChatCompletions(const QString& endpointUrl, const QString& modelName,
                                    const QString& systemPrompt, const QString& userPrompt,
-                                   const QString& bearerToken, int timeoutMs, bool* okOut) {
+                                   const QString& bearerToken, int timeoutMs, bool* okOut,
+                                   int* httpStatusOut = nullptr, QString* rawErrOut = nullptr) {
     if (okOut) *okOut = false;
+    if (httpStatusOut) *httpStatusOut = 0;
+    if (rawErrOut) rawErrOut->clear();
     QString host, path;
     INTERNET_PORT port = 80;
     bool isHttps = false;
@@ -539,13 +576,24 @@ static QString callChatCompletions(const QString& endpointUrl, const QString& mo
     payload["max_tokens"] = 380;
 
     bool ok = false;
+    int stCode = 0;
     QString raw = httpRequest(host, port, path, QJsonDocument(payload).toJson(QJsonDocument::Compact),
-                              "POST", timeoutMs, &ok, isHttps, bearerToken);
-    if (!ok || raw.isEmpty()) return QString();
+                              "POST", timeoutMs, &ok, isHttps, bearerToken, &stCode);
+    if (httpStatusOut) *httpStatusOut = stCode;
+    if (!ok || raw.isEmpty()) {
+        if (rawErrOut) *rawErrOut = raw.left(220).trimmed();
+        return QString();
+    }
     QJsonDocument doc = QJsonDocument::fromJson(raw.toUtf8());
-    if (!doc.isObject()) return QString();
+    if (!doc.isObject()) {
+        if (rawErrOut) *rawErrOut = raw.left(220).trimmed();
+        return QString();
+    }
     QJsonArray choices = doc.object()["choices"].toArray();
-    if (choices.isEmpty()) return QString();
+    if (choices.isEmpty()) {
+        if (rawErrOut) *rawErrOut = raw.left(220).trimmed();
+        return QString();
+    }
     QString ans = choices[0].toObject()["message"].toObject()["content"].toString().trimmed();
     if (!ans.isEmpty() && okOut) *okOut = true;
     return ans;
@@ -559,31 +607,53 @@ QString AiAssistant::testCloudApiConnection(const QString& endpointUrl, const QS
     QElapsedTimer t;
     t.start();
     bool ok = false;
+    int httpCode = 0;
+    QString rawErr;
     QString reply = callChatCompletions(
         url, modelName.trimmed(),
         "Ты краткий ассистент. Ответь по-русски 1–3 словами.",
         "Напиши: Готов к работе.",
-        apiKey.trimmed(), 18000, &ok);
+        apiKey.trimmed(), 18000, &ok, &httpCode, &rawErr);
     const qint64 ms = t.elapsed();
     if (ok && !reply.isEmpty()) {
         if (okOut) *okOut = true;
         return QString("Успешно (%1 мс): %2").arg(ms).arg(reply.left(120));
     }
-    return QString("Нет ответа от API за %1 мс. Проверьте URL, имя модели и API-ключ.").arg(ms);
+    if (httpCode == 403) {
+        return QString("HTTP 403 (%1 мс): провайдер ограничил доступ из вашего региона/IP.\n"
+                       "Включите VPN или выберите провайдера без ограничений в РФ (VseGPT, GPTunneL, DeepSeek, Novita AI, AI/ML API).")
+                   .arg(ms);
+    }
+    if (httpCode == 401) {
+        return QString("HTTP 401 (%1 мс): неверный API-ключ. Проверьте, что ключ скопирован полностью без лишних пробелов.").arg(ms);
+    }
+    if (httpCode == 404 || httpCode == 400) {
+        return QString("HTTP %1 (%2 мс): проверьте URL или имя модели.\nОтвет сервера: %3").arg(httpCode).arg(ms).arg(rawErr.left(140));
+    }
+    if (httpCode == 429) {
+        return QString("HTTP 429 (%1 мс): превышен лимит запросов провайдера или исчерпан баланс.").arg(ms);
+    }
+    if (httpCode > 0) {
+        return QString("HTTP %1 (%2 мс): %3").arg(httpCode).arg(ms).arg(rawErr.isEmpty() ? "ошибка сервера" : rawErr.left(140));
+    }
+    return QString("Нет соединения с сервером за %1 мс (HTTP 0). Проверьте интернет, VPN или URL.").arg(ms);
 }
 
 QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt, bool* usedLlmOut, QString* providerOut) {
     if (usedLlmOut) *usedLlmOut = false;
     if (providerOut) providerOut->clear();
 
+    const int mode = aiMode();
+    const bool allowLocal = (mode == ModeLocalOnly || mode == ModeHybrid);
+    const bool allowCloud = (mode == ModeCloudFree || mode == ModeHybrid);
+
     AiBackendStatus backend = detectActiveBackend();
 
-    // 1. Локальный / пользовательский сервер (если обнаружен с моделью)
-    if (backend.available && backend.kind != "cloud" && backend.kind != "online") {
+    // 1. Локальный / пользовательский сервер (только если разрешена локальная LLM!)
+    if (allowLocal && backend.available && backend.kind != "cloud" && backend.kind != "online") {
         bool ok = false;
         QString ans = callChatCompletions(backend.endpointUrl, backend.modelName, systemPrompt, userPrompt, {}, 45000, &ok);
         if (!ok && backend.kind == "ollama") {
-            // Одноразовый повтор на случай холодной загрузки весов Ollama в VRAM/RAM
             Sleep(500);
             ans = callChatCompletions(backend.endpointUrl, backend.modelName, systemPrompt, userPrompt, {}, 45000, &ok);
         }
@@ -594,8 +664,8 @@ QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt,
         }
     }
 
-    // 2. Облачный / партнёрский OpenAI-совместимый API, если включён и задан ключ
-    if (cloudFallbackEnabled() && !cloudApiKey().isEmpty()) {
+    // 2. Облачный / бесплатный / партнёрский OpenAI-совместимый API (если разрешён и задан ключ)
+    if (allowCloud && !cloudApiKey().isEmpty()) {
         bool ok = false;
         QString ans = callChatCompletions(cloudEndpointUrl(), cloudModelName(), systemPrompt, userPrompt, cloudApiKey(), 30000, &ok);
         if (ok && !ans.isEmpty()) {
@@ -605,8 +675,8 @@ QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt,
         }
     }
 
-    // 3. Встроенный умный ассистент + бесплатный онлайн-поиск без ключа
-    if (cloudFallbackEnabled()) {
+    // 3. Встроенный умный ассистент + бесплатный онлайн-поиск без ключа (если разрешён облачный/бесплатный режим)
+    if (allowCloud) {
         QString prov;
         QString ans = answerViaOnlineFallback(userPrompt, &prov, systemPrompt);
         if (!ans.isEmpty()) {
@@ -615,7 +685,7 @@ QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt,
         }
     }
 
-    if (providerOut) *providerOut = "Офлайн";
+    if (providerOut) *providerOut = (mode == ModeLocalOnly) ? "Локальная LLM недоступна" : "Офлайн";
     return QString();
 }
 
