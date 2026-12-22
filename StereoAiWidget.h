@@ -23,6 +23,17 @@ struct StereoAgentSkill {
     bool enabled = true;
 };
 
+enum class AgentSoundEvent {
+    Click = 0,      // При нажатии на виджет
+    Thinking = 1,   // Когда агент думает
+    Reply = 2,      // При получении ответа
+    Select = 3,     // При выборе пункта / капсулы
+    Minimize = 4,   // При сворачивании
+    Disable = 5,    // При отключении / скрытии
+    Send = 6,       // При отправке запроса
+    VoiceInput = 7  // При нажатии голосового ввода
+};
+
 struct StereoAgentSettings {
     bool autoExpandOnDrop = true;
     bool soundCue = true;
@@ -63,10 +74,16 @@ public:
     void toggleWidget();
     void applySettings(const StereoAgentSettings& s);
     void playCue(bool startCue = true);
+    void playEventSound(AgentSoundEvent ev);
     void triggerTest();
     void submitExternalPrompt(const QString& text);
     void setMediaPlayingHint(bool playing);
     void sendPlayPauseKey();
+
+    static QString soundEventKey(AgentSoundEvent ev);
+    static QString soundEventLabel(AgentSoundEvent ev);
+    static QString customSoundPath(AgentSoundEvent ev);
+    static void setCustomSoundPath(AgentSoundEvent ev, const QString& path);
 
     static StereoAgentSettings loadSettings();
     static void saveSettings(const StereoAgentSettings& s);
@@ -105,6 +122,7 @@ private:
     void animateTo(const QRect& r, int ms = 420);
     void captureUnder();
     void ask();
+    void searchGoogleInline();
     void enforceTop();
     void registerHotkey(bool enable);
     void updateTrayIcon();

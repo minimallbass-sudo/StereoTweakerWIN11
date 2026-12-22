@@ -2,29 +2,44 @@
 #include "WinVersionInfo.h"
 #include <windows.h>
 #include <winhttp.h>
+#include <dxgi.h>
 #include <QSettings>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QCryptographicHash>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QHash>
 #include <algorithm>
 
 namespace {
     QString httpRequest(const QString& host, INTERNET_PORT port, const QString& path,
                         const QByteArray& postBody, const QString& method, int timeoutMs = 45000,
-                        bool* okOut = nullptr) {
+                        bool* okOut = nullptr, bool useHttps = false, const QString& bearerToken = QString()) {
         if (okOut) *okOut = false;
 
-        HINTERNET hSession = WinHttpOpen(L"StereoTweakerAI/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
+        DWORD proxyType = useHttps ? WINHTTP_ACCESS_TYPE_DEFAULT_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY;
+        HINTERNET hSession = WinHttpOpen(L"StereoTweakerAI/1.1", proxyType,
                                          WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!hSession) return QString();
 
-        WinHttpSetTimeouts(hSession, 1200, 1500, timeoutMs, timeoutMs);
+        WinHttpSetTimeouts(hSession, useHttps ? 3000 : 1200, useHttps ? 4000 : 1500, timeoutMs, timeoutMs);
+#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2
+        if (useHttps) {
+            DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+            tls |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+#endif
+            WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls));
+        }
+#endif
 
         HINTERNET hConnect = WinHttpConnect(hSession, host.toStdWString().c_str(), port, 0);
         if (!hConnect) {
@@ -32,19 +47,26 @@ namespace {
             return QString();
         }
 
+        DWORD reqFlags = useHttps ? WINHTTP_FLAG_SECURE : 0;
         HINTERNET hRequest = WinHttpOpenRequest(hConnect,
                                                 method.toStdWString().c_str(),
                                                 path.toStdWString().c_str(),
                                                 nullptr, WINHTTP_NO_REFERER,
-                                                WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+                                                WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags);
         if (!hRequest) {
             WinHttpCloseHandle(hConnect);
             WinHttpCloseHandle(hSession);
             return QString();
         }
 
-        LPCWSTR headers = (method == "POST") ? L"Content-Type: application/json\r\n" : WINHTTP_NO_ADDITIONAL_HEADERS;
-        DWORD headersLen = (method == "POST") ? static_cast<DWORD>(-1) : 0;
+        QString hdrStr;
+        if (method == "POST") hdrStr += "Content-Type: application/json; charset=utf-8\r\n";
+        if (!bearerToken.trimmed().isEmpty()) {
+            hdrStr += "Authorization: Bearer " + bearerToken.trimmed() + "\r\n";
+        }
+        std::wstring wHdr = hdrStr.toStdWString();
+        LPCWSTR headers = hdrStr.isEmpty() ? WINHTTP_NO_ADDITIONAL_HEADERS : wHdr.c_str();
+        DWORD headersLen = hdrStr.isEmpty() ? 0 : static_cast<DWORD>(-1);
         LPVOID bodyPtr = postBody.isEmpty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(postBody.constData());
         DWORD bodyLen = static_cast<DWORD>(postBody.size());
 
@@ -77,10 +99,16 @@ namespace {
         return QString::fromUtf8(response);
     }
 
-    QString parseHostPort(const QString& url, QString& hostOut, INTERNET_PORT& portOut, QString& basePathOut) {
+    QString parseHostPort(const QString& url, QString& hostOut, INTERNET_PORT& portOut, QString& basePathOut, bool* isHttpsOut = nullptr) {
         QString clean = url.trimmed();
-        if (clean.startsWith("http://", Qt::CaseInsensitive)) clean = clean.mid(7);
-        else if (clean.startsWith("https://", Qt::CaseInsensitive)) clean = clean.mid(8);
+        bool isHttps = false;
+        if (clean.startsWith("https://", Qt::CaseInsensitive)) {
+            isHttps = true;
+            clean = clean.mid(8);
+        } else if (clean.startsWith("http://", Qt::CaseInsensitive)) {
+            clean = clean.mid(7);
+        }
+        if (isHttpsOut) *isHttpsOut = isHttps;
 
         int slash = clean.indexOf('/');
         QString authority = (slash >= 0) ? clean.left(slash) : clean;
@@ -93,9 +121,22 @@ namespace {
             portOut = static_cast<INTERNET_PORT>(authority.mid(colon + 1).toUInt());
         } else {
             hostOut = authority;
-            portOut = 80;
+            portOut = isHttps ? 443 : 80;
         }
         return clean;
+    }
+
+    QString stripHtmlAndDecode(QString s) {
+        s.remove(QRegularExpression("<[^>]*>"));
+        s.replace("&amp;", "&");
+        s.replace("&quot;", "\"");
+        s.replace("&#39;", "'");
+        s.replace("&#x27;", "'");
+        s.replace("&lt;", "<");
+        s.replace("&gt;", ">");
+        s.replace("&nbsp;", " ");
+        s.replace(QRegularExpression("\\s+"), " ");
+        return s.trimmed();
     }
 
     QString probeOpenAiModels(const QString& host, INTERNET_PORT port, const QString& path, bool* aliveOut) {
@@ -171,11 +212,139 @@ QString AiAssistant::portableServerExePath() {
 }
 
 QString AiAssistant::findLocalGgufModel() {
-    QDir dir(aiStorageDirectory());
-    if (!dir.exists()) return QString();
-    QStringList ggufs = dir.entryList({"*.gguf"}, QDir::Files, QDir::Size);
-    if (ggufs.isEmpty()) return QString();
-    return QDir::toNativeSeparators(dir.absoluteFilePath(ggufs.first()));
+    const QStringList searchDirs = {
+        aiStorageDirectory(),
+        "D:/Ai/Mimvox/1/runtime/models/llm"
+    };
+    for (const QString& dPath : searchDirs) {
+        QDir dir(dPath);
+        if (!dir.exists()) continue;
+        QStringList ggufs = dir.entryList({"*.gguf"}, QDir::Files, QDir::Size);
+        // Предпочитаем компактную модель (меньшего размера в конце списка QDir::Size)
+        if (!ggufs.isEmpty()) {
+            return QDir::toNativeSeparators(dir.absoluteFilePath(ggufs.last()));
+        }
+    }
+    return QString();
+}
+
+QString AiAssistant::findOllamaExe() {
+    QString inPath = QStandardPaths::findExecutable("ollama");
+    if (!inPath.isEmpty()) return QDir::toNativeSeparators(inPath);
+    const QStringList candidates = {
+        qEnvironmentVariable("LOCALAPPDATA") + "/Programs/Ollama/ollama.exe",
+        "C:/Program Files/Ollama/ollama.exe"
+    };
+    for (const QString& c : candidates) {
+        if (QFileInfo::exists(c)) return QDir::toNativeSeparators(c);
+    }
+    return QString();
+}
+
+AiHardwareInfo AiAssistant::checkHardwareRequirements() {
+    AiHardwareInfo hw;
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    if (GlobalMemoryStatusEx(&ms)) {
+        hw.ramGb = static_cast<double>(ms.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0);
+    }
+    IDXGIFactory1* fac = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&fac))) && fac) {
+        IDXGIAdapter1* ad = nullptr;
+        for (UINT i = 0; fac->EnumAdapters1(i, &ad) != DXGI_ERROR_NOT_FOUND; ++i) {
+            DXGI_ADAPTER_DESC1 desc{};
+            if (SUCCEEDED(ad->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                const double gb = static_cast<double>(desc.DedicatedVideoMemory) / (1024.0 * 1024.0 * 1024.0);
+                if (gb > hw.vramGb) hw.vramGb = gb;
+            }
+            ad->Release();
+        }
+        fac->Release();
+    }
+    hw.meetsLocalMin = (hw.ramGb >= 7.5 || hw.vramGb >= 3.5);
+    hw.summaryRu = QString("ОЗУ: %1 ГБ · Видеопамять: %2 ГБ — %3")
+        .arg(hw.ramGb, 0, 'f', 1)
+        .arg(hw.vramGb, 0, 'f', 1)
+        .arg(hw.meetsLocalMin ? "локальная LLM поддерживается ✓" : "слабый ПК → рекомендуется облачный / онлайн-режим");
+    return hw;
+}
+
+bool AiAssistant::ensureLocalLlmReady(QString* statusOut) {
+    const AiHardwareInfo hw = checkHardwareRequirements();
+    if (!hw.meetsLocalMin) {
+        if (statusOut) *statusOut = "ПК ниже минимальных требований для локальной LLM — включён облачный/онлайн резерв.";
+        return false;
+    }
+
+    // Проверяем, уже ли есть готовый локальный сервер с моделью
+    {
+        bool alive = false;
+        QString m = probeOpenAiModels("127.0.0.1", 1234, "/v1/models", &alive);
+        if (alive && !m.isEmpty()) {
+            if (statusOut) *statusOut = "LM Studio уже готова: " + m;
+            return true;
+        }
+    }
+    {
+        bool alive = false;
+        QString m = probeOpenAiModels("127.0.0.1", 8080, "/v1/models", &alive);
+        if (alive && !m.isEmpty()) {
+            if (statusOut) *statusOut = "Портативный llama-server уже готов.";
+            return true;
+        }
+    }
+
+    const QString ollamaExe = findOllamaExe();
+    if (ollamaExe.isEmpty()) {
+        if (statusOut) *statusOut = "Ollama не найдена. Используется облачный/онлайн-резерв (или установите Ollama / LM Studio).";
+        return false;
+    }
+
+    bool alive = false;
+    QString model = probeOpenAiModels("127.0.0.1", 11434, "/api/tags", &alive);
+    if (!alive) {
+        QProcess::startDetached(ollamaExe, {"serve"});
+        for (int i = 0; i < 8; ++i) {
+            Sleep(700);
+            model = probeOpenAiModels("127.0.0.1", 11434, "/api/tags", &alive);
+            if (alive) break;
+        }
+    }
+    if (!alive) {
+        if (statusOut) *statusOut = "Не удалось запустить сервер Ollama.";
+        return false;
+    }
+    if (!model.isEmpty()) {
+        if (statusOut) *statusOut = "Ollama подключена: " + model;
+        return true;
+    }
+
+    // Ollama запущена, но моделей нет — пробуем автоматически импортировать локальный GGUF
+    const QString gguf = findLocalGgufModel();
+    if (gguf.isEmpty()) {
+        if (statusOut) *statusOut = "Ollama запущена, но нет моделей (*.gguf). Скачайте модель ниже или используйте облачный резерв.";
+        return false;
+    }
+    const QString mfDir = qEnvironmentVariable("LOCALAPPDATA") + "/StereoTweaker/ai";
+    QDir().mkpath(mfDir);
+    const QString mfPath = mfDir + "/Modelfile";
+    QFile mf(mfPath);
+    if (mf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        const QString line = "FROM \"" + QDir::toNativeSeparators(gguf).replace("\\", "/") + "\"\nPARAMETER num_ctx 4096\n";
+        mf.write(line.toUtf8());
+        mf.close();
+    }
+    QProcess imp;
+    imp.start(ollamaExe, {"create", "stereotweaker-local", "-f", mfPath});
+    if (imp.waitForFinished(120000) && imp.exitCode() == 0) {
+        if (statusOut) *statusOut = "Модель импортирована в Ollama: stereotweaker-local (" + QFileInfo(gguf).fileName() + ")";
+        return true;
+    }
+    if (statusOut) {
+        const QString err = QString::fromUtf8(imp.readAllStandardError()).trimmed();
+        *statusOut = "Не удалось импортировать GGUF в Ollama: " + err.left(240);
+    }
+    return false;
 }
 
 bool AiAssistant::isPortablePackReady() {
@@ -229,94 +398,187 @@ void AiAssistant::setCustomModelName(const QString& model) {
     st.setValue("Ai/CustomModel", model.trimmed());
 }
 
+QString AiAssistant::cloudEndpointUrl() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    QString u = st.value("Ai/CloudEndpoint", "https://openrouter.ai/api/v1/chat/completions").toString().trimmed();
+    return u.isEmpty() ? QString("https://openrouter.ai/api/v1/chat/completions") : u;
+}
+
+void AiAssistant::setCloudEndpointUrl(const QString& url) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("Ai/CloudEndpoint", url.trimmed());
+}
+
+QString AiAssistant::cloudApiKey() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    return st.value("Ai/CloudApiKey", "").toString().trimmed();
+}
+
+void AiAssistant::setCloudApiKey(const QString& key) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("Ai/CloudApiKey", key.trimmed());
+}
+
+QString AiAssistant::cloudModelName() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    QString m = st.value("Ai/CloudModel", "openrouter/free").toString().trimmed();
+    return m.isEmpty() ? QString("openrouter/free") : m;
+}
+
+void AiAssistant::setCloudModelName(const QString& model) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("Ai/CloudModel", model.trimmed());
+}
+
+bool AiAssistant::cloudFallbackEnabled() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    return st.value("Ai/CloudFallbackEnabled", true).toBool();
+}
+
+void AiAssistant::setCloudFallbackEnabled(bool on) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("Ai/CloudFallbackEnabled", on);
+}
+
 AiBackendStatus AiAssistant::detectActiveBackend() {
     // 1. Пользовательский endpoint, если задан
     QString customUrl = customEndpointUrl();
     if (!customUrl.isEmpty()) {
         QString host, basePath;
         INTERNET_PORT port = 80;
-        parseHostPort(customUrl, host, port, basePath);
+        bool isHttps = false;
+        parseHostPort(customUrl, host, port, basePath, &isHttps);
         bool alive = false;
         QString model = probeOpenAiModels(host, port, basePath.isEmpty() ? "/v1/models" : basePath + "/models", &alive);
         if (alive) {
             if (!customModelName().isEmpty()) model = customModelName();
-            return {true, "custom", QString("Пользовательский сервер (%1:%2) — %3").arg(host).arg(port).arg(model.isEmpty() ? "авто" : model),
-                    QString("http://%1:%2%3").arg(host).arg(port).arg(basePath.isEmpty() ? "/v1/chat/completions" : basePath + "/chat/completions"),
+            return {true, "custom", QString("Свой сервер (%1:%2) — %3").arg(host).arg(port).arg(model.isEmpty() ? "авто" : model),
+                    QString("%1://%2:%3%4").arg(isHttps ? "https" : "http", host).arg(port).arg(basePath.isEmpty() ? "/v1/chat/completions" : basePath + "/chat/completions"),
                     model};
         }
     }
 
-    // 2. LM Studio (127.0.0.1:1234)
-    {
-        bool alive = false;
-        QString model = probeOpenAiModels("127.0.0.1", 1234, "/v1/models", &alive);
-        if (alive) {
-            return {true, "lmstudio", QString("LM Studio (127.0.0.1:1234) — %1").arg(model.isEmpty() ? "модель загружена" : model),
-                    "http://127.0.0.1:1234/v1/chat/completions", model};
+    const AiHardwareInfo hw = checkHardwareRequirements();
+    if (hw.meetsLocalMin) {
+        // 2. LM Studio (127.0.0.1:1234)
+        {
+            bool alive = false;
+            QString model = probeOpenAiModels("127.0.0.1", 1234, "/v1/models", &alive);
+            if (alive && !model.isEmpty()) {
+                return {true, "lmstudio", QString("LM Studio (локально) — %1").arg(model),
+                        "http://127.0.0.1:1234/v1/chat/completions", model};
+            }
+        }
+        // 3. Ollama (127.0.0.1:11434) — доступна ТОЛЬКО если есть хотя бы одна модель!
+        {
+            bool alive = false;
+            QString model = probeOpenAiModels("127.0.0.1", 11434, "/api/tags", &alive);
+            if (alive && !model.isEmpty()) {
+                return {true, "ollama", QString("Ollama (локально) — %1").arg(model),
+                        "http://127.0.0.1:11434/v1/chat/completions", model};
+            }
+        }
+        // 4. Портативный llama-server (127.0.0.1:8080)
+        {
+            bool alive = false;
+            QString model = probeOpenAiModels("127.0.0.1", 8080, "/v1/models", &alive);
+            if (alive) {
+                return {true, "llama-server", "Портативный llama-server (127.0.0.1:8080)",
+                        "http://127.0.0.1:8080/v1/chat/completions", model};
+            }
         }
     }
 
-    // 3. Ollama (127.0.0.1:11434)
-    {
-        bool alive = false;
-        QString model = probeOpenAiModels("127.0.0.1", 11434, "/api/tags", &alive);
-        if (alive) {
-            return {true, "ollama", QString("Ollama (127.0.0.1:11434) — %1").arg(model.isEmpty() ? "готово" : model),
-                    "http://127.0.0.1:11434/v1/chat/completions", model};
-        }
+    // 5. Облачный OpenAI-совместимый API (если задан ключ и разрешён резерв)
+    if (cloudFallbackEnabled() && !cloudApiKey().isEmpty()) {
+        return {true, "cloud",
+                QString("Облачный API (%1)%2").arg(cloudModelName(), hw.meetsLocalMin ? " (резерв)" : " (слабый ПК)"),
+                cloudEndpointUrl(), cloudModelName()};
     }
 
-    // 4. Портативный llama-server (127.0.0.1:8080)
-    {
-        bool alive = false;
-        QString model = probeOpenAiModels("127.0.0.1", 8080, "/v1/models", &alive);
-        if (alive) {
-            return {true, "llama-server", "Портативный llama-server (127.0.0.1:8080)",
-                    "http://127.0.0.1:8080/v1/chat/completions", model};
-        }
+    // 6. Бесплатный онлайн-поиск без ключей (Википедия + DuckDuckGo)
+    if (cloudFallbackEnabled()) {
+        return {true, "online",
+                hw.meetsLocalMin ? "Онлайн-резерв (без ключей; нажмите «Автоподключить Ollama»)" : "Онлайн-режим без ключей (слабый ПК < 8 ГБ ОЗУ)",
+                QString(), QString()};
     }
 
-    return {false, "offline", "Офлайн-анализатор (без LLM — локальные серверы не запущены)", QString(), QString()};
+    return {false, "offline", "Офлайн-анализатор (локальные серверы не запущены)", QString(), QString()};
 }
 
-QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt, bool* usedLlmOut) {
-    if (usedLlmOut) *usedLlmOut = false;
-    AiBackendStatus backend = detectActiveBackend();
-    if (!backend.available) return QString();
-
+static QString callChatCompletions(const QString& endpointUrl, const QString& modelName,
+                                   const QString& systemPrompt, const QString& userPrompt,
+                                   const QString& bearerToken, int timeoutMs, bool* okOut) {
+    if (okOut) *okOut = false;
     QString host, path;
     INTERNET_PORT port = 80;
-    parseHostPort(backend.endpointUrl, host, port, path);
+    bool isHttps = false;
+    parseHostPort(endpointUrl, host, port, path, &isHttps);
+    if (path.isEmpty()) path = "/v1/chat/completions";
 
-    QJsonObject sysMsg;
-    sysMsg["role"] = "system";
-    sysMsg["content"] = systemPrompt;
-
-    QJsonObject usrMsg;
-    usrMsg["role"] = "user";
-    usrMsg["content"] = userPrompt;
-
-    QJsonArray msgs;
-    msgs.append(sysMsg);
-    msgs.append(usrMsg);
+    QJsonObject sysMsg; sysMsg["role"] = "system"; sysMsg["content"] = systemPrompt;
+    QJsonObject usrMsg; usrMsg["role"] = "user"; usrMsg["content"] = userPrompt;
+    QJsonArray msgs; msgs.append(sysMsg); msgs.append(usrMsg);
 
     QJsonObject payload;
-    if (!backend.modelName.isEmpty()) payload["model"] = backend.modelName;
+    if (!modelName.isEmpty()) payload["model"] = modelName;
     payload["messages"] = msgs;
-    payload["temperature"] = 0.25;
+    payload["temperature"] = 0.3;
     payload["max_tokens"] = 900;
 
     bool ok = false;
-    QString raw = httpRequest(host, port, path, QJsonDocument(payload).toJson(QJsonDocument::Compact), "POST", 60000, &ok);
+    QString raw = httpRequest(host, port, path, QJsonDocument(payload).toJson(QJsonDocument::Compact),
+                              "POST", timeoutMs, &ok, isHttps, bearerToken);
     if (!ok || raw.isEmpty()) return QString();
-
     QJsonDocument doc = QJsonDocument::fromJson(raw.toUtf8());
     if (!doc.isObject()) return QString();
     QJsonArray choices = doc.object()["choices"].toArray();
     if (choices.isEmpty()) return QString();
-    QString answer = choices[0].toObject()["message"].toObject()["content"].toString().trimmed();
-    if (!answer.isEmpty() && usedLlmOut) *usedLlmOut = true;
-    return answer;
+    QString ans = choices[0].toObject()["message"].toObject()["content"].toString().trimmed();
+    if (!ans.isEmpty() && okOut) *okOut = true;
+    return ans;
+}
+
+QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt, bool* usedLlmOut, QString* providerOut) {
+    if (usedLlmOut) *usedLlmOut = false;
+    if (providerOut) providerOut->clear();
+
+    AiBackendStatus backend = detectActiveBackend();
+
+    // 1. Локальный / пользовательский сервер (если обнаружен с моделью)
+    if (backend.available && backend.kind != "cloud" && backend.kind != "online") {
+        bool ok = false;
+        QString ans = callChatCompletions(backend.endpointUrl, backend.modelName, systemPrompt, userPrompt, {}, 60000, &ok);
+        if (ok && !ans.isEmpty()) {
+            if (usedLlmOut) *usedLlmOut = true;
+            if (providerOut) *providerOut = backend.labelRu;
+            return ans;
+        }
+    }
+
+    // 2. Облачный OpenAI-совместимый API (OpenRouter :free и т.п.), если включён и задан ключ
+    if (cloudFallbackEnabled() && !cloudApiKey().isEmpty()) {
+        bool ok = false;
+        QString ans = callChatCompletions(cloudEndpointUrl(), cloudModelName(), systemPrompt, userPrompt, cloudApiKey(), 30000, &ok);
+        if (ok && !ans.isEmpty()) {
+            if (usedLlmOut) *usedLlmOut = true;
+            if (providerOut) *providerOut = "Облачный API (" + cloudModelName() + ")";
+            return ans;
+        }
+    }
+
+    // 3. Бесплатный онлайн-резерв без API-ключа (Википедия + DuckDuckGo)
+    if (cloudFallbackEnabled()) {
+        QString prov;
+        QString ans = answerViaOnlineFallback(userPrompt, &prov);
+        if (!ans.isEmpty()) {
+            if (providerOut) *providerOut = prov;
+            return ans;
+        }
+    }
+
+    if (providerOut) *providerOut = "Офлайн";
+    return QString();
 }
 
 QString AiAssistant::explainProcessOffline(const QString& processName) {
@@ -565,6 +827,124 @@ namespace {
         if (!translated.isEmpty() && okOut) *okOut = true;
         return translated;
     }
+}
+
+QVector<WebSearchResult> AiAssistant::searchWebInline(const QString& query, int maxResults) {
+    QVector<WebSearchResult> out;
+    const QString q = query.trimmed();
+    if (q.isEmpty() || maxResults <= 0) return out;
+
+    // 1. DuckDuckGo HTML (без ключей, проверено HTTP 200)
+    {
+        const QString url = "https://html.duckduckgo.com/html/?q=" + QString::fromLatin1(QUrl::toPercentEncoding(q));
+        int status = 0;
+        const QByteArray raw = winHttpHttpsGet(url, 8000, &status);
+        if (!raw.isEmpty() && status >= 200 && status < 300) {
+            const QString html = QString::fromUtf8(raw);
+            QRegularExpression linkRe(R"RE(<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>)RE",
+                                      QRegularExpression::DotMatchesEverythingOption);
+            QRegularExpression snipRe(R"RE(<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</div>)RE",
+                                      QRegularExpression::DotMatchesEverythingOption);
+            auto itL = linkRe.globalMatch(html);
+            QStringList snippets;
+            auto itS = snipRe.globalMatch(html);
+            while (itS.hasNext()) {
+                auto ms = itS.next();
+                QString sn = ms.captured(1).isEmpty() ? ms.captured(2) : ms.captured(1);
+                snippets.append(stripHtmlAndDecode(sn));
+            }
+            int idx = 0;
+            while (itL.hasNext() && out.size() < maxResults) {
+                auto ml = itL.next();
+                QString href = ml.captured(1);
+                href.replace("&amp;", "&");
+                if (href.startsWith("//")) href = "https:" + href;
+                // Декодируем редирект DuckDuckGo (?uddg=...)
+                if (href.contains("uddg=")) {
+                    QUrl u(href);
+                    const QString target = QUrlQuery(u).queryItemValue("uddg", QUrl::FullyDecoded);
+                    if (!target.isEmpty()) href = target;
+                }
+                const QString title = stripHtmlAndDecode(ml.captured(2));
+                const QString snippet = (idx < snippets.size()) ? snippets[idx] : QString();
+                if (!title.isEmpty() && href.startsWith("http")) {
+                    out.append({title, href, snippet});
+                }
+                ++idx;
+            }
+        }
+    }
+
+    // 2. Дополнение / резерв через русскую Википедию (API без ключей)
+    if (out.isEmpty()) {
+        const QString url = "https://ru.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit=" +
+                            QString::number(qMin(maxResults, 5)) + "&srsearch=" + QString::fromLatin1(QUrl::toPercentEncoding(q));
+        int status = 0;
+        const QByteArray raw = winHttpHttpsGet(url, 7000, &status);
+        if (!raw.isEmpty() && status >= 200 && status < 300) {
+            const QJsonDocument doc = QJsonDocument::fromJson(raw);
+            const QJsonArray arr = doc.object()["query"].toObject()["search"].toArray();
+            for (const auto& v : arr) {
+                const QJsonObject o = v.toObject();
+                const QString title = o["title"].toString();
+                const QString snip = stripHtmlAndDecode(o["snippet"].toString());
+                const QString link = "https://ru.wikipedia.org/wiki/" + QString::fromLatin1(QUrl::toPercentEncoding(title));
+                if (!title.isEmpty()) out.append({title, link, snip});
+            }
+        }
+    }
+    return out;
+}
+
+QString AiAssistant::answerViaOnlineFallback(const QString& userPrompt, QString* providerOut) {
+    const QString q = userPrompt.trimmed();
+    if (q.isEmpty()) return QString();
+
+    // Короткие приветствия обрабатываем мгновенно
+    const QString ql = q.toLower();
+    if (ql == "привет" || ql == "привет!" || ql == "здравствуй" || ql == "ку" || ql == "hello" || ql == "hi") {
+        if (providerOut) *providerOut = "Онлайн-помощник";
+        return "Привет! Я Stereo Agent. Сейчас работаю через быстрый онлайн-резерв (без ключа) — задай вопрос или нажми Google.";
+    }
+
+    // 1. Русская Википедия — краткая выдержка по лучшему совпадению
+    {
+        const QString searchUrl = "https://ru.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit=1&srsearch=" +
+                                  QString::fromLatin1(QUrl::toPercentEncoding(q));
+        int st = 0;
+        const QByteArray sRaw = winHttpHttpsGet(searchUrl, 6000, &st);
+        if (!sRaw.isEmpty() && st >= 200 && st < 300) {
+            const QJsonArray arr = QJsonDocument::fromJson(sRaw).object()["query"].toObject()["search"].toArray();
+            if (!arr.isEmpty()) {
+                const QString title = arr[0].toObject()["title"].toString();
+                const QString sumUrl = "https://ru.wikipedia.org/api/rest_v1/page/summary/" +
+                                       QString::fromLatin1(QUrl::toPercentEncoding(title));
+                int st2 = 0;
+                const QByteArray sumRaw = winHttpHttpsGet(sumUrl, 6000, &st2);
+                if (!sumRaw.isEmpty() && st2 >= 200 && st2 < 300) {
+                    const QString extract = QJsonDocument::fromJson(sumRaw).object()["extract"].toString().trimmed();
+                    if (!extract.isEmpty()) {
+                        if (providerOut) *providerOut = "Онлайн (Википедия)";
+                        return extract.left(500);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Краткие сниппеты из веб-поиска (DuckDuckGo HTML)
+    const auto results = searchWebInline(q, 3);
+    if (!results.isEmpty()) {
+        if (providerOut) *providerOut = "Онлайн (веб-поиск)";
+        QStringList lines;
+        for (const auto& r : results) {
+            if (!r.snippet.isEmpty()) lines << ("• " + r.title + ": " + r.snippet);
+            else lines << ("• " + r.title);
+        }
+        return lines.join("\n").left(650);
+    }
+
+    return QString();
 }
 
 QString AiAssistant::translateTextToRu(const QString& sourceText, bool* usedLlmOut, QString* providerOut) {

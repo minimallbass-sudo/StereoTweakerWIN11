@@ -504,7 +504,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.1.2", m_sidebar);
+    auto* versionLbl = new QLabel("v1.1.3", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -5985,14 +5985,88 @@ QWidget* MainWindow::createAiTab() {
     stopLocalBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.14);color:#FF99A4;border:1px solid rgba(255,110,125,0.34);border-radius:8px;padding:6px 12px;}");
     auto* openAiDirBtn = new QPushButton("Папка моделей", serverCard);
     openAiDirBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:8px;padding:6px 12px;}");
-    auto* recSoftBtn = new QPushButton("Рекомендуемый софт (LM Studio / Ollama)", serverCard);
+    auto* recSoftBtn = new QPushButton("Рекомендуемый софт", serverCard);
     recSoftBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFE9FF;border:1px solid rgba(96,205,255,0.28);border-radius:8px;padding:6px 12px;}");
+    auto* autoOllamaBtn = new QPushButton("Автоподключить Ollama / GGUF", serverCard);
+    autoOllamaBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:8px;padding:6px 12px;font-weight:700;}");
+    srvBtns->addWidget(autoOllamaBtn);
     srvBtns->addWidget(startLocalBtn);
     srvBtns->addWidget(stopLocalBtn);
     srvBtns->addWidget(openAiDirBtn);
     srvBtns->addWidget(recSoftBtn);
     srvBtns->addStretch();
     svL->addLayout(srvBtns);
+
+    // Проверка железа ПК и гибридный облачный/онлайн-резерв
+    const AiHardwareInfo hwInfo = AiAssistant::checkHardwareRequirements();
+    auto* hwLbl = new QLabel("Железо ПК: " + hwInfo.summaryRu, serverCard);
+    hwLbl->setStyleSheet(hwInfo.meetsLocalMin
+        ? "color:#7CE070;font-size:11.5px;font-weight:600;"
+        : "color:#FCD252;font-size:11.5px;font-weight:600;");
+    svL->addWidget(hwLbl);
+
+    auto* cloudChk = new QCheckBox("Автопереключение на облачный / онлайн-резерв, если локальная LLM недоступна", serverCard);
+    cloudChk->setChecked(AiAssistant::cloudFallbackEnabled());
+    svL->addWidget(cloudChk);
+
+    auto* cloudRow = new QHBoxLayout();
+    auto* cloudUrlEdit = new QLineEdit(AiAssistant::cloudEndpointUrl(), serverCard);
+    cloudUrlEdit->setPlaceholderText("Cloud URL (напр. https://openrouter.ai/api/v1/chat/completions)");
+    cloudUrlEdit->setStyleSheet("QLineEdit{background:rgba(255,255,255,0.05);color:#FFFFFF;border:1px solid rgba(96,205,255,0.22);border-radius:7px;padding:6px 10px;font-size:11.5px;}");
+    auto* cloudKeyEdit = new QLineEdit(AiAssistant::cloudApiKey(), serverCard);
+    cloudKeyEdit->setPlaceholderText("API-ключ (опционально, бесплатно на OpenRouter)");
+    cloudKeyEdit->setEchoMode(QLineEdit::Password);
+    cloudKeyEdit->setFixedWidth(210);
+    cloudKeyEdit->setStyleSheet(cloudUrlEdit->styleSheet());
+    auto* cloudModelEdit = new QLineEdit(AiAssistant::cloudModelName(), serverCard);
+    cloudModelEdit->setPlaceholderText("openrouter/free");
+    cloudModelEdit->setFixedWidth(135);
+    cloudModelEdit->setStyleSheet(cloudUrlEdit->styleSheet());
+    auto* cloudSaveBtn = new QPushButton("Сохранить облако", serverCard);
+    cloudSaveBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#60CDFF;border:1px solid rgba(96,205,255,0.42);border-radius:7px;padding:6px 12px;font-weight:600;font-size:11.5px;}");
+    cloudRow->addWidget(cloudUrlEdit, 1);
+    cloudRow->addWidget(cloudKeyEdit);
+    cloudRow->addWidget(cloudModelEdit);
+    cloudRow->addWidget(cloudSaveBtn);
+    svL->addLayout(cloudRow);
+
+    connect(cloudChk, &QCheckBox::toggled, this, [this](bool on){
+        AiAssistant::setCloudFallbackEnabled(on);
+        refreshAiStatus();
+    });
+    connect(cloudSaveBtn, &QPushButton::clicked, this, [this, cloudUrlEdit, cloudKeyEdit, cloudModelEdit](){
+        AiAssistant::setCloudEndpointUrl(cloudUrlEdit->text());
+        AiAssistant::setCloudApiKey(cloudKeyEdit->text());
+        AiAssistant::setCloudModelName(cloudModelEdit->text());
+        refreshAiStatus();
+        QMessageBox::information(this, "Облачный резерв", "Настройки облачного API сохранены.");
+    });
+    connect(autoOllamaBtn, &QPushButton::clicked, this, [this, autoOllamaBtn](){
+        autoOllamaBtn->setEnabled(false);
+        autoOllamaBtn->setText("Подключаю…");
+        std::thread([this, autoOllamaBtn](){
+            QString msg;
+            AiAssistant::ensureLocalLlmReady(&msg);
+            QMetaObject::invokeMethod(this, [this, autoOllamaBtn, msg](){
+                autoOllamaBtn->setEnabled(true);
+                autoOllamaBtn->setText("Автоподключить Ollama / GGUF");
+                refreshAiStatus();
+                QMessageBox::information(this, "Автоподключение ИИ", msg);
+            }, Qt::QueuedConnection);
+        }).detach();
+    });
+
+    // Тихое автоподключение локальной LLM при старте (только если ПК тянет и Ollama установлена)
+    if (hwInfo.meetsLocalMin && !AiAssistant::findOllamaExe().isEmpty()) {
+        QTimer::singleShot(3500, this, [this](){
+            std::thread([this](){
+                QString dummy;
+                if (AiAssistant::ensureLocalLlmReady(&dummy)) {
+                    QMetaObject::invokeMethod(this, [this](){ refreshAiStatus(); }, Qt::QueuedConnection);
+                }
+            }).detach();
+        });
+    }
     modL->addWidget(serverCard);
 
     auto* guideCard = new QFrame(modelsPage);
@@ -6521,7 +6595,80 @@ QWidget* MainWindow::createAiTab() {
     hkRow->addWidget(cueCombo);
     auto* testBeepBtn = new QPushButton("Тест звука", ctrlCard);
     testBeepBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.38);border-radius:8px;padding:4px 10px;}");
+    auto* customSoundsBtn = new QPushButton("Свои звуки (8 событий)…", ctrlCard);
+    customSoundsBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.4);border-radius:8px;padding:4px 10px;font-weight:600;}");
+    connect(customSoundsBtn, &QPushButton::clicked, this, [this](){
+        QDialog dlg(this);
+        dlg.setWindowTitle("Свои звуки событий Stereo Agent");
+        dlg.resize(620, 440);
+        dlg.setStyleSheet("QDialog{background:#0E1524;color:#E6F2FF;}QLabel{color:#CFE9FF;}");
+        auto* vl = new QVBoxLayout(&dlg);
+        vl->setContentsMargins(16, 14, 16, 14);
+        vl->setSpacing(8);
+        auto* tip = new QLabel("Выберите свои файлы (.wav / .mp3) для любого действия Stereo Agent. Без файла играет встроенный сигнал.", &dlg);
+        tip->setWordWrap(true);
+        tip->setStyleSheet("color:#8BA3C0;font-size:11.5px;");
+        vl->addWidget(tip);
+
+        const QVector<AgentSoundEvent> events = {
+            AgentSoundEvent::Click,
+            AgentSoundEvent::Thinking,
+            AgentSoundEvent::Reply,
+            AgentSoundEvent::Select,
+            AgentSoundEvent::Minimize,
+            AgentSoundEvent::Disable,
+            AgentSoundEvent::Send,
+            AgentSoundEvent::VoiceInput
+        };
+        for (AgentSoundEvent ev : events) {
+            auto* rFrame = new QFrame(&dlg);
+            rFrame->setStyleSheet("QFrame{background:rgba(255,255,255,0.04);border:1px solid rgba(96,205,255,0.16);border-radius:8px;}QLabel{border:none;background:transparent;}");
+            auto* rl = new QHBoxLayout(rFrame);
+            rl->setContentsMargins(10, 6, 10, 6);
+            auto* lbl = new QLabel(StereoAiWidget::soundEventLabel(ev), rFrame);
+            lbl->setMinimumWidth(190);
+            lbl->setStyleSheet("color:#EAF4FF;font-weight:600;");
+            const QString cur = StereoAiWidget::customSoundPath(ev);
+            auto* pathLbl = new QLabel(cur.isEmpty() ? "Встроенный звук" : QFileInfo(cur).fileName(), rFrame);
+            pathLbl->setStyleSheet("color:#8FA8C8;font-size:11px;");
+            auto* pickB = new QPushButton("Выбрать…", rFrame);
+            auto* playB = new QPushButton("▶", rFrame);
+            auto* clrB = new QPushButton("Сброс", rFrame);
+            pickB->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.35);border-radius:6px;padding:4px 10px;}");
+            playB->setFixedWidth(34);
+            playB->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.4);border-radius:6px;padding:4px;}");
+            clrB->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFE9FF;border:1px solid rgba(255,255,255,0.18);border-radius:6px;padding:4px 9px;}");
+            rl->addWidget(lbl);
+            rl->addWidget(pathLbl, 1);
+            rl->addWidget(pickB);
+            rl->addWidget(playB);
+            rl->addWidget(clrB);
+            vl->addWidget(rFrame);
+
+            connect(pickB, &QPushButton::clicked, &dlg, [this, ev, pathLbl](){
+                QString fp = QFileDialog::getOpenFileName(this, "Выберите звук для «" + StereoAiWidget::soundEventLabel(ev) + "»",
+                                                          QString(), "Audio (*.wav *.mp3 *.wma)");
+                if (!fp.isEmpty()) {
+                    StereoAiWidget::setCustomSoundPath(ev, fp);
+                    pathLbl->setText(QFileInfo(fp).fileName());
+                    StereoAiWidget::instance().playEventSound(ev);
+                }
+            });
+            connect(playB, &QPushButton::clicked, &dlg, [ev](){ StereoAiWidget::instance().playEventSound(ev); });
+            connect(clrB, &QPushButton::clicked, &dlg, [ev, pathLbl](){
+                StereoAiWidget::setCustomSoundPath(ev, QString());
+                pathLbl->setText("Встроенный звук");
+            });
+        }
+        auto* okBtn = new QPushButton("Готово", &dlg);
+        okBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:8px;padding:7px 20px;font-weight:700;}");
+        connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+        vl->addStretch();
+        vl->addWidget(okBtn, 0, Qt::AlignRight);
+        dlg.exec();
+    });
     hkRow->addWidget(testBeepBtn);
+    hkRow->addWidget(customSoundsBtn);
     hkRow->addStretch();
 
     auto* sizeRow = new QHBoxLayout();
@@ -6872,8 +7019,13 @@ QWidget* MainWindow::createAiTab() {
         }
         runAiTask(q, [q]() {
             bool usedLlm = false;
-            QString ans = AiAssistant::ask(StereoAiWidget::loadSettings().systemPrompt, q, &usedLlm);
-            return usedLlm ? ans : QString("Локальная нейросеть не запущена. Откройте вкладку «Модели» для подключения Microsoft Phi-3 Mini, Qwen2.5 или Gemma 3.");
+            QString prov;
+            const QString sys = StereoAiWidget::loadSettings().systemPrompt + StereoAiWidget::activeSkillsPromptSuffix();
+            QString ans = AiAssistant::ask(sys, q, &usedLlm, &prov);
+            if (!ans.trimmed().isEmpty()) {
+                return (prov.isEmpty() ? QString() : ("[" + prov + "]\n\n")) + ans;
+            }
+            return QString("Не удалось получить ответ (нет сети и локальная LLM не запущена). Откройте вкладку «Модели».");
         });
     };
     connect(sendBtn, &QPushButton::clicked, this, sendFreePrompt);

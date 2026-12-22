@@ -375,7 +375,7 @@ void TranslatorBadgeWidget::showAtCursor(const QPoint& globalPos, bool oppositeT
     if (oppositeToContextMenu) {
         // Стрелка курсора — центр: меню в одну сторону, иконка плотно в противоположную
         QPoint opp = contextMenuOppositeDir(globalPos, avail);
-        const int gap = 6;
+        const int gap = 4;
         int x = (opp.x() < 0) ? (globalPos.x() - width() - gap) : (globalPos.x() + gap);
         int y = (opp.y() < 0) ? (globalPos.y() - height() - gap) : (globalPos.y() + gap);
         pos = QPoint(x, y);
@@ -1104,6 +1104,9 @@ QString SelectionTranslator::tryReadLocalQtSelection() const {
     if (auto* le = qobject_cast<QLineEdit*>(fw)) {
         return le->selectedText().trimmed();
     }
+    if (auto* lbl = qobject_cast<QLabel*>(fw)) {
+        if (lbl->hasSelectedText()) return lbl->selectedText().trimmed();
+    }
     return {};
 }
 
@@ -1126,8 +1129,8 @@ void SelectionTranslator::handleClipboardChanged(const QPoint& cursorPos, bool f
     m_lastBadgeClock.restart();
     m_pendingText = clipTxt;
     m_pendingPos = cursorPos;
-    m_pendingOpposite = false;
-    if (m_badge) m_badge->showAtCursor(cursorPos, false);
+    m_pendingOpposite = true;
+    if (m_badge) m_badge->showAtCursor(cursorPos, true);
 }
 
 void SelectionTranslator::pollTick() {
@@ -1223,14 +1226,13 @@ void SelectionTranslator::handleSelectionGestureEnded(const QPoint& releasePos) 
             m_lastProbeClock.restart();
             m_pendingText = localSel;
             m_pendingPos = releasePos;
-            m_pendingOpposite = false;
-            if (m_badge) m_badge->showAtCursor(releasePos, false);
+            m_pendingOpposite = true;
+            if (m_badge) m_badge->showAtCursor(releasePos, true);
         }
         return;
     }
 
     if (isExcludedWindow(fgHwnd)) return;
-    if (!isCursorIBeam() && !isLikelyTextWindow(fgHwnd)) return;
 
     if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) || (GetAsyncKeyState(VK_MENU) & 0x8000) ||
         (GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
@@ -1277,9 +1279,9 @@ void SelectionTranslator::captureSelectedTextAsync(const QPoint& releasePos) {
             if (captured.size() >= 2 && captured.size() <= 8000 && hasAlphaChars(captured)) {
                 selfPtr->m_pendingText = captured;
                 selfPtr->m_pendingPos = releasePos;
-                selfPtr->m_pendingOpposite = false;
+                selfPtr->m_pendingOpposite = true;
                 selfPtr->m_lastBadgeClock.restart();
-                if (selfPtr->m_badge) selfPtr->m_badge->showAtCursor(releasePos, false);
+                if (selfPtr->m_badge) selfPtr->m_badge->showAtCursor(releasePos, true);
             }
         }, Qt::QueuedConnection);
     }).detach();
