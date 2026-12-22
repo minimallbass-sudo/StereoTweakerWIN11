@@ -9,12 +9,14 @@
 #include <QHash>
 #include <QImage>
 #include <QPixmap>
+#include <QByteArray>
 #include "WindhawkBridge.h"
 #include "WindhawkSourceParser.h"
 
 struct SandboxScreenshot {
     QString url;
     QImage image;
+    QByteArray rawBytes;
 };
 
 class WindhawkModSandboxCanvas : public QWidget {
@@ -66,15 +68,17 @@ class WindhawkScreenshotStage : public QWidget {
 public:
     explicit WindhawkScreenshotStage(QWidget* parent = nullptr);
     void setScreenshots(const QVector<SandboxScreenshot>& shots);
-    void addOrUpdateScreenshot(const QString& url, const QImage& img);
+    void addOrUpdateScreenshot(const QString& url, const QImage& img, const QByteArray& rawBytes = QByteArray());
     void setStatusMessage(const QString& msg);
     int count() const { return m_shots.size(); }
     int currentIndex() const { return m_index; }
     void step(int delta);
     QString currentUrl() const;
+    void openFullscreenViewer();
 
 signals:
     void countChanged(int count);
+    void fullscreenRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -102,7 +106,7 @@ public:
 
     // Загрузка/добавление реальных скриншотов из Readme (i.imgur.com и др.)
     void clearScreenshots();
-    void addScreenshot(const QString& url, const QImage& image);
+    void addScreenshot(const QString& url, const QImage& image, const QByteArray& rawBytes = QByteArray());
     void setScreenshotStatus(const QString& status);
     void switchToScreenshotsMode(bool on);
 
@@ -122,6 +126,7 @@ private:
     QPushButton* m_prevShotBtn = nullptr;
     QPushButton* m_nextShotBtn = nullptr;
     QPushButton* m_openShotBtn = nullptr;
+    QPushButton* m_fullscreenShotBtn = nullptr;
     QLabel* m_shotCounterLbl = nullptr;
 
     QString m_modId;

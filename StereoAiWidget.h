@@ -42,6 +42,9 @@ struct StereoAgentSettings {
     bool globalHotkey = true;
     int hotkeyPreset = 0;       // 0=Ctrl+Alt+Space, 1=Ctrl+Shift+Space, 2=Alt+Space, 3=Ctrl+Alt+A
     int orbSize = 116;          // 96, 116, 136
+    int orbColorTheme = 0;      // 0=Синий, 1=Изумрудный, 2=Фиолетовый, 3=Янтарный, 4=Коралловый
+    bool hourlyChimeEnabled = false;
+    int pomodoroMinutes = 25;   // 5..90 мин
     bool ttsEnabled = true;
     int ttsRate = 0;            // -10..+10
     bool showTrayIcon = true;
@@ -91,7 +94,10 @@ public:
     void setMediaPlayingHint(bool playing);
     void sendPlayPauseKey();
     void showPromoToastNow();
+    void showNotification(const QString& title, const QString& message, int durationSec = 7, const QString& clickUrl = QString());
     void reloadPromoToastSettings();
+    void startPomodoro(int minutes = -1);
+    void stopPomodoro();
 
     static StereoPromoToastSettings loadPromoToastSettings();
     static void savePromoToastSettings(const StereoPromoToastSettings& p);
@@ -159,6 +165,9 @@ private:
     bool m_cornerLatched = false;
     qint64 m_lastInteractMs = 0;
     int m_promoIdx = 0;
+    int m_lastChimeHour = -1;
+    int m_pomodoroLeftSec = 0;
+    QTimer* m_pomodoroTimer = nullptr;
     StereoPromoToastSettings m_promoSettings;
     qreal m_mediaDelaySec = 0.0;
     qreal m_mediaSlide = 0.0;

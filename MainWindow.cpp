@@ -17,6 +17,18 @@
 #include "Win11Backdrop.h"
 #include "WindhawkSourceParser.h"
 #include "WindhawkModSandboxWidget.h"
+
+// Запрет случайного изменения значений модов колёсиком мыши — только кликом / стрелкой
+class NoWheelFilter : public QObject {
+public:
+    explicit NoWheelFilter(QObject* parent = nullptr) : QObject(parent) {}
+protected:
+    bool eventFilter(QObject*, QEvent* e) override {
+        if (e->type() == QEvent::Wheel) return true;
+        return false;
+    }
+};
+
 #include <QTextBrowser>
 #include <QSpinBox>
 #include <QPointer>
@@ -504,7 +516,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.1.6", m_sidebar);
+    auto* versionLbl = new QLabel("v1.1.7", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -3032,6 +3044,120 @@ QWidget* MainWindow::createCleanerBoostTab() {
     boostRow->setContentsMargins(16, 8, 16, 10);
     boostRow->setSpacing(6);
 
+    auto* boostTopRow = new QHBoxLayout();
+    auto* binBtn = new QPushButton("🗑 Корзина (предпросмотр и восстановление)", boostCard);
+    binBtn->setCursor(Qt::PointingHandCursor);
+    binBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.14);color:#CFE9FF;border:1px solid rgba(96,205,255,0.34);border-radius:7px;padding:4px 12px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.28);color:#FFFFFF;}");
+    connect(binBtn, &QPushButton::clicked, this, [this]() {
+        QDialog dlg(this);
+        dlg.setWindowTitle("Корзина Windows — предпросмотр и восстановление");
+        dlg.resize(840, 520);
+        dlg.setStyleSheet("QDialog{background:#111722;color:#FFFFFF;}QTableWidget{background:rgba(255,255,255,0.04);color:#EAF4FF;border:1px solid rgba(96,205,255,0.22);border-radius:8px;}QHeaderView::section{background:rgba(96,205,255,0.14);color:#9FD8FF;border:none;padding:6px;font-weight:700;}QPushButton{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.18);border-radius:7px;padding:6px 12px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.24);}");
+        auto* vl = new QVBoxLayout(&dlg);
+        auto* tbl = new QTableWidget(&dlg);
+        tbl->setColumnCount(4);
+        tbl->setHorizontalHeaderLabels({"Имя файла / папки", "Исходный путь", "Размер", "Дата удаления"});
+        tbl->horizontalHeader()->setStretchLastSection(true);
+        tbl->setColumnWidth(0, 220);
+        tbl->setColumnWidth(1, 300);
+        tbl->setColumnWidth(2, 100);
+        tbl->setSelectionBehavior(QAbstractItemView::SelectRows);
+        tbl->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        tbl->verticalHeader()->setVisible(false);
+        vl->addWidget(tbl, 1);
+
+        auto* previewLbl = new QLabel("Выберите элемент для предпросмотра информации.", &dlg);
+        previewLbl->setWordWrap(true);
+        previewLbl->setStyleSheet("background:rgba(255,255,255,0.04);border:1px solid rgba(96,205,255,0.18);border-radius:8px;padding:8px 10px;color:#CFE9FF;font-size:12px;");
+        vl->addWidget(previewLbl);
+
+        auto* row = new QHBoxLayout();
+        auto* refreshBtn = new QPushButton("↻ Обновить", &dlg);
+        auto* restoreBtn = new QPushButton("↩ Восстановить", &dlg);
+        restoreBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.20);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:7px;padding:6px 12px;font-weight:700;}");
+        auto* restoreToBtn = new QPushButton("📁 Восстановить в папку…", &dlg);
+        auto* emptyBtn = new QPushButton("🗑 Очистить корзину", &dlg);
+        emptyBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.18);color:#FF99A4;border:1px solid rgba(255,110,125,0.42);border-radius:7px;padding:6px 12px;font-weight:700;}");
+        auto* closeBtn = new QPushButton("Закрыть", &dlg);
+        row->addWidget(refreshBtn);
+        row->addWidget(restoreBtn);
+        row->addWidget(restoreToBtn);
+        row->addWidget(emptyBtn);
+        row->addStretch();
+        row->addWidget(closeBtn);
+        vl->addLayout(row);
+
+        auto loadBin = [tbl, previewLbl]() {
+            tbl->setRowCount(0);
+            const QString ps =
+                "$sh=New-Object -ComObject Shell.Application;"
+                "$rb=$sh.Namespace(0x0A);"
+                "$items=@();foreach($it in $rb.Items()){"
+                "$items += [pscustomobject]@{Name=$it.Name;Orig=$rb.GetDetailsOf($it,1);Date=$rb.GetDetailsOf($it,2);Size=$rb.GetDetailsOf($it,3);Path=$it.Path}"
+                "};$items|ConvertTo-Json -Compress";
+            QProcess p;
+            p.start("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
+            if (!p.waitForFinished(12000)) return;
+            const QByteArray out = p.readAllStandardOutput().trimmed();
+            if (out.isEmpty()) { previewLbl->setText("Корзина пуста."); return; }
+            QJsonDocument doc = QJsonDocument::fromJson(out);
+            QJsonArray arr;
+            if (doc.isArray()) arr = doc.array();
+            else if (doc.isObject()) arr.append(doc.object());
+            tbl->setRowCount(arr.size());
+            for (int i = 0; i < arr.size(); ++i) {
+                const auto o = arr[i].toObject();
+                auto* nIt = new QTableWidgetItem(o["Name"].toString());
+                nIt->setData(Qt::UserRole, o["Path"].toString());
+                tbl->setItem(i, 0, nIt);
+                tbl->setItem(i, 1, new QTableWidgetItem(o["Orig"].toString()));
+                tbl->setItem(i, 2, new QTableWidgetItem(o["Size"].toString()));
+                tbl->setItem(i, 3, new QTableWidgetItem(o["Date"].toString()));
+            }
+            previewLbl->setText(arr.isEmpty() ? "Корзина пуста." : QString("В корзине элементов: %1").arg(arr.size()));
+        };
+        connect(tbl, &QTableWidget::currentCellChanged, &dlg, [tbl, previewLbl](int r, int, int, int) {
+            if (r < 0 || !tbl->item(r, 0)) return;
+            previewLbl->setText(QString("<b>%1</b><br>Исходное место: %2  •  Размер: %3  •  Удалено: %4")
+                .arg(tbl->item(r, 0)->text(), tbl->item(r, 1)->text(), tbl->item(r, 2)->text(), tbl->item(r, 3)->text()));
+        });
+        connect(refreshBtn, &QPushButton::clicked, &dlg, loadBin);
+        connect(restoreBtn, &QPushButton::clicked, &dlg, [tbl, loadBin]() {
+            const int r = tbl->currentRow();
+            if (r < 0 || !tbl->item(r, 0)) return;
+            QString name = tbl->item(r, 0)->text();
+            QString orig = tbl->item(r, 1)->text();
+            QString srcPath = tbl->item(r, 0)->data(Qt::UserRole).toString();
+            QString dstDir = orig;
+            if (dstDir.isEmpty()) return;
+            QString ps = QString("Move-Item -LiteralPath '%1' -Destination '%2' -Force").arg(srcPath.replace("'", "''"), (dstDir + "\\" + name).replace("'", "''"));
+            QProcess::execute("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
+            loadBin();
+        });
+        connect(restoreToBtn, &QPushButton::clicked, &dlg, [&dlg, tbl, loadBin]() {
+            const int r = tbl->currentRow();
+            if (r < 0 || !tbl->item(r, 0)) return;
+            QString dstDir = QFileDialog::getExistingDirectory(&dlg, "Выберите папку для восстановления");
+            if (dstDir.isEmpty()) return;
+            QString name = tbl->item(r, 0)->text();
+            QString srcPath = tbl->item(r, 0)->data(Qt::UserRole).toString();
+            QString ps = QString("Move-Item -LiteralPath '%1' -Destination '%2' -Force").arg(srcPath.replace("'", "''"), QDir::toNativeSeparators(dstDir + "/" + name).replace("'", "''"));
+            QProcess::execute("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
+            loadBin();
+        });
+        connect(emptyBtn, &QPushButton::clicked, &dlg, [&dlg, loadBin]() {
+            if (QMessageBox::question(&dlg, "Очистить корзину", "Безвозвратно удалить все файлы из корзины?") != QMessageBox::Yes) return;
+            QProcess::execute("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"});
+            loadBin();
+        });
+        connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+        loadBin();
+        dlg.exec();
+    });
+    boostTopRow->addStretch();
+    boostTopRow->addWidget(binBtn);
+    boostRow->addLayout(boostTopRow);
+
     m_ramStatsLabel = new QLabel("Оперативная память...", boostCard);
     m_ramStatsLabel->setAlignment(Qt::AlignCenter);
     m_ramStatsLabel->setStyleSheet("color: rgba(255,255,255,0.9); font-size: 12.5px; font-weight: 600; border: none; background: transparent;");
@@ -3961,43 +4087,31 @@ QWidget* MainWindow::createModsTab() {
     );
     connect(addModBtn, &QPushButton::clicked, this, [this]() { openAddCustomModDialog(); });
 
-    auto* delModBtn = new QPushButton("Удалить", engineBar);
-    delModBtn->setIcon(makeFluentGlyphIcon("\uE74D", QColor("#FF99A4")));
-    delModBtn->setIconSize(QSize(12, 12));
-    delModBtn->setCursor(Qt::PointingHandCursor);
-    delModBtn->setToolTip("Удалить выбранный мод из списка и реестра");
-    delModBtn->setStyleSheet(
-        "QPushButton { background-color: rgba(255,110,125,0.14); color: #FF99A4; "
-        "border: 1px solid rgba(255,110,125,0.34); border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
-        "QPushButton:hover { background-color: rgba(255,110,125,0.26); }"
+    auto* checkModUpdBtn = new QPushButton("↻ Обновления модов", engineBar);
+    checkModUpdBtn->setCursor(Qt::PointingHandCursor);
+    checkModUpdBtn->setToolTip("Проверить наличие обновлений установленных модов Windhawk");
+    checkModUpdBtn->setStyleSheet(
+        "QPushButton { background-color: rgba(108,203,95,0.16); color: #7CE070; "
+        "border: 1px solid rgba(108,203,95,0.38); border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; }"
+        "QPushButton:hover { background-color: rgba(108,203,95,0.28); }"
     );
-    connect(delModBtn, &QPushButton::clicked, this, [this]() {
-        int r = m_modsTable ? m_modsTable->currentRow() : -1;
-        if (r < 0) return;
-        QTableWidgetItem* it = m_modsTable->item(r, 0);
-        if (!it) return;
-        int idx = it->data(Qt::UserRole).toInt();
-        if (idx < 0 || idx >= m_mods.size()) return;
-        const auto m = m_mods[idx];
-        auto ans = QMessageBox::question(this, "Удалить мод",
-            QString("Удалить мод «%1» (%2) из списка и из реестра Windhawk?").arg(m.title, m.windhawkModId.isEmpty() ? m.id : m.windhawkModId),
-            QMessageBox::Yes | QMessageBox::No);
-        if (ans != QMessageBox::Yes) return;
-        QString err;
-        if (WindhawkBridge::removeCustomMod(m.id, true, &err)) {
-            reloadModsTable();
-            m_modsFeedbackLabel->setStyleSheet("color: #FCE100; font-size: 12px;");
-            m_modsFeedbackLabel->setText(QString("Мод «%1» удалён.").arg(m.title));
+    connect(checkModUpdBtn, &QPushButton::clicked, this, [this]() {
+        reloadModsTable();
+        QString whPath = WindhawkBridge::windhawkExecutablePath();
+        if (!whPath.isEmpty()) {
+            m_modsFeedbackLabel->setStyleSheet("color: #7CE070; font-size: 12px;");
+            m_modsFeedbackLabel->setText("Список модов синхронизирован с Windhawk. Для обновления отдельного мода нажмите «↗ Открыть в Windhawk».");
+            StereoAiWidget::instance().showNotification("↻ STEREO MOD", "Список и состояния модов синхронизированы с Windhawk.", 5);
         } else {
-            m_modsFeedbackLabel->setStyleSheet("color: #FF99A4; font-size: 12px;");
-            m_modsFeedbackLabel->setText(err);
+            m_modsFeedbackLabel->setStyleSheet("color: #FCE100; font-size: 12px;");
+            m_modsFeedbackLabel->setText("Windhawk не найден на ПК. Установите бесплатный движок с windhawk.net для синхронизации обновлений.");
         }
     });
 
     ebl->addWidget(m_whEngineStatusLbl, 1);
     ebl->addWidget(whInfoBtn);
     ebl->addWidget(addModBtn);
-    ebl->addWidget(delModBtn);
+    ebl->addWidget(checkModUpdBtn);
     ebl->addWidget(downloadWhBtn);
     ebl->addWidget(startWhBtn);
     ebl->addWidget(stopWhBtn);
@@ -4361,15 +4475,17 @@ QWidget* MainWindow::createModsTab() {
     splitRow->addWidget(modCatRail, 0);
 
     m_modsTable = new QTableWidget(page);
-    m_modsTable->setColumnCount(5);
-    m_modsTable->setHorizontalHeaderLabels({"Вкл.", "Избр.", "Модуль", "Категория", "Статус"});
+    m_modsTable->setColumnCount(6);
+    m_modsTable->setHorizontalHeaderLabels({"Вкл.", "Избр.", "Модуль", "Категория", "Статус", ""});
     m_modsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    m_modsTable->horizontalHeader()->setStretchLastSection(true);
-    m_modsTable->setColumnWidth(0, 52);
-    m_modsTable->setColumnWidth(1, 52);
-    m_modsTable->setColumnWidth(2, 260);
-    m_modsTable->setColumnWidth(3, 185);
-    m_modsTable->setColumnWidth(4, 110);
+    m_modsTable->horizontalHeader()->setStretchLastSection(false);
+    m_modsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    m_modsTable->setColumnWidth(0, 48);
+    m_modsTable->setColumnWidth(1, 48);
+    m_modsTable->setColumnWidth(3, 170);
+    m_modsTable->setColumnWidth(4, 100);
+    m_modsTable->setColumnWidth(5, 38);
+    m_modsTable->setMouseTracking(true);
     m_modsTable->verticalHeader()->setVisible(false);
     m_modsTable->verticalHeader()->setDefaultSectionSize(m_compactView ? 24 : 33);
     m_modsTable->setIconSize(QSize(16, 16));
@@ -4445,6 +4561,11 @@ QWidget* MainWindow::createModsTab() {
     connect(m_onlyFavoritesCheck, &QCheckBox::toggled, this, [this]() { reloadModsTable(); });
 
     connect(m_modsTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
+        if (row < 0) return;
+        QTableWidgetItem* c = m_modsTable->item(row, 0);
+        if (c) rebuildModInspectorWindow(c->data(Qt::UserRole).toInt());
+    });
+    connect(m_modsTable, &QTableWidget::cellEntered, this, [this](int row, int) {
         if (row < 0) return;
         QTableWidgetItem* c = m_modsTable->item(row, 0);
         if (c) rebuildModInspectorWindow(c->data(Qt::UserRole).toInt());
@@ -4666,6 +4787,31 @@ void MainWindow::reloadModsTable() {
         m_modsTable->setItem(row, 2, titleItem);
         m_modsTable->setItem(row, 3, catItem);
         m_modsTable->setItem(row, 4, statusItem);
+
+        auto* rowDelBtn = new QPushButton("🗑", m_modsTable);
+        rowDelBtn->setFixedSize(26, 24);
+        rowDelBtn->setCursor(Qt::PointingHandCursor);
+        rowDelBtn->setToolTip("Удалить мод «" + m.title + "»");
+        rowDelBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.12);color:#FF99A4;border:none;border-radius:6px;font-size:12px;}QPushButton:hover{background:rgba(255,110,125,0.34);color:#FFFFFF;}");
+        connect(rowDelBtn, &QPushButton::clicked, this, [this, idx]() {
+            if (idx < 0 || idx >= m_mods.size()) return;
+            const auto modSnap = m_mods[idx];
+            if (QMessageBox::question(this, "Удалить мод",
+                QString("Удалить мод «%1» из списка и реестра Windhawk?").arg(modSnap.title),
+                QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) return;
+            QString err;
+            if (WindhawkBridge::removeCustomMod(modSnap.id, true, &err)) {
+                reloadModsTable();
+                if (m_modsFeedbackLabel) {
+                    m_modsFeedbackLabel->setStyleSheet("color: #FCE100; font-size: 12px;");
+                    m_modsFeedbackLabel->setText(QString("Мод «%1» удалён.").arg(modSnap.title));
+                }
+            } else if (m_modsFeedbackLabel) {
+                m_modsFeedbackLabel->setStyleSheet("color: #FF99A4; font-size: 12px;");
+                m_modsFeedbackLabel->setText(err);
+            }
+        });
+        m_modsTable->setCellWidget(row, 5, rowDelBtn);
     }
 
     m_modsTable->blockSignals(false);
@@ -4861,6 +5007,22 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
         QString err;
         bool ok = WindhawkBridge::setModFullState(m_mods[modIndex], checked, &err);
         sandbox->setModEnabled(checked);
+        if (m_modsTable) {
+            bool whRun = WindhawkBridge::isWindhawkRunning();
+            m_modsTable->blockSignals(true);
+            for (int r = 0; r < m_modsTable->rowCount(); ++r) {
+                auto* it = m_modsTable->item(r, 0);
+                if (it && it->data(Qt::UserRole).toInt() == modIndex) {
+                    it->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+                    if (auto* stIt = m_modsTable->item(r, 4)) {
+                        stIt->setText(checked ? (whRun ? "● Активен" : "○ Ожидает WH") : "Выключен");
+                        stIt->setForeground(checked ? (whRun ? QColor("#6CCB5F") : QColor("#FCE100")) : QColor(255, 255, 255, 130));
+                    }
+                    break;
+                }
+            }
+            m_modsTable->blockSignals(false);
+        }
         if (m_modsFeedbackLabel) {
             m_modsFeedbackLabel->setStyleSheet(ok ? "color: #6CCB5F; font-size: 12px;" : "color: #FF99A4; font-size: 12px;");
             m_modsFeedbackLabel->setText(ok ? QString("Мод «%1» %2.").arg(m_mods[modIndex].title, checked ? "включён" : "выключен") : err);
@@ -4951,6 +5113,13 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
         lbl->setStyleSheet("color: #FFFFFF; font-size: 12px; border: none; background: transparent;");
         topRow->addWidget(lbl, 1);
 
+        auto* trSetBtn = new QPushButton("A⇄Я", fCard);
+        trSetBtn->setFixedSize(34, 20);
+        trSetBtn->setCursor(Qt::PointingHandCursor);
+        trSetBtn->setToolTip("Перевести название и описание этой настройки на русский");
+        trSetBtn->setStyleSheet("QPushButton { background: rgba(96,205,255,0.14); color: #8AE2FF; border: 1px solid rgba(96,205,255,0.32); border-radius: 4px; font-size: 10px; font-weight: 700; } QPushButton:hover { background: rgba(96,205,255,0.30); color: #FFFFFF; }");
+        topRow->addWidget(trSetBtn);
+
         auto* resetBtn = new QPushButton("↺", fCard);
         resetBtn->setFixedSize(22, 20);
         resetBtn->setCursor(Qt::PointingHandCursor);
@@ -4958,6 +5127,22 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
         resetBtn->setStyleSheet("QPushButton { background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.72); border: none; border-radius: 4px; font-size: 12px; } QPushButton:hover { background: rgba(96,205,255,0.28); color: #FFFFFF; }");
         topRow->addWidget(resetBtn);
         fl->addLayout(topRow);
+
+        connect(trSetBtn, &QPushButton::clicked, this, [this, lbl, trSetBtn, stName = st.displayName, stDesc = st.description, stKey = st.key]() {
+            trSetBtn->setEnabled(false);
+            const QString src = stName + (stDesc.isEmpty() ? QString() : ("\n" + stDesc));
+            std::thread([this, lbl, trSetBtn, src, stKey]() {
+                bool ok = false;
+                QString prov;
+                QString ru = AiAssistant::translateTextToRu(src, &ok, &prov);
+                QMetaObject::invokeMethod(this, [lbl, trSetBtn, ru, stKey]() {
+                    trSetBtn->setEnabled(true);
+                    if (!ru.isEmpty()) {
+                        lbl->setText(QString("<b>%1</b> <span style='color:rgba(255,255,255,0.48); font-size:10.5px;'>(%2)</span>").arg(ru.toHtmlEscaped().replace("\n", "<br>"), stKey));
+                    }
+                }, Qt::QueuedConnection);
+            }).detach();
+        });
 
         if (!st.description.isEmpty()) {
             auto* hint = new QLabel(st.description, fCard);
@@ -4978,6 +5163,8 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
 
         if (st.type == "choice" && !st.options.isEmpty()) {
             auto* cb = new QComboBox(fCard);
+            cb->setFocusPolicy(Qt::StrongFocus);
+            cb->installEventFilter(new NoWheelFilter(cb));
             cb->setMaxVisibleItems(18);
             cb->setStyleSheet(
                 "QComboBox { background-color: rgba(255,255,255,0.09); color: #FFFFFF; "
@@ -5019,6 +5206,8 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
         } else if (st.type == "int") {
             auto* row = new QHBoxLayout();
             auto* spin = new QSpinBox(fCard);
+            spin->setFocusPolicy(Qt::StrongFocus);
+            spin->installEventFilter(new NoWheelFilter(spin));
             spin->setRange(st.minInt, st.maxInt);
             spin->setValue(qBound(st.minInt, st.currentValue.toInt(), st.maxInt));
             spin->setStyleSheet("QSpinBox { background: rgba(255,255,255,0.08); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 5px; padding: 3px 6px; font-size: 12px; min-width: 78px; }");
@@ -5159,7 +5348,7 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
                         QString resKey = "whimg://cache/" + QString::number(qHash(url));
                         browserPtr->document()->addResource(QTextDocument::ImageResource, QUrl(resKey), scaled);
                         imgState->loadedResMap.insert(url, resKey);
-                        if (sandboxPtr) sandboxPtr->addScreenshot(url, img);
+                        if (sandboxPtr) sandboxPtr->addScreenshot(url, img, cached);
                         ++cachedHit;
                         continue;
                     }
@@ -5196,14 +5385,14 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
                     scaled = (img.width() > 540) ? img.scaledToWidth(540, Qt::SmoothTransformation) : img;
                 }
 
-                QMetaObject::invokeMethod(this, [browserPtr, sandboxPtr, statusPtr, imgState, rerenderReadme, url, img, scaled, total]() {
+                QMetaObject::invokeMethod(this, [browserPtr, sandboxPtr, statusPtr, imgState, rerenderReadme, url, img, scaled, bytes, total]() {
                     if (!browserPtr || imgState->cancelled.load()) return;
                     if (!scaled.isNull()) {
                         QString resKey = "whimg://cache/" + QString::number(qHash(url));
                         browserPtr->document()->addResource(QTextDocument::ImageResource, QUrl(resKey), scaled);
                         imgState->loadedResMap.insert(url, resKey);
                         imgState->failedUrls.remove(url);
-                        if (sandboxPtr) sandboxPtr->addScreenshot(url, img);
+                        if (sandboxPtr) sandboxPtr->addScreenshot(url, img, bytes);
                     } else {
                         imgState->failedUrls.insert(url);
                     }
@@ -6957,7 +7146,13 @@ QWidget* MainWindow::createAiTab() {
     sizeCombo->addItem("Очень крупный (136 px)", 136);
     sizeCombo->setCurrentIndex(cfg.orbSize >= 130 ? 2 : (cfg.orbSize <= 100 ? 0 : 1));
     sizeRow->addWidget(sizeCombo);
-    sizeRow->addSpacing(14);
+    sizeRow->addSpacing(10);
+    sizeRow->addWidget(new QLabel("Цвет:", ctrlCard));
+    auto* colorCombo = new QComboBox(ctrlCard);
+    colorCombo->addItems({"Синий", "Изумрудный", "Фиолетовый", "Янтарный", "Коралловый"});
+    colorCombo->setCurrentIndex(cfg.orbColorTheme);
+    sizeRow->addWidget(colorCombo);
+    sizeRow->addSpacing(10);
     sizeRow->addWidget(new QLabel("Микрофон:", ctrlCard));
     auto* micCombo = new QComboBox(ctrlCard);
     micCombo->addItem("Системный по умолчанию");
@@ -6974,7 +7169,60 @@ QWidget* MainWindow::createAiTab() {
     cl->addWidget(trayChk);
     cl->addWidget(dropExpandChk);
     cl->addWidget(mediaChk);
+    auto* extrasRow = new QHBoxLayout();
+    auto* chimeChk = new QCheckBox("Почасовой сигнал времени", ctrlCard);
+    chimeChk->setChecked(cfg.hourlyChimeEnabled);
+    auto* pomSpin = new QSpinBox(ctrlCard);
+    pomSpin->setRange(5, 90);
+    pomSpin->setValue(cfg.pomodoroMinutes);
+    pomSpin->setPrefix("Помодоро ");
+    pomSpin->setSuffix(" мин");
+    auto* pomStartBtn = new QPushButton("▶ Старт", ctrlCard);
+    pomStartBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.42);border-radius:7px;padding:3px 10px;font-weight:600;}");
+    auto* quickActsBtn = new QPushButton("Быстрые действия ПКМ…", ctrlCard);
+    quickActsBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.38);border-radius:7px;padding:3px 10px;font-weight:600;}");
+    connect(pomStartBtn, &QPushButton::clicked, this, [pomSpin](){ StereoAiWidget::instance().startPomodoro(pomSpin->value()); });
+    connect(quickActsBtn, &QPushButton::clicked, this, [this](){
+        QDialog d(this);
+        d.setWindowTitle("Быстрые действия виджета (ПКМ)");
+        d.resize(360, 400);
+        d.setStyleSheet("QDialog{background:#0E1524;color:#EAF4FF;}QCheckBox{color:#EAF4FF;font-size:12.5px;padding:3px;}");
+        auto* vl = new QVBoxLayout(&d);
+        const QVector<QPair<QString, QString>> defs = {
+            {"explorer", "📁 Проводник"}, {"calc", "🧮 Калькулятор"}, {"taskmgr", "📊 Диспетчер задач"},
+            {"snip", "📸 Скриншот экрана"}, {"notepad", "📝 Блокнот"}, {"settings", "⚙ Параметры Windows"},
+            {"terminal", "💻 Терминал"}, {"bin", "🗑 Корзина"}, {"pomodoro", "⏱ Таймер Помодоро"},
+            {"lock", "🔒 Заблокировать ПК"}, {"google", "🔎 Google поиск"}, {"media", "⏯ Пауза / Плей"}
+        };
+        QStringList dis = QSettings().value("StereoAgent/DisabledActions").toStringList();
+        QVector<QPair<QString, QCheckBox*>> chks;
+        for (const auto& kv : defs) {
+            auto* cb = new QCheckBox(kv.second, &d);
+            cb->setChecked(!dis.contains(kv.first));
+            vl->addWidget(cb);
+            chks.append({kv.first, cb});
+        }
+        auto* okB = new QPushButton("Сохранить", &d);
+        okB->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:8px;padding:7px 16px;font-weight:700;}");
+        connect(okB, &QPushButton::clicked, &d, [&](){
+            QStringList newDis;
+            for (const auto& kc : chks) if (!kc.second->isChecked()) newDis << kc.first;
+            QSettings().setValue("StereoAgent/DisabledActions", newDis);
+            d.accept();
+        });
+        vl->addStretch();
+        vl->addWidget(okB, 0, Qt::AlignRight);
+        d.exec();
+    });
+    extrasRow->addWidget(chimeChk);
+    extrasRow->addSpacing(8);
+    extrasRow->addWidget(pomSpin);
+    extrasRow->addWidget(pomStartBtn);
+    extrasRow->addWidget(quickActsBtn);
+    extrasRow->addStretch();
+
     cl->addLayout(autoHideRow);
+    cl->addLayout(extrasRow);
     cl->addWidget(hotkeyChk);
     cl->addWidget(escChk);
     cl->addWidget(soundChk);
@@ -7188,7 +7436,7 @@ QWidget* MainWindow::createAiTab() {
         "<p><b>6.</b> Если при запуске музыки подождать 2–3 секунды, из-за виджета плавно выедет 3D-кнопка Пауза / Плей.</p>");
     hL->addWidget(hView, 1);
 
-    auto applyAgentCfg = [trayChk, dropExpandChk, mediaChk, autoHideChk, autoHideSpin, hotCornerChk, hotkeyChk, escChk, soundChk, hkCombo, cueCombo, sizeCombo, micCombo, ttsChk, rateSlider, sysPromptEdit]() {
+    auto applyAgentCfg = [trayChk, dropExpandChk, mediaChk, autoHideChk, autoHideSpin, hotCornerChk, chimeChk, pomSpin, colorCombo, hotkeyChk, escChk, soundChk, hkCombo, cueCombo, sizeCombo, micCombo, ttsChk, rateSlider, sysPromptEdit]() {
         StereoAgentSettings s;
         s.showTrayIcon = trayChk->isChecked();
         s.autoExpandOnDrop = dropExpandChk->isChecked();
@@ -7196,6 +7444,9 @@ QWidget* MainWindow::createAiTab() {
         s.autoHideEnabled = autoHideChk->isChecked();
         s.autoHideSeconds = autoHideSpin->value();
         s.hotCornerEnabled = hotCornerChk->isChecked();
+        s.hourlyChimeEnabled = chimeChk->isChecked();
+        s.pomodoroMinutes = pomSpin->value();
+        s.orbColorTheme = colorCombo->currentIndex();
         s.globalHotkey = hotkeyChk->isChecked();
         s.escCloses = escChk->isChecked();
         s.soundCue = soundChk->isChecked();
@@ -7209,10 +7460,11 @@ QWidget* MainWindow::createAiTab() {
         StereoAiWidget::instance().applySettings(s);
     };
     connect(widgetChk, &QCheckBox::toggled, this, [](bool on){ on ? StereoAiWidget::instance().showWidget() : StereoAiWidget::instance().hide(); });
-    for (auto* chk : {trayChk, dropExpandChk, mediaChk, autoHideChk, hotCornerChk, hotkeyChk, escChk, soundChk, ttsChk})
+    for (auto* chk : {trayChk, dropExpandChk, mediaChk, autoHideChk, hotCornerChk, chimeChk, hotkeyChk, escChk, soundChk, ttsChk})
         connect(chk, &QCheckBox::toggled, this, [applyAgentCfg]{ applyAgentCfg(); });
-    connect(autoHideSpin, qOverload<int>(&QSpinBox::valueChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
-    for (auto* cb : {hkCombo, cueCombo, sizeCombo, micCombo})
+    for (auto* sp : {autoHideSpin, pomSpin})
+        connect(sp, qOverload<int>(&QSpinBox::valueChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
+    for (auto* cb : {hkCombo, cueCombo, sizeCombo, colorCombo, micCombo})
         connect(cb, qOverload<int>(&QComboBox::currentIndexChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
     connect(rateSlider, &QSlider::valueChanged, this, [applyAgentCfg]{ applyAgentCfg(); });
     connect(sysPromptEdit, &QLineEdit::editingFinished, this, [applyAgentCfg]{ applyAgentCfg(); });
@@ -7809,6 +8061,12 @@ void MainWindow::openRecommendedAdminDialog() {
 
     // Кнопки управления записями
     auto* actRow = new QHBoxLayout();
+    auto* addModAdminBtn = new QPushButton("➕ Добавить мод + анонс", &dlg);
+    addModAdminBtn->setStyleSheet("QPushButton { background-color: rgba(180,160,255,0.20); color: #D5C8FF; border: 1px solid rgba(180,160,255,0.45); border-radius: 7px; padding: 7px 14px; font-weight: 700; }");
+    connect(addModAdminBtn, &QPushButton::clicked, &dlg, [this]() {
+        openAddCustomModDialog();
+        StereoAiWidget::instance().showNotification("🆕 НОВЫЙ МОД", "В каталог Stereo Mod добавлен новый мод! Проверьте раздел «Моды».", 10);
+    });
     auto* addBtn = new QPushButton("➕ Добавить программу", &dlg);
     addBtn->setStyleSheet("QPushButton { background-color: #60CDFF; color: #001F2A; border: none; border-radius: 7px; padding: 7px 14px; font-weight: 700; }");
     auto* editBtn = new QPushButton("✏ Редактировать", &dlg);
@@ -7817,6 +8075,7 @@ void MainWindow::openRecommendedAdminDialog() {
     auto* restoreBtn = new QPushButton("↺ Восстановить скрытую", &dlg);
     auto* resetAllBtn = new QPushButton("Сбросить правки", &dlg);
     auto* closeBtn = new QPushButton("Закрыть", &dlg);
+    actRow->addWidget(addModAdminBtn);
     actRow->addWidget(addBtn);
     actRow->addWidget(editBtn);
     actRow->addWidget(delBtn);

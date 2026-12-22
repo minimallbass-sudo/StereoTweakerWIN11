@@ -47,20 +47,23 @@ namespace {
                cls.contains("cef") || cls.contains("applicationframe") || cls.contains("win32");
     }
 
-    void sendCtrlC() {
+    void sendCtrlKey(WORD vk) {
         INPUT inputs[4]{};
         inputs[0].type = INPUT_KEYBOARD;
         inputs[0].ki.wVk = VK_CONTROL;
         inputs[1].type = INPUT_KEYBOARD;
-        inputs[1].ki.wVk = 'C';
+        inputs[1].ki.wVk = vk;
         inputs[2].type = INPUT_KEYBOARD;
-        inputs[2].ki.wVk = 'C';
+        inputs[2].ki.wVk = vk;
         inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
         inputs[3].type = INPUT_KEYBOARD;
         inputs[3].ki.wVk = VK_CONTROL;
         inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
         SendInput(4, inputs, sizeof(INPUT));
     }
+
+    void sendCtrlC() { sendCtrlKey('C'); }
+    void sendCtrlX() { sendCtrlKey('X'); }
 
     bool readClipboardUnicode(QString& out) {
         out.clear();
@@ -333,9 +336,9 @@ TranslatorBadgeWidget::TranslatorBadgeWidget(QWidget* parent)
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setCursor(Qt::PointingHandCursor);
-    setToolTip("Перевести текст (ПКМ — настройки / выключить)");
-    // Просторный холст 58×58 вокруг круга 44×44 — чтобы свечение и обводка никогда не обрезались
-    setFixedSize(58, 58);
+    setToolTip("A⇄Я Перевести • Копировать (Ctrl+C) • Вырезать (Ctrl+X)");
+    // Главный круг переводчика (44×44) + два меньших кружка справа: Копировать и Вырезать (28×28)
+    setFixedSize(124, 58);
 
     m_opacityAnim = new QPropertyAnimation(this, "visualOpacity", this);
     m_opacityAnim->setDuration(190);
@@ -446,6 +449,21 @@ void TranslatorBadgeWidget::leaveEvent(QEvent*) {
 void TranslatorBadgeWidget::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
         if (m_thinking) return;
+        const QPointF p = event->position();
+        const QPointF copyC(72.0, 29.0);
+        const QPointF cutC(104.0, 29.0);
+        if (QLineF(p, copyC).length() <= 15.0) {
+            hide();
+            sendCtrlC();
+            event->accept();
+            return;
+        }
+        if (QLineF(p, cutC).length() <= 15.0) {
+            hide();
+            sendCtrlX();
+            event->accept();
+            return;
+        }
         m_autoHideTimer->stop();
         m_thinking = true;
         m_spinAngle = 0.0;
@@ -484,7 +502,7 @@ void TranslatorBadgeWidget::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setOpacity(qBound(0.0, m_visualOpacity, 1.0));
 
-    const QPointF c(width() * 0.5, height() * 0.5);
+    const QPointF c(29.0, height() * 0.5);
     const qreal breath = 0.5 + 0.5 * std::sin(m_idlePhase);
     const qreal popScale = 0.72 + 0.28 * qBound(0.0, m_visualOpacity, 1.0);
     const qreal hoverBoost = m_hovered ? 1.06 : (1.0 + 0.025 * breath);
@@ -532,6 +550,22 @@ void TranslatorBadgeWidget::paintEvent(QPaintEvent*) {
     p.setFont(f);
     p.drawText(r.adjusted(0, -1, 0, 0), Qt::AlignCenter, "A⇄Я");
     p.restore();
+
+    // Два компактных кружка справа от основного переводчика: «Копировать» и «Вырезать»
+    auto drawMiniAction = [&](const QPointF& center, const QString& glyph, const QColor& base, const QColor& ring) {
+        const qreal mr = 13.0 * popScale;
+        QRectF mrRect(center.x() - mr, center.y() - mr, mr * 2.0, mr * 2.0);
+        p.setBrush(base);
+        p.setPen(QPen(ring, 1.4));
+        p.drawEllipse(mrRect);
+        p.setPen(QColor("#F4FBFF"));
+        QFont mf("Segoe UI Symbol", 10, QFont::Bold);
+        mf.setPixelSize(12);
+        p.setFont(mf);
+        p.drawText(mrRect.adjusted(0, -0.5, 0, 0), Qt::AlignCenter, glyph);
+    };
+    drawMiniAction(QPointF(72.0, 29.0), "⧉", QColor(20, 68, 86, 240), QColor(96, 224, 210, 225));
+    drawMiniAction(QPointF(104.0, 29.0), "✂", QColor(86, 38, 48, 240), QColor(255, 148, 130, 225));
 }
 
 // ============================================================

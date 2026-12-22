@@ -56,8 +56,9 @@ public:
         lay->setSpacing(6);
 
         auto* top = new QHBoxLayout();
-        auto* badge = new QLabel("✦ STEREO AGENT", this);
-        badge->setStyleSheet("color:#60CDFF;font-size:10.5px;font-weight:700;letter-spacing:1.2px;");
+        m_badgeLbl = new QLabel("✦ STEREO AGENT", this);
+        m_badgeLbl->setStyleSheet("color:#60CDFF;font-size:10.5px;font-weight:700;letter-spacing:1.2px;");
+        auto* badge = m_badgeLbl;
         auto* closeBtn = new QPushButton("×", this);
         closeBtn->setFixedSize(22, 22);
         closeBtn->setCursor(Qt::PointingHandCursor);
@@ -78,7 +79,8 @@ public:
         connect(m_hideTimer, &QTimer::timeout, this, [this]{ fadeOut(); });
     }
 
-    void showMessage(const QString& text, int durationSec, const QString& url) {
+    void showMessage(const QString& text, int durationSec, const QString& url, const QString& headerTitle = QString("✦ STEREO AGENT")) {
+        if (m_badgeLbl) m_badgeLbl->setText(headerTitle);
         m_msgLbl->setText(text);
         m_clickUrl = url.trimmed();
         setCursor(m_clickUrl.isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
@@ -151,6 +153,7 @@ protected:
     }
 
 private:
+    QLabel* m_badgeLbl = nullptr;
     QLabel* m_msgLbl = nullptr;
     QString m_clickUrl;
     QTimer* m_hideTimer = nullptr;
@@ -422,6 +425,9 @@ StereoAgentSettings StereoAiWidget::loadSettings() {
     cfg.globalHotkey = s.value("StereoAgent/GlobalHotkey", true).toBool();
     cfg.hotkeyPreset = qBound(0, s.value("StereoAgent/HotkeyPreset", 0).toInt(), 3);
     cfg.orbSize = qBound(88, s.value("StereoAgent/OrbSize", 116).toInt(), 156);
+    cfg.orbColorTheme = qBound(0, s.value("StereoAgent/OrbColorTheme", 0).toInt(), 4);
+    cfg.hourlyChimeEnabled = s.value("StereoAgent/HourlyChime", false).toBool();
+    cfg.pomodoroMinutes = qBound(5, s.value("StereoAgent/PomodoroMinutes", 25).toInt(), 90);
     cfg.ttsEnabled = s.value("StereoTts/Enabled", true).toBool();
     cfg.ttsRate = qBound(-10, s.value("StereoTts/Rate", 0).toInt(), 10);
     cfg.showTrayIcon = s.value("StereoAgent/ShowTrayIcon", true).toBool();
@@ -443,6 +449,9 @@ void StereoAiWidget::saveSettings(const StereoAgentSettings& cfg) {
     s.setValue("StereoAgent/GlobalHotkey", cfg.globalHotkey);
     s.setValue("StereoAgent/HotkeyPreset", cfg.hotkeyPreset);
     s.setValue("StereoAgent/OrbSize", cfg.orbSize);
+    s.setValue("StereoAgent/OrbColorTheme", qBound(0, cfg.orbColorTheme, 4));
+    s.setValue("StereoAgent/HourlyChime", cfg.hourlyChimeEnabled);
+    s.setValue("StereoAgent/PomodoroMinutes", qBound(5, cfg.pomodoroMinutes, 90));
     s.setValue("StereoTts/Enabled", cfg.ttsEnabled);
     s.setValue("StereoTts/Rate", cfg.ttsRate);
     s.setValue("StereoAgent/ShowTrayIcon", cfg.showTrayIcon);
@@ -770,6 +779,18 @@ StereoAiWidget::StereoAiWidget()
     });
     scheduleNextPromoToast();
 
+    // Таймер фокусировки Помодоро
+    m_pomodoroTimer = new QTimer(this);
+    m_pomodoroTimer->setInterval(1000);
+    connect(m_pomodoroTimer, &QTimer::timeout, this, [this]{
+        if (m_pomodoroLeftSec > 0) --m_pomodoroLeftSec;
+        if (m_pomodoroLeftSec <= 0) {
+            m_pomodoroTimer->stop();
+            playEventSound(AgentSoundEvent::Reply);
+            showNotification("⏱ ПОМОДОРО ЗАВЕРШЁН", "Отличная работа! Сделайте перерыв 5 минут.", 12);
+        }
+    });
+
     registerHotkey(m_settings.globalHotkey);
     updateTrayIcon();
 }
@@ -798,6 +819,25 @@ void StereoAiWidget::showPromoToastNow() {
     showPromoToast();
 }
 
+void StereoAiWidget::showNotification(const QString& title, const QString& message, int durationSec, const QString& clickUrl) {
+    if (!m_promoWin) m_promoWin = new PromoToastWidget(nullptr);
+    static_cast<PromoToastWidget*>(m_promoWin)->showMessage(message, durationSec, clickUrl, title);
+    playEventSound(AgentSoundEvent::Select);
+}
+
+void StereoAiWidget::startPomodoro(int minutes) {
+    const int mins = (minutes > 0) ? minutes : qBound(5, m_settings.pomodoroMinutes, 90);
+    m_pomodoroLeftSec = mins * 60;
+    if (m_pomodoroTimer) m_pomodoroTimer->start();
+    showNotification("⏱ ПОМОДОРО ЗАПУЩЕН", QString("Таймер фокусировки на %1 мин пошёл. Удачи!").arg(mins), 6);
+}
+
+void StereoAiWidget::stopPomodoro() {
+    if (m_pomodoroTimer) m_pomodoroTimer->stop();
+    m_pomodoroLeftSec = 0;
+    showNotification("⏱ ПОМОДОРО ОСТАНОВЛЕН", "Таймер фокусировки сброшен.", 4);
+}
+
 void StereoAiWidget::showPromoToast() {
     if (m_promoSettings.messages.isEmpty()) return;
     if (!m_promoWin) m_promoWin = new PromoToastWidget(nullptr);
@@ -811,6 +851,13 @@ void StereoAiWidget::hidePromoToast() {
 }
 
 void StereoAiWidget::pollAutoHideAndCorner() {
+    if (m_settings.hourlyChimeEnabled) {
+        const QTime now = QTime::currentTime();
+        if (now.minute() == 0 && now.second() < 2 && m_lastChimeHour != now.hour()) {
+            m_lastChimeHour = now.hour();
+            showNotification("🕒 ВРЕМЯ", QString("Сейчас ровно %1:00. Пора немного отдохнуть и потянуться!").arg(now.hour(), 2, 10, QChar('0')), 8);
+        }
+    }
     const QPoint cur = QCursor::pos();
     QScreen* scr = QGuiApplication::screenAt(cur);
     if (!scr) scr = QGuiApplication::primaryScreen();
@@ -1182,19 +1229,32 @@ void StereoAiWidget::showCapsuleMenu() {
     const QRect a = s->availableGeometry();
     const bool openUp = geometry().center().y() > a.center().y();
 
+    const QStringList dis = QSettings().value("StereoAgent/DisabledActions").toStringList();
     QVector<QPair<QString, std::function<void()>>> items = {
         {"💬 Чат", [this]{ expand(true); }},
-        {"📁 Проводник", []{ ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL); }},
-        {"🧮 Калькулятор", []{ ShellExecuteW(nullptr, L"open", L"calc.exe", nullptr, nullptr, SW_SHOWNORMAL); }},
-        {"🔎 Google", [this]{
-            expand(true);
-            if (m_input) {
-                if (!m_input->text().trimmed().isEmpty()) searchGoogleInline();
-                else m_input->setFocus();
-            }
-        }},
-        {"⏯ Пауза / Плей", [this]{ sendPlayPauseKey(); }}
     };
+    auto addQuick = [&](const QString& key, const QString& label, std::function<void()> fn) {
+        if (!dis.contains(key)) items.append({label, fn});
+    };
+    addQuick("explorer", "📁 Проводник", []{ ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL); });
+    addQuick("calc", "🧮 Калькулятор", []{ ShellExecuteW(nullptr, L"open", L"calc.exe", nullptr, nullptr, SW_SHOWNORMAL); });
+    addQuick("taskmgr", "📊 Диспетчер задач", []{ ShellExecuteW(nullptr, L"open", L"taskmgr.exe", nullptr, nullptr, SW_SHOWNORMAL); });
+    addQuick("snip", "📸 Скриншот", []{ ShellExecuteW(nullptr, L"open", L"ms-screenclip:", nullptr, nullptr, SW_SHOWNORMAL); });
+    addQuick("notepad", "📝 Блокнот", []{ ShellExecuteW(nullptr, L"open", L"notepad.exe", nullptr, nullptr, SW_SHOWNORMAL); });
+    addQuick("settings", "⚙ Параметры Win", []{ ShellExecuteW(nullptr, L"open", L"ms-settings:", nullptr, nullptr, SW_SHOWNORMAL); });
+    addQuick("terminal", "💻 Терминал", []{ ShellExecuteW(nullptr, L"open", L"wt.exe", nullptr, nullptr, SW_SHOWNORMAL); });
+    addQuick("bin", "🗑 Корзина", []{ ShellExecuteW(nullptr, L"open", L"shell:RecycleBinFolder", nullptr, nullptr, SW_SHOWNORMAL); });
+    addQuick("pomodoro", m_pomodoroLeftSec > 0 ? QString("⏹ Помодоро (%1:%2)").arg(m_pomodoroLeftSec/60).arg(m_pomodoroLeftSec%60, 2, 10, QChar('0')) : "⏱ Помодоро 25м",
+             [this]{ if (m_pomodoroLeftSec > 0) stopPomodoro(); else startPomodoro(); });
+    addQuick("lock", "🔒 Заблокировать ПК", []{ LockWorkStation(); });
+    addQuick("google", "🔎 Google", [this]{
+        expand(true);
+        if (m_input) {
+            if (!m_input->text().trimmed().isEmpty()) searchGoogleInline();
+            else m_input->setFocus();
+        }
+    });
+    addQuick("media", "⏯ Пауза / Плей", [this]{ sendPlayPauseKey(); });
     for (const auto& b : loadBindings()) {
         QString path = b.path;
         items.append({b.trigger, [path]{
@@ -1472,9 +1532,21 @@ void StereoAiOrb::drawOrb(QPainter& p, QRectF box, qreal phase) {
     const qreal A = box.width() * 0.44, B = box.height() * 0.36;
     p.setPen(Qt::NoPen);
 
+    const int theme = qBound(0, QSettings().value("StereoAgent/OrbColorTheme", 0).toInt(), 4);
+    QColor cHalo(96, 205, 255), cTrail(165, 232, 255), cTop(185, 235, 255), cMid(65, 145, 245), cBot(8, 22, 74);
+    if (theme == 1) { // Изумрудный
+        cHalo = QColor(62, 232, 152); cTrail = QColor(150, 255, 205); cTop = QColor(175, 255, 215); cMid = QColor(36, 178, 118); cBot = QColor(8, 52, 34);
+    } else if (theme == 2) { // Фиолетовый
+        cHalo = QColor(180, 130, 255); cTrail = QColor(220, 185, 255); cTop = QColor(232, 205, 255); cMid = QColor(132, 82, 238); cBot = QColor(32, 14, 72);
+    } else if (theme == 3) { // Янтарный
+        cHalo = QColor(255, 198, 72); cTrail = QColor(255, 232, 165); cTop = QColor(255, 240, 185); cMid = QColor(238, 152, 36); cBot = QColor(72, 38, 8);
+    } else if (theme == 4) { // Коралловый
+        cHalo = QColor(255, 115, 135); cTrail = QColor(255, 185, 198); cTop = QColor(255, 205, 215); cMid = QColor(235, 76, 108); cBot = QColor(68, 14, 28);
+    }
+
     QRadialGradient halo(c, R * 1.9);
-    halo.setColorAt(0.35, QColor(96, 205, 255, int(65 + 75 * breath)));
-    halo.setColorAt(1, QColor(96, 205, 255, 0));
+    halo.setColorAt(0.35, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), int(65 + 75 * breath)));
+    halo.setColorAt(1, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), 0));
     p.setBrush(halo);
     p.drawEllipse(c, R * 1.9, R * 1.9);
 
@@ -1489,7 +1561,7 @@ void StereoAiOrb::drawOrb(QPainter& p, QRectF box, qreal phase) {
             QPointF pt = lemniscate(t, z);
             if ((z >= 0) != front) continue;
             qreal k = 1.0 - qreal(i) / N;
-            QColor col(165, 232, 255, int(235 * k * (0.5 + 0.5 * (z * 0.5 + 0.5))));
+            QColor col(cTrail.red(), cTrail.green(), cTrail.blue(), int(235 * k * (0.5 + 0.5 * (z * 0.5 + 0.5))));
             p.setBrush(col);
             qreal r = (1.4 + 3.0 * k) * (0.8 + 0.32 * z);
             p.drawEllipse(pt, r, r);
@@ -1498,9 +1570,9 @@ void StereoAiOrb::drawOrb(QPainter& p, QRectF box, qreal phase) {
     drawTrail(false);
 
     QRadialGradient g(c + QPointF(-R * 0.35, -R * 0.4), R * 1.55);
-    g.setColorAt(0, QColor(185, 235, 255));
-    g.setColorAt(0.35, QColor(65, 145, 245));
-    g.setColorAt(1, QColor(8, 22, 74));
+    g.setColorAt(0, cTop);
+    g.setColorAt(0.35, cMid);
+    g.setColorAt(1, cBot);
     p.setBrush(g);
     p.drawEllipse(c, R, R);
 
@@ -1561,8 +1633,8 @@ void StereoAiWidget::mouseReleaseEvent(QMouseEvent* e) {
     if (m_moved) {
         captureUnder();
         if (m_expanded) return;
-        if (m_settings.autoExpandOnDrop && !m_winInfo.isEmpty()) expand(true);
-        else snapToEdge();
+        // Чат открывается ТОЛЬКО по двойному клику — при перетаскивании просто прилипаем к краю
+        snapToEdge();
     } else {
         // Одиночный клик НЕ открывает чат — только перетягивание или двойной клик
         playEventSound(AgentSoundEvent::Click);

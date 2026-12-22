@@ -8,6 +8,11 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QTime>
+#include <QDialog>
+#include <QMovie>
+#include <QBuffer>
+#include <QGuiApplication>
+#include <QScreen>
 #include <cmath>
 
 // ============================================================
@@ -534,16 +539,17 @@ void WindhawkScreenshotStage::setScreenshots(const QVector<SandboxScreenshot>& s
     update();
 }
 
-void WindhawkScreenshotStage::addOrUpdateScreenshot(const QString& url, const QImage& img) {
+void WindhawkScreenshotStage::addOrUpdateScreenshot(const QString& url, const QImage& img, const QByteArray& rawBytes) {
     if (img.isNull()) return;
     for (auto& s : m_shots) {
         if (s.url == url) {
             s.image = img;
+            if (!rawBytes.isEmpty()) s.rawBytes = rawBytes;
             update();
             return;
         }
     }
-    m_shots.append({url, img});
+    m_shots.append({url, img, rawBytes});
     emit countChanged(m_shots.size());
     update();
 }
@@ -564,10 +570,59 @@ QString WindhawkScreenshotStage::currentUrl() const {
     return m_shots[m_index].url;
 }
 
+void WindhawkScreenshotStage::openFullscreenViewer() {
+    if (m_shots.isEmpty() || m_index < 0 || m_index >= m_shots.size()) return;
+    const auto& shot = m_shots[m_index];
+    QDialog dlg(this);
+    dlg.setWindowTitle("Просмотр скриншота — " + QUrl(shot.url).fileName());
+    dlg.setStyleSheet("QDialog{background:#090E1A;color:#FFFFFF;}QPushButton{background:rgba(96,205,255,0.18);color:#EAF6FF;border:1px solid rgba(96,205,255,0.42);border-radius:7px;padding:6px 14px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.34);}");
+    QRect screenGeo = QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->availableGeometry() : QRect(0, 0, 1280, 720);
+    dlg.resize(qMin(1180, int(screenGeo.width() * 0.86)), qMin(820, int(screenGeo.height() * 0.86)));
+
+    auto* vl = new QVBoxLayout(&dlg);
+    vl->setContentsMargins(14, 14, 14, 14);
+    vl->setSpacing(10);
+
+    auto* viewer = new QLabel(&dlg);
+    viewer->setAlignment(Qt::AlignCenter);
+    viewer->setStyleSheet("background:#050811;border:1px solid rgba(96,205,255,0.22);border-radius:10px;");
+
+    const bool isGif = shot.url.contains(".gif", Qt::CaseInsensitive) ||
+                       shot.rawBytes.startsWith("GIF87a") || shot.rawBytes.startsWith("GIF89a");
+    QBuffer* buf = nullptr;
+    QMovie* movie = nullptr;
+    if (isGif && !shot.rawBytes.isEmpty()) {
+        buf = new QBuffer(&dlg);
+        buf->setData(shot.rawBytes);
+        buf->open(QIODevice::ReadOnly);
+        movie = new QMovie(buf, "gif", &dlg);
+        if (movie->isValid()) {
+            viewer->setMovie(movie);
+            movie->start();
+        }
+    }
+    if (!movie || !movie->isValid()) {
+        QSize targetSz(dlg.width() - 40, dlg.height() - 90);
+        viewer->setPixmap(QPixmap::fromImage(shot.image).scaled(targetSz, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    }
+    vl->addWidget(viewer, 1);
+
+    auto* bot = new QHBoxLayout();
+    auto* urlBtn = new QPushButton("↗ Открыть оригинал в браузере", &dlg);
+    auto* closeBtn = new QPushButton("Закрыть", &dlg);
+    connect(urlBtn, &QPushButton::clicked, &dlg, [u = shot.url](){ QDesktopServices::openUrl(QUrl(u)); });
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    bot->addWidget(urlBtn);
+    bot->addStretch();
+    bot->addWidget(closeBtn);
+    vl->addLayout(bot);
+    dlg.exec();
+}
+
 void WindhawkScreenshotStage::mousePressEvent(QMouseEvent*) {
-    QString u = currentUrl();
-    if (!u.isEmpty()) {
-        QDesktopServices::openUrl(QUrl(u));
+    if (!m_shots.isEmpty()) {
+        openFullscreenViewer();
+        emit fullscreenRequested();
     }
 }
 
@@ -693,12 +748,15 @@ WindhawkModSandboxWidget::WindhawkModSandboxWidget(QWidget* parent) : QFrame(par
     m_shotCounterLbl->setStyleSheet("color: rgba(255,255,255,0.75); font-size: 10.5px; background: transparent; border: none;");
     m_nextShotBtn = new QPushButton("Вперёд ›", m_shotPage);
     m_nextShotBtn->setStyleSheet(segBtnStyle);
-    m_openShotBtn = new QPushButton("↗ Открыть оригинал", m_shotPage);
+    m_openShotBtn = new QPushButton("↗ Оригинал", m_shotPage);
     m_openShotBtn->setStyleSheet(segBtnStyle);
+    m_fullscreenShotBtn = new QPushButton("⛶ На весь экран", m_shotPage);
+    m_fullscreenShotBtn->setStyleSheet(segBtnStyle);
     navRow->addWidget(m_prevShotBtn);
     navRow->addWidget(m_shotCounterLbl);
     navRow->addWidget(m_nextShotBtn);
     navRow->addStretch();
+    navRow->addWidget(m_fullscreenShotBtn);
     navRow->addWidget(m_openShotBtn);
     spl->addLayout(navRow);
     m_stageStack->addWidget(m_shotPage);
@@ -724,6 +782,7 @@ WindhawkModSandboxWidget::WindhawkModSandboxWidget(QWidget* parent) : QFrame(par
         QString u = m_shotStage->currentUrl();
         if (!u.isEmpty()) QDesktopServices::openUrl(QUrl(u));
     });
+    connect(m_fullscreenShotBtn, &QPushButton::clicked, this, [this]() { m_shotStage->openFullscreenViewer(); });
     connect(m_shotStage, &WindhawkScreenshotStage::countChanged, this, [this](int) { refreshShotNav(); });
     refreshShotNav();
 }
@@ -743,6 +802,7 @@ void WindhawkModSandboxWidget::refreshShotNav() {
     m_prevShotBtn->setEnabled(cnt > 1);
     m_nextShotBtn->setEnabled(cnt > 1);
     m_openShotBtn->setEnabled(cnt > 0);
+    if (m_fullscreenShotBtn) m_fullscreenShotBtn->setEnabled(cnt > 0);
 }
 
 void WindhawkModSandboxWidget::setModState(const QString& modId,
@@ -782,8 +842,8 @@ void WindhawkModSandboxWidget::clearScreenshots() {
     refreshShotNav();
 }
 
-void WindhawkModSandboxWidget::addScreenshot(const QString& url, const QImage& image) {
-    m_shotStage->addOrUpdateScreenshot(url, image);
+void WindhawkModSandboxWidget::addScreenshot(const QString& url, const QImage& image, const QByteArray& rawBytes) {
+    m_shotStage->addOrUpdateScreenshot(url, image, rawBytes);
     refreshShotNav();
     // Для не-стайлеров автоматически показываем реальный скриншот, как только он подгрузился!
     QString idLow = m_modId.toLower();

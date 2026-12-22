@@ -81,6 +81,7 @@ protected:
 private:
     bool m_hovered = false;
     bool m_thinking = false;
+    int m_hoverBtn = 0; // 0=translate, 1=copy, 2=cut
     qreal m_spinAngle = 0.0;
     qreal m_idlePhase = 0.0;
     qreal m_visualOpacity = 1.0;

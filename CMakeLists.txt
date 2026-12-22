@@ -80,7 +80,33 @@ qt_add_executable(Win11Tweaker
 
 if(MINGW)
     set(MANIFEST_RC "${CMAKE_CURRENT_BINARY_DIR}/app_manifest.rc")
-    file(WRITE "${MANIFEST_RC}" "1 24 \"${SRC_DIR}/app.manifest\"\nIDI_ICON1 ICON \"${SRC_DIR}/assets/app.ico\"\n")
+    file(WRITE "${MANIFEST_RC}"
+        "1 24 \"${SRC_DIR}/app.manifest\"\n"
+        "IDI_ICON1 ICON \"${SRC_DIR}/assets/app.ico\"\n"
+        "1 VERSIONINFO\n"
+        "FILEVERSION 1,1,7,0\n"
+        "PRODUCTVERSION 1,1,7,0\n"
+        "BEGIN\n"
+        "  BLOCK \"StringFileInfo\"\n"
+        "  BEGIN\n"
+        "    BLOCK \"041904B0\"\n"
+        "    BEGIN\n"
+        "      VALUE \"CompanyName\", \"StereoTipLab\\0\"\n"
+        "      VALUE \"FileDescription\", \"StereoTweaker Windows 11\\0\"\n"
+        "      VALUE \"FileVersion\", \"1.1.7.0\\0\"\n"
+        "      VALUE \"InternalName\", \"StereoTweakerWin11\\0\"\n"
+        "      VALUE \"LegalCopyright\", \"Copyright (C) 2026 StereoTipLab\\0\"\n"
+        "      VALUE \"OriginalFilename\", \"StereoTweakerWin11.exe\\0\"\n"
+        "      VALUE \"ProductName\", \"StereoTweaker Windows 11\\0\"\n"
+        "      VALUE \"ProductVersion\", \"1.1.7\\0\"\n"
+        "    END\n"
+        "  END\n"
+        "  BLOCK \"VarFileInfo\"\n"
+        "  BEGIN\n"
+        "    VALUE \"Translation\", 0x0419, 1200\n"
+        "  END\n"
+        "END\n"
+    )
     target_sources(Win11Tweaker PRIVATE "${MANIFEST_RC}")
 endif()
 
