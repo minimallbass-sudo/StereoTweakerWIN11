@@ -46,8 +46,19 @@ struct StereoAgentSettings {
     int ttsRate = 0;            // -10..+10
     bool showTrayIcon = true;
     bool mediaButtonEnabled = true;
+    bool autoHideEnabled = true;
+    int autoHideSeconds = 15;   // 5..300 сек до плавного исчезновения
+    bool hotCornerEnabled = true; // появление при наведении курсора на угол экрана
     QString micDevice;
     QString systemPrompt;
+};
+
+struct StereoPromoToastSettings {
+    bool enabled = true;
+    int intervalSeconds = 300;  // как часто вылетает (10..36000 сек)
+    int durationSeconds = 8;    // через сколько секунд исчезает (3..120 сек)
+    QString clickUrl;           // ссылка при клике на плашку (необязательно)
+    QStringList messages;       // предложения (по одному на строку)
 };
 
 // Живой синий 3D-значок Stereo Agent (дыхание, покачивание, летающая горизонтальная «S»-бесконечность)
@@ -79,6 +90,11 @@ public:
     void submitExternalPrompt(const QString& text);
     void setMediaPlayingHint(bool playing);
     void sendPlayPauseKey();
+    void showPromoToastNow();
+    void reloadPromoToastSettings();
+
+    static StereoPromoToastSettings loadPromoToastSettings();
+    static void savePromoToastSettings(const StereoPromoToastSettings& p);
 
     static QString soundEventKey(AgentSoundEvent ev);
     static QString soundEventLabel(AgentSoundEvent ev);
@@ -130,11 +146,20 @@ private:
     void showCapsuleMenu();
     void hideCapsuleMenu();
     void pollMediaState();
+    void pollAutoHideAndCorner();
+    void showPromoToast();
+    void hidePromoToast();
+    void scheduleNextPromoToast();
 
     bool m_expanded = false, m_dragging = false, m_moved = false;
     bool m_hotkeyRegistered = false;
     bool m_mediaActive = false;
     bool m_isPlaying = true;
+    bool m_autoHidden = false;
+    bool m_cornerLatched = false;
+    qint64 m_lastInteractMs = 0;
+    int m_promoIdx = 0;
+    StereoPromoToastSettings m_promoSettings;
     qreal m_mediaDelaySec = 0.0;
     qreal m_mediaSlide = 0.0;
     qreal m_flipProgress = 0.0; // 0..1 плавный 3D-переворот Play <-> Pause
@@ -152,5 +177,7 @@ private:
     QSystemTrayIcon* m_tray = nullptr;
     QWidget* m_capsulePopup = nullptr;
     QWidget* m_mediaBtnWin = nullptr;
+    QWidget* m_promoWin = nullptr;
+    QTimer* m_promoTimer = nullptr;
     qreal m_phase = 0;
 };

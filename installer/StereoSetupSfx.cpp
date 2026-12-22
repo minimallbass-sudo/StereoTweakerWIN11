@@ -9,7 +9,7 @@
 static std::wstring getTempExtractDir() {
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
-    std::wstring dir = std::wstring(tmp) + L"StereoSetup_v1.1.5";
+    std::wstring dir = std::wstring(tmp) + L"StereoSetup_v1.1.6";
     CreateDirectoryW(dir.c_str(), nullptr);
     return dir;
 }

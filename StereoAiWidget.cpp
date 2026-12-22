@@ -41,6 +41,121 @@
 #include <QFileInfo>
 #include <QFormLayout>
 
+
+// Периодическая плавающая плашка с предложениями (работает даже при скрытом/выключенном Stereo Agent)
+class PromoToastWidget : public QWidget {
+public:
+    explicit PromoToastWidget(QWidget* parent = nullptr)
+        : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setFixedSize(360, 108);
+
+        auto* lay = new QVBoxLayout(this);
+        lay->setContentsMargins(16, 12, 14, 12);
+        lay->setSpacing(6);
+
+        auto* top = new QHBoxLayout();
+        auto* badge = new QLabel("✦ STEREO AGENT", this);
+        badge->setStyleSheet("color:#60CDFF;font-size:10.5px;font-weight:700;letter-spacing:1.2px;");
+        auto* closeBtn = new QPushButton("×", this);
+        closeBtn->setFixedSize(22, 22);
+        closeBtn->setCursor(Qt::PointingHandCursor);
+        closeBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#DCEEFF;border:none;border-radius:11px;font-size:14px;font-weight:700;}QPushButton:hover{background:rgba(255,110,125,0.38);color:#fff;}");
+        connect(closeBtn, &QPushButton::clicked, this, [this]{ fadeOut(); });
+        top->addWidget(badge);
+        top->addStretch();
+        top->addWidget(closeBtn);
+        lay->addLayout(top);
+
+        m_msgLbl = new QLabel(this);
+        m_msgLbl->setWordWrap(true);
+        m_msgLbl->setStyleSheet("color:#F0F7FF;font-size:12.5px;font-weight:500;");
+        lay->addWidget(m_msgLbl, 1);
+
+        m_hideTimer = new QTimer(this);
+        m_hideTimer->setSingleShot(true);
+        connect(m_hideTimer, &QTimer::timeout, this, [this]{ fadeOut(); });
+    }
+
+    void showMessage(const QString& text, int durationSec, const QString& url) {
+        m_msgLbl->setText(text);
+        m_clickUrl = url.trimmed();
+        setCursor(m_clickUrl.isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
+        QScreen* scr = QGuiApplication::primaryScreen();
+        QRect a = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+        QRect endR(a.right() - width() - 18, a.bottom() - height() - 18, width(), height());
+        QRect startR(a.right() + 20, endR.y(), width(), height());
+
+        setGeometry(startR);
+        setWindowOpacity(0.0);
+        show();
+        SetWindowPos(reinterpret_cast<HWND>(winId()), HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+        auto* slide = new QPropertyAnimation(this, "geometry", this);
+        slide->setDuration(380);
+        slide->setStartValue(startR);
+        slide->setEndValue(endR);
+        slide->setEasingCurve(QEasingCurve::OutCubic);
+        slide->start(QAbstractAnimation::DeleteWhenStopped);
+
+        auto* fade = new QPropertyAnimation(this, "windowOpacity", this);
+        fade->setDuration(320);
+        fade->setStartValue(0.0);
+        fade->setEndValue(1.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+
+        m_hideTimer->start(qBound(3, durationSec, 120) * 1000);
+    }
+
+    void fadeOut() {
+        m_hideTimer->stop();
+        if (!isVisible()) return;
+        auto* fade = new QPropertyAnimation(this, "windowOpacity", this);
+        fade->setDuration(300);
+        fade->setStartValue(windowOpacity());
+        fade->setEndValue(0.0);
+        fade->setEasingCurve(QEasingCurve::InCubic);
+        connect(fade, &QPropertyAnimation::finished, this, [this]{ hide(); });
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QRectF r = QRectF(rect()).adjusted(2, 2, -2, -2);
+        QLinearGradient bg(r.topLeft(), r.bottomRight());
+        bg.setColorAt(0.0, QColor(18, 30, 56, 240));
+        bg.setColorAt(1.0, QColor(10, 16, 32, 246));
+        p.setBrush(bg);
+        p.setPen(QPen(QColor(96, 205, 255, 165), 1.4));
+        p.drawRoundedRect(r, 14, 14);
+
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(96, 205, 255, 190));
+        p.drawRoundedRect(QRectF(r.left() + 1, r.top() + 14, 3.2, r.height() - 28), 1.6, 1.6);
+    }
+
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::LeftButton) {
+            if (!m_clickUrl.isEmpty()) {
+                QDesktopServices::openUrl(QUrl(m_clickUrl));
+            }
+            fadeOut();
+            return;
+        }
+        QWidget::mousePressEvent(e);
+    }
+
+private:
+    QLabel* m_msgLbl = nullptr;
+    QString m_clickUrl;
+    QTimer* m_hideTimer = nullptr;
+};
+
 // Кастомная 3D-капсула управления музыкой (плавный векторный переворот Play <-> Pause + выезд Prev/Next)
 class MediaFlipWidget : public QWidget {
 public:
@@ -311,6 +426,9 @@ StereoAgentSettings StereoAiWidget::loadSettings() {
     cfg.ttsRate = qBound(-10, s.value("StereoTts/Rate", 0).toInt(), 10);
     cfg.showTrayIcon = s.value("StereoAgent/ShowTrayIcon", true).toBool();
     cfg.mediaButtonEnabled = s.value("StereoAgent/MediaButtonEnabled", true).toBool();
+    cfg.autoHideEnabled = s.value("StereoAgent/AutoHideEnabled", true).toBool();
+    cfg.autoHideSeconds = qBound(5, s.value("StereoAgent/AutoHideSeconds", 15).toInt(), 300);
+    cfg.hotCornerEnabled = s.value("StereoAgent/HotCornerEnabled", true).toBool();
     cfg.micDevice = s.value("StereoAgent/MicDevice", "").toString();
     cfg.systemPrompt = s.value("StereoAgent/SystemPrompt", defaultSystemPrompt()).toString();
     return cfg;
@@ -329,8 +447,41 @@ void StereoAiWidget::saveSettings(const StereoAgentSettings& cfg) {
     s.setValue("StereoTts/Rate", cfg.ttsRate);
     s.setValue("StereoAgent/ShowTrayIcon", cfg.showTrayIcon);
     s.setValue("StereoAgent/MediaButtonEnabled", cfg.mediaButtonEnabled);
+    s.setValue("StereoAgent/AutoHideEnabled", cfg.autoHideEnabled);
+    s.setValue("StereoAgent/AutoHideSeconds", qBound(5, cfg.autoHideSeconds, 300));
+    s.setValue("StereoAgent/HotCornerEnabled", cfg.hotCornerEnabled);
     s.setValue("StereoAgent/MicDevice", cfg.micDevice);
     s.setValue("StereoAgent/SystemPrompt", cfg.systemPrompt.trimmed().isEmpty() ? defaultSystemPrompt() : cfg.systemPrompt);
+}
+
+StereoPromoToastSettings StereoAiWidget::loadPromoToastSettings() {
+    QSettings s("StereoTipLab", "StereoTweaker");
+    StereoPromoToastSettings p;
+    p.enabled = s.value("PromoToast/Enabled", true).toBool();
+    p.intervalSeconds = qBound(10, s.value("PromoToast/IntervalSec", 300).toInt(), 36000);
+    p.durationSeconds = qBound(3, s.value("PromoToast/DurationSec", 8).toInt(), 120);
+    p.clickUrl = s.value("PromoToast/ClickUrl", "").toString().trimmed();
+    QStringList msgs = s.value("PromoToast/Messages").toStringList();
+    QStringList cleaned;
+    for (const QString& m : msgs) {
+        if (!m.trimmed().isEmpty()) cleaned << m.trimmed();
+    }
+    if (cleaned.isEmpty()) {
+        cleaned << "Подведите курсор к любому углу экрана — появится плавающий Stereo Agent."
+                << "Включите глубокую очистку в Stereo Clean, чтобы освободить ОЗУ и временные файлы."
+                << "Откройте Stereo Agent → Модели, чтобы выбрать бесплатный API или свой голос.";
+    }
+    p.messages = cleaned;
+    return p;
+}
+
+void StereoAiWidget::savePromoToastSettings(const StereoPromoToastSettings& p) {
+    QSettings s("StereoTipLab", "StereoTweaker");
+    s.setValue("PromoToast/Enabled", p.enabled);
+    s.setValue("PromoToast/IntervalSec", qBound(10, p.intervalSeconds, 36000));
+    s.setValue("PromoToast/DurationSec", qBound(3, p.durationSeconds, 120));
+    s.setValue("PromoToast/ClickUrl", p.clickUrl.trimmed());
+    s.setValue("PromoToast/Messages", p.messages);
 }
 
 QString StereoAiWidget::historyFilePath() {
@@ -603,6 +754,22 @@ StereoAiWidget::StereoAiWidget()
     connect(mediaPoll, &QTimer::timeout, this, [this]{ pollMediaState(); });
     mediaPoll->start(800);
 
+    // Автоскрытие в покое и появление при наведении курсора на угол экрана
+    m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+    auto* cornerPoll = new QTimer(this);
+    connect(cornerPoll, &QTimer::timeout, this, [this]{ pollAutoHideAndCorner(); });
+    cornerPoll->start(250);
+
+    // Периодическая плашка с предложениями (работает даже если Stereo Agent выключен!)
+    m_promoSettings = loadPromoToastSettings();
+    m_promoTimer = new QTimer(this);
+    m_promoTimer->setSingleShot(true);
+    connect(m_promoTimer, &QTimer::timeout, this, [this]{
+        showPromoToast();
+        scheduleNextPromoToast();
+    });
+    scheduleNextPromoToast();
+
     registerHotkey(m_settings.globalHotkey);
     updateTrayIcon();
 }
@@ -611,6 +778,91 @@ StereoAiWidget::~StereoAiWidget() {
     registerHotkey(false);
     hideCapsuleMenu();
     if (m_mediaBtnWin) { m_mediaBtnWin->deleteLater(); m_mediaBtnWin = nullptr; }
+    if (m_promoWin) { m_promoWin->deleteLater(); m_promoWin = nullptr; }
+}
+
+void StereoAiWidget::scheduleNextPromoToast() {
+    if (!m_promoTimer) return;
+    m_promoTimer->stop();
+    if (!m_promoSettings.enabled) return;
+    m_promoTimer->start(qBound(10, m_promoSettings.intervalSeconds, 36000) * 1000);
+}
+
+void StereoAiWidget::reloadPromoToastSettings() {
+    m_promoSettings = loadPromoToastSettings();
+    scheduleNextPromoToast();
+}
+
+void StereoAiWidget::showPromoToastNow() {
+    m_promoSettings = loadPromoToastSettings();
+    showPromoToast();
+}
+
+void StereoAiWidget::showPromoToast() {
+    if (m_promoSettings.messages.isEmpty()) return;
+    if (!m_promoWin) m_promoWin = new PromoToastWidget(nullptr);
+    const QString msg = m_promoSettings.messages[m_promoIdx % m_promoSettings.messages.size()];
+    m_promoIdx = (m_promoIdx + 1) % m_promoSettings.messages.size();
+    static_cast<PromoToastWidget*>(m_promoWin)->showMessage(msg, m_promoSettings.durationSeconds, m_promoSettings.clickUrl);
+}
+
+void StereoAiWidget::hidePromoToast() {
+    if (m_promoWin) static_cast<PromoToastWidget*>(m_promoWin)->fadeOut();
+}
+
+void StereoAiWidget::pollAutoHideAndCorner() {
+    const QPoint cur = QCursor::pos();
+    QScreen* scr = QGuiApplication::screenAt(cur);
+    if (!scr) scr = QGuiApplication::primaryScreen();
+    if (!scr) return;
+    const QRect g = scr->geometry();
+    const int margin = 22;
+    const bool nearCorner =
+        (cur.x() <= g.left() + margin && cur.y() <= g.top() + margin) ||
+        (cur.x() >= g.right() - margin && cur.y() <= g.top() + margin) ||
+        (cur.x() <= g.left() + margin && cur.y() >= g.bottom() - margin) ||
+        (cur.x() >= g.right() - margin && cur.y() >= g.bottom() - margin);
+
+    if (m_settings.hotCornerEnabled && nearCorner) {
+        if (!m_cornerLatched) {
+            m_cornerLatched = true;
+            if (!isVisible() || m_autoHidden || windowOpacity() < 0.5) {
+                m_autoHidden = false;
+                m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+                showWidget();
+                auto* f = new QPropertyAnimation(this, "windowOpacity", this);
+                f->setDuration(320);
+                f->setStartValue(windowOpacity());
+                f->setEndValue(1.0);
+                f->setEasingCurve(QEasingCurve::OutCubic);
+                f->start(QAbstractAnimation::DeleteWhenStopped);
+            }
+        }
+    } else if (!nearCorner) {
+        m_cornerLatched = false;
+    }
+
+    if (!m_settings.autoHideEnabled || !isVisible() || m_expanded || m_dragging || m_capsulePopup || m_autoHidden) return;
+    if (frameGeometry().adjusted(-14, -14, 14, 14).contains(cur)) {
+        m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+        return;
+    }
+    const qint64 idleMs = QDateTime::currentMSecsSinceEpoch() - m_lastInteractMs;
+    if (idleMs >= qint64(qBound(5, m_settings.autoHideSeconds, 300)) * 1000LL) {
+        m_autoHidden = true;
+        auto* f = new QPropertyAnimation(this, "windowOpacity", this);
+        f->setDuration(480);
+        f->setStartValue(windowOpacity());
+        f->setEndValue(0.0);
+        f->setEasingCurve(QEasingCurve::InCubic);
+        connect(f, &QPropertyAnimation::finished, this, [this]{
+            if (m_autoHidden) {
+                hide();
+                if (m_mediaBtnWin) m_mediaBtnWin->hide();
+            }
+        });
+        f->start(QAbstractAnimation::DeleteWhenStopped);
+    }
 }
 
 void StereoAiWidget::setMediaPlayingHint(bool playing) {
@@ -862,6 +1114,8 @@ void StereoAiWidget::enforceTop() {
 }
 
 void StereoAiWidget::showWidget() {
+    m_autoHidden = false;
+    m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
     if (!isVisible()) {
         QRect a = QGuiApplication::primaryScreen()->availableGeometry();
         int sz = m_settings.orbSize;
@@ -1279,6 +1533,8 @@ void StereoAiOrb::paintEvent(QPaintEvent*) {
 }
 
 void StereoAiWidget::mousePressEvent(QMouseEvent* e) {
+    m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+    m_autoHidden = false;
     if (e->button() == Qt::RightButton) {
         showCapsuleMenu();
         return;

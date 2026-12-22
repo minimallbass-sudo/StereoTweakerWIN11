@@ -504,7 +504,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.1.5", m_sidebar);
+    auto* versionLbl = new QLabel("v1.1.6", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -6838,6 +6838,20 @@ QWidget* MainWindow::createAiTab() {
     dropExpandChk->setChecked(cfg.autoExpandOnDrop);
     auto* mediaChk = new QCheckBox("Выезжающая 3D-кнопка Пауза / Плей при воспроизведении музыки (~2.5 сек)", ctrlCard);
     mediaChk->setChecked(cfg.mediaButtonEnabled);
+    auto* autoHideRow = new QHBoxLayout();
+    auto* autoHideChk = new QCheckBox("Автоскрывать виджет в покое", ctrlCard);
+    autoHideChk->setChecked(cfg.autoHideEnabled);
+    auto* autoHideSpin = new QSpinBox(ctrlCard);
+    autoHideSpin->setRange(5, 300);
+    autoHideSpin->setValue(cfg.autoHideSeconds);
+    autoHideSpin->setSuffix(" сек");
+    auto* hotCornerChk = new QCheckBox("Появляться при наведении на любой угол экрана", ctrlCard);
+    hotCornerChk->setChecked(cfg.hotCornerEnabled);
+    autoHideRow->addWidget(autoHideChk);
+    autoHideRow->addWidget(autoHideSpin);
+    autoHideRow->addSpacing(12);
+    autoHideRow->addWidget(hotCornerChk);
+    autoHideRow->addStretch();
     auto* hotkeyChk = new QCheckBox("Включить глобальную горячую клавишу вызова", ctrlCard);
     hotkeyChk->setChecked(cfg.globalHotkey);
     auto* escChk = new QCheckBox("Клавиша Escape сворачивает или скрывает виджет", ctrlCard);
@@ -6960,6 +6974,7 @@ QWidget* MainWindow::createAiTab() {
     cl->addWidget(trayChk);
     cl->addWidget(dropExpandChk);
     cl->addWidget(mediaChk);
+    cl->addLayout(autoHideRow);
     cl->addWidget(hotkeyChk);
     cl->addWidget(escChk);
     cl->addWidget(soundChk);
@@ -7173,11 +7188,14 @@ QWidget* MainWindow::createAiTab() {
         "<p><b>6.</b> Если при запуске музыки подождать 2–3 секунды, из-за виджета плавно выедет 3D-кнопка Пауза / Плей.</p>");
     hL->addWidget(hView, 1);
 
-    auto applyAgentCfg = [trayChk, dropExpandChk, mediaChk, hotkeyChk, escChk, soundChk, hkCombo, cueCombo, sizeCombo, micCombo, ttsChk, rateSlider, sysPromptEdit]() {
+    auto applyAgentCfg = [trayChk, dropExpandChk, mediaChk, autoHideChk, autoHideSpin, hotCornerChk, hotkeyChk, escChk, soundChk, hkCombo, cueCombo, sizeCombo, micCombo, ttsChk, rateSlider, sysPromptEdit]() {
         StereoAgentSettings s;
         s.showTrayIcon = trayChk->isChecked();
         s.autoExpandOnDrop = dropExpandChk->isChecked();
         s.mediaButtonEnabled = mediaChk->isChecked();
+        s.autoHideEnabled = autoHideChk->isChecked();
+        s.autoHideSeconds = autoHideSpin->value();
+        s.hotCornerEnabled = hotCornerChk->isChecked();
         s.globalHotkey = hotkeyChk->isChecked();
         s.escCloses = escChk->isChecked();
         s.soundCue = soundChk->isChecked();
@@ -7191,8 +7209,9 @@ QWidget* MainWindow::createAiTab() {
         StereoAiWidget::instance().applySettings(s);
     };
     connect(widgetChk, &QCheckBox::toggled, this, [](bool on){ on ? StereoAiWidget::instance().showWidget() : StereoAiWidget::instance().hide(); });
-    for (auto* chk : {trayChk, dropExpandChk, mediaChk, hotkeyChk, escChk, soundChk, ttsChk})
+    for (auto* chk : {trayChk, dropExpandChk, mediaChk, autoHideChk, hotCornerChk, hotkeyChk, escChk, soundChk, ttsChk})
         connect(chk, &QCheckBox::toggled, this, [applyAgentCfg]{ applyAgentCfg(); });
+    connect(autoHideSpin, qOverload<int>(&QSpinBox::valueChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
     for (auto* cb : {hkCombo, cueCombo, sizeCombo, micCombo})
         connect(cb, qOverload<int>(&QComboBox::currentIndexChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
     connect(rateSlider, &QSlider::valueChanged, this, [applyAgentCfg]{ applyAgentCfg(); });
@@ -7705,8 +7724,74 @@ void MainWindow::openRecommendedAdminDialog() {
     root->addLayout(partnerApiRow);
     connect(savePartnerApiBtn, &QPushButton::clicked, &dlg, [&]() {
         AiAssistant::setPartnerApiRefUrl(partnerApiEdit->text());
-        QMessageBox::information(&dlg, "Админка", "Партнёрская ссылка API сохранена. Кнопка «Получить ключ / Партнёрка» в Stereo Agent будет вести на неё.");
+        QMessageBox::information(&dlg, "Админка", "Партнёрская ссылка API сохранена. Кнопка «Получить API-ключ / Тарифы» в Stereo Agent будет вести на неё.");
     });
+
+    // Периодическая плашка с предложениями (вылетает даже если Stereo Agent отключён)
+    auto* promoCfg = new StereoPromoToastSettings(StereoAiWidget::loadPromoToastSettings());
+    auto* promoCard = new QFrame(&dlg);
+    promoCard->setStyleSheet("QFrame{background:rgba(96,205,255,0.06);border:1px solid rgba(96,205,255,0.24);border-radius:9px;}QLabel{border:none;background:transparent;}");
+    auto* promoL = new QVBoxLayout(promoCard);
+    promoL->setContentsMargins(10, 8, 10, 8);
+    promoL->setSpacing(6);
+    auto* promoTop = new QHBoxLayout();
+    auto* promoChk = new QCheckBox("Периодическая плашка с предложениями (работает даже при отключённом Stereo Agent)", promoCard);
+    promoChk->setChecked(promoCfg->enabled);
+    promoChk->setStyleSheet("color:#9FD8FF;font-weight:700;font-size:11.5px;");
+    auto* promoIntSpin = new QSpinBox(promoCard);
+    promoIntSpin->setRange(10, 36000);
+    promoIntSpin->setValue(promoCfg->intervalSeconds);
+    promoIntSpin->setPrefix("Каждые ");
+    promoIntSpin->setSuffix(" сек");
+    auto* promoDurSpin = new QSpinBox(promoCard);
+    promoDurSpin->setRange(3, 120);
+    promoDurSpin->setValue(promoCfg->durationSeconds);
+    promoDurSpin->setPrefix("Показ ");
+    promoDurSpin->setSuffix(" сек");
+    promoTop->addWidget(promoChk, 1);
+    promoTop->addWidget(promoIntSpin);
+    promoTop->addWidget(promoDurSpin);
+    promoL->addLayout(promoTop);
+
+    auto* promoUrlRow = new QHBoxLayout();
+    auto* promoUrlEdit = new QLineEdit(promoCfg->clickUrl, promoCard);
+    promoUrlEdit->setPlaceholderText("Ссылка при клике на плашку (необязательно, напр. https://...)");
+    auto* promoSaveBtn = new QPushButton("Сохранить плашку", promoCard);
+    promoSaveBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.20);color:#60CDFF;border:1px solid rgba(96,205,255,0.42);border-radius:6px;padding:5px 12px;font-weight:700;}");
+    auto* promoTestBtn = new QPushButton("Показать сейчас", promoCard);
+    promoUrlRow->addWidget(promoUrlEdit, 1);
+    promoUrlRow->addWidget(promoTestBtn);
+    promoUrlRow->addWidget(promoSaveBtn);
+    promoL->addLayout(promoUrlRow);
+
+    auto* promoMsgsEdit = new QTextEdit(promoCard);
+    promoMsgsEdit->setMaximumHeight(68);
+    promoMsgsEdit->setPlainText(promoCfg->messages.join("\n"));
+    promoMsgsEdit->setPlaceholderText("Тексты предложений — по одному на строку...");
+    promoL->addWidget(promoMsgsEdit);
+    root->addWidget(promoCard);
+
+    auto savePromoFn = [&]() {
+        StereoPromoToastSettings p;
+        p.enabled = promoChk->isChecked();
+        p.intervalSeconds = promoIntSpin->value();
+        p.durationSeconds = promoDurSpin->value();
+        p.clickUrl = promoUrlEdit->text().trimmed();
+        for (const QString& ln : promoMsgsEdit->toPlainText().split('\n')) {
+            if (!ln.trimmed().isEmpty()) p.messages << ln.trimmed();
+        }
+        StereoAiWidget::savePromoToastSettings(p);
+        StereoAiWidget::instance().reloadPromoToastSettings();
+    };
+    connect(promoSaveBtn, &QPushButton::clicked, &dlg, [&]() {
+        savePromoFn();
+        QMessageBox::information(&dlg, "Админка", "Настройки периодической плашки сохранены.");
+    });
+    connect(promoTestBtn, &QPushButton::clicked, &dlg, [&]() {
+        savePromoFn();
+        StereoAiWidget::instance().showPromoToastNow();
+    });
+    connect(&dlg, &QDialog::finished, &dlg, [promoCfg]() { delete promoCfg; });
 
     // Таблица всех программ (включая скрытые/удалённые)
     auto* tbl = new QTableWidget(&dlg);
