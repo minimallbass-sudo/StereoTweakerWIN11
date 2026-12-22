@@ -504,7 +504,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.1.3", m_sidebar);
+    auto* versionLbl = new QLabel("v1.1.4", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -5985,15 +5985,12 @@ QWidget* MainWindow::createAiTab() {
     stopLocalBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.14);color:#FF99A4;border:1px solid rgba(255,110,125,0.34);border-radius:8px;padding:6px 12px;}");
     auto* openAiDirBtn = new QPushButton("Папка моделей", serverCard);
     openAiDirBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:8px;padding:6px 12px;}");
-    auto* recSoftBtn = new QPushButton("Рекомендуемый софт", serverCard);
-    recSoftBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFE9FF;border:1px solid rgba(96,205,255,0.28);border-radius:8px;padding:6px 12px;}");
     auto* autoOllamaBtn = new QPushButton("Автоподключить Ollama / GGUF", serverCard);
     autoOllamaBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:8px;padding:6px 12px;font-weight:700;}");
     srvBtns->addWidget(autoOllamaBtn);
     srvBtns->addWidget(startLocalBtn);
     srvBtns->addWidget(stopLocalBtn);
     srvBtns->addWidget(openAiDirBtn);
-    srvBtns->addWidget(recSoftBtn);
     srvBtns->addStretch();
     svL->addLayout(srvBtns);
 
@@ -6009,18 +6006,59 @@ QWidget* MainWindow::createAiTab() {
     cloudChk->setChecked(AiAssistant::cloudFallbackEnabled());
     svL->addWidget(cloudChk);
 
+    struct CloudApiPreset {
+        QString label;
+        QString endpoint;
+        QString model;
+        QString signupUrl;
+    };
+    const QVector<CloudApiPreset> apiPresets = {
+        {"OpenRouter — бесплатно (:free)", "https://openrouter.ai/api/v1/chat/completions", "openrouter/free", "https://openrouter.ai/keys"},
+        {"Groq — бесплатно (сверхбыстрый)", "https://api.groq.com/openai/v1/chat/completions", "llama-3.1-8b-instant", "https://console.groq.com/keys"},
+        {"Google Gemini — бесплатный тариф", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash", "https://aistudio.google.com/apikey"},
+        {"AI/ML API — партнёрский (30% lifetime)", "https://api.aimlapi.com/v1/chat/completions", "gpt-4o-mini", "https://aimlapi.com/app/keys"},
+        {"VseGPT — РФ / рубли (партнёрка)", "https://api.vsegpt.ru/v1/chat/completions", "openai/gpt-4o-mini", "https://vsegpt.ru/"},
+        {"GPTunneL — РФ / рубли (партнёрка)", "https://gptunnel.ru/v1/chat/completions", "gpt-4o-mini", "https://gptunnel.ru/"},
+        {"Novita AI — партнёрский (10%)", "https://api.novita.ai/v3/openai/chat/completions", "meta-llama/llama-3.1-8b-instruct", "https://novita.ai/"},
+        {"DeepSeek API", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", "https://platform.deepseek.com/"},
+        {"OpenAI API", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "https://platform.openai.com/api-keys"},
+        {"Свой OpenAI-совместимый API", "", "", ""}
+    };
+
+    auto* presetRow = new QHBoxLayout();
+    presetRow->addWidget(new QLabel("Провайдер API:", serverCard));
+    auto* cloudPresetCombo = new QComboBox(serverCard);
+    for (const auto& pr : apiPresets) cloudPresetCombo->addItem(pr.label);
+    const QString curCloudUrl = AiAssistant::cloudEndpointUrl();
+    int matchedPreset = apiPresets.size() - 1;
+    for (int i = 0; i < apiPresets.size() - 1; ++i) {
+        if (curCloudUrl.contains(QUrl(apiPresets[i].endpoint).host(), Qt::CaseInsensitive)) {
+            matchedPreset = i;
+            break;
+        }
+    }
+    cloudPresetCombo->setCurrentIndex(matchedPreset);
+    auto* cloudRefBtn = new QPushButton("Получить ключ / Партнёрка ↗", serverCard);
+    cloudRefBtn->setStyleSheet("QPushButton{background:rgba(255,196,65,0.16);color:#FFD666;border:1px solid rgba(255,196,65,0.42);border-radius:7px;padding:5px 12px;font-weight:600;font-size:11.5px;}");
+    auto* cloudTestBtn = new QPushButton("Проверить API", serverCard);
+    cloudTestBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:7px;padding:5px 12px;font-weight:600;font-size:11.5px;}");
+    presetRow->addWidget(cloudPresetCombo, 1);
+    presetRow->addWidget(cloudRefBtn);
+    presetRow->addWidget(cloudTestBtn);
+    svL->addLayout(presetRow);
+
     auto* cloudRow = new QHBoxLayout();
-    auto* cloudUrlEdit = new QLineEdit(AiAssistant::cloudEndpointUrl(), serverCard);
+    auto* cloudUrlEdit = new QLineEdit(curCloudUrl, serverCard);
     cloudUrlEdit->setPlaceholderText("Cloud URL (напр. https://openrouter.ai/api/v1/chat/completions)");
     cloudUrlEdit->setStyleSheet("QLineEdit{background:rgba(255,255,255,0.05);color:#FFFFFF;border:1px solid rgba(96,205,255,0.22);border-radius:7px;padding:6px 10px;font-size:11.5px;}");
     auto* cloudKeyEdit = new QLineEdit(AiAssistant::cloudApiKey(), serverCard);
-    cloudKeyEdit->setPlaceholderText("API-ключ (опционально, бесплатно на OpenRouter)");
+    cloudKeyEdit->setPlaceholderText("API-ключ (опционально для бесплатного/партнёрского API)");
     cloudKeyEdit->setEchoMode(QLineEdit::Password);
     cloudKeyEdit->setFixedWidth(210);
     cloudKeyEdit->setStyleSheet(cloudUrlEdit->styleSheet());
     auto* cloudModelEdit = new QLineEdit(AiAssistant::cloudModelName(), serverCard);
     cloudModelEdit->setPlaceholderText("openrouter/free");
-    cloudModelEdit->setFixedWidth(135);
+    cloudModelEdit->setFixedWidth(155);
     cloudModelEdit->setStyleSheet(cloudUrlEdit->styleSheet());
     auto* cloudSaveBtn = new QPushButton("Сохранить облако", serverCard);
     cloudSaveBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#60CDFF;border:1px solid rgba(96,205,255,0.42);border-radius:7px;padding:6px 12px;font-weight:600;font-size:11.5px;}");
@@ -6030,6 +6068,41 @@ QWidget* MainWindow::createAiTab() {
     cloudRow->addWidget(cloudSaveBtn);
     svL->addLayout(cloudRow);
 
+    connect(cloudPresetCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [apiPresets, cloudUrlEdit, cloudModelEdit](int idx) {
+        if (idx < 0 || idx >= apiPresets.size() - 1) return;
+        cloudUrlEdit->setText(apiPresets[idx].endpoint);
+        cloudModelEdit->setText(apiPresets[idx].model);
+    });
+    connect(cloudRefBtn, &QPushButton::clicked, this, [apiPresets, cloudPresetCombo]() {
+        const QString adminRef = AiAssistant::partnerApiRefUrl();
+        if (!adminRef.isEmpty()) {
+            QDesktopServices::openUrl(QUrl(adminRef));
+            return;
+        }
+        const int idx = cloudPresetCombo->currentIndex();
+        const QString u = (idx >= 0 && idx < apiPresets.size() && !apiPresets[idx].signupUrl.isEmpty())
+            ? apiPresets[idx].signupUrl
+            : QString("https://openrouter.ai/keys");
+        QDesktopServices::openUrl(QUrl(u));
+    });
+    connect(cloudTestBtn, &QPushButton::clicked, this, [this, cloudTestBtn, cloudUrlEdit, cloudKeyEdit, cloudModelEdit]() {
+        const QString u = cloudUrlEdit->text().trimmed();
+        const QString k = cloudKeyEdit->text().trimmed();
+        const QString m = cloudModelEdit->text().trimmed();
+        cloudTestBtn->setEnabled(false);
+        cloudTestBtn->setText("Проверка…");
+        std::thread([this, cloudTestBtn, u, k, m]() {
+            bool ok = false;
+            const QString res = AiAssistant::testCloudApiConnection(u, k, m, &ok);
+            QMetaObject::invokeMethod(this, [this, cloudTestBtn, res, ok]() {
+                cloudTestBtn->setEnabled(true);
+                cloudTestBtn->setText("Проверить API");
+                if (ok) QMessageBox::information(this, "Проверка API", res);
+                else QMessageBox::warning(this, "Проверка API", res);
+            }, Qt::QueuedConnection);
+        }).detach();
+    });
     connect(cloudChk, &QCheckBox::toggled, this, [this](bool on){
         AiAssistant::setCloudFallbackEnabled(on);
         refreshAiStatus();
@@ -6069,23 +6142,6 @@ QWidget* MainWindow::createAiTab() {
     }
     modL->addWidget(serverCard);
 
-    auto* guideCard = new QFrame(modelsPage);
-    guideCard->setStyleSheet(cardStyle);
-    auto* gL = new QVBoxLayout(guideCard);
-    gL->setContentsMargins(16, 12, 16, 12);
-    auto* gTxt = new QTextBrowser(guideCard);
-    gTxt->setOpenExternalLinks(true);
-    gTxt->setStyleSheet("QTextBrowser{background:transparent;border:none;color:#DDEAF8;font-size:13px;}");
-    gTxt->setHtml(
-        "<h3 style='color:#60CDFF;margin-top:0;'>Рекомендуемые компактные модели (офлайн, бесплатно)</h3>"
-        "<p><b>• Microsoft Phi-3 Mini (3.8B)</b> — очень быстрая и умная модель от Microsoft, отлично работает даже без дискретной видеокарты. "
-        "В Ollama: <code>ollama run phi3:mini</code>.</p>"
-        "<p><b>• Qwen2.5 3B / 7B Instruct</b> — сильный русский язык и понимание системных команд. "
-        "В Ollama: <code>ollama run qwen2.5:3b</code>.</p>"
-        "<p><b>• Gemma 3 4B</b> — компактная современная модель от Google для чата и анализа.</p>"
-        "<p><b>• Портативный llama-server</b> — положите <code>llama-server.exe</code> и <code>.gguf</code> в папку: "
-        "<code>" + AiAssistant::aiStorageDirectory().toHtmlEscaped() + "</code></p>");
-    gL->addWidget(gTxt);
     // Экран установки в стиле Mimvox (3 шага + выбор движка и моделей + прогресс)
     auto* mvWelcome = new QFrame(modelsPage);
     mvWelcome->setStyleSheet("QFrame{background:#101722;border:1px solid rgba(96,205,255,0.22);border-radius:14px;}QLabel{border:none;background:transparent;}");
@@ -6104,8 +6160,11 @@ QWidget* MainWindow::createAiTab() {
     mvStatusPill->setStyleSheet((mvDetected.installed || StereoTts::isEdgeTtsAvailable())
         ? "background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;"
         : "background:rgba(252,205,65,0.14);color:#FCD252;border:1px solid rgba(252,205,65,0.42);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;");
-    if (mvDetected.installed && !mvDetected.activeVoice.isEmpty()) {
-        StereoTts::setCloneVoiceName(mvDetected.activeVoice);
+    if (mvDetected.installed) {
+        const QString savedVoice = StereoTts::cloneVoiceName().trimmed();
+        if ((savedVoice.isEmpty() || savedVoice == "My voice") && !mvDetected.activeVoice.isEmpty()) {
+            StereoTts::setCloneVoiceName(mvDetected.activeVoice);
+        }
         // Фоновый прогрев OmniVoice на GPU при старте (только если окно Mimvox не открыто)
         QTimer::singleShot(2500, this, []{
             std::thread([]{ StereoTts::prewarmMimvox(); }).detach();
@@ -6472,10 +6531,12 @@ QWidget* MainWindow::createAiTab() {
         mvStatusPill->setStyleSheet("background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;");
         QMessageBox::information(this, "Stereo Agent", "Режим без Mimvox включён:\n" + QString(StereoTts::isEdgeTtsAvailable() ? "Edge Neural TTS (живой голос)" : "Windows SAPI (встроенный офлайн-голос)"));
     });
+    QComboBox* mvModelsVoiceCombo = nullptr;
     if (mvDetected.installed && !mvDetected.voices.isEmpty()) {
         auto* vRow = new QHBoxLayout();
         vRow->addWidget(new QLabel("Голос Mimvox для ответов Stereo Agent:", dlCard));
         auto* vCombo = new QComboBox(dlCard);
+        mvModelsVoiceCombo = vCombo;
         vCombo->addItems(mvDetected.voices);
         const QString curV = StereoTts::cloneVoiceName();
         if (mvDetected.voices.contains(curV)) vCombo->setCurrentText(curV);
@@ -6546,7 +6607,6 @@ QWidget* MainWindow::createAiTab() {
         }).detach();
     });
 
-    guideCard->hide();
     modL->addStretch();
 
     // ─── 5: НАСТРОЙКИ ───
@@ -6807,13 +6867,30 @@ QWidget* MainWindow::createAiTab() {
     mvExprRow->addWidget(mvExprLbl);
 
     connect(mvRefreshBtn, &QPushButton::clicked, this, fillMvVoices);
-    connect(mvVoiceCombo, &QComboBox::currentTextChanged, this, [cloneVoiceEdit, engCombo](const QString& v) {
+    connect(mvVoiceCombo, &QComboBox::currentTextChanged, this, [cloneVoiceEdit, engCombo, mvModelsVoiceCombo](const QString& v) {
         if (v.trimmed().isEmpty()) return;
         StereoTts::setCloneVoiceName(v);
         cloneVoiceEdit->setText(v);
         StereoTts::setActiveEngine(3);
         engCombo->setCurrentIndex(3);
+        if (mvModelsVoiceCombo && mvModelsVoiceCombo->currentText() != v && mvModelsVoiceCombo->findText(v) >= 0) {
+            mvModelsVoiceCombo->blockSignals(true);
+            mvModelsVoiceCombo->setCurrentText(v);
+            mvModelsVoiceCombo->blockSignals(false);
+        }
     });
+    if (mvModelsVoiceCombo) {
+        connect(mvModelsVoiceCombo, &QComboBox::currentTextChanged, this, [mvVoiceCombo, cloneVoiceEdit, engCombo](const QString& v) {
+            if (v.trimmed().isEmpty()) return;
+            cloneVoiceEdit->setText(v);
+            engCombo->setCurrentIndex(3);
+            if (mvVoiceCombo->currentText() != v && mvVoiceCombo->findText(v) >= 0) {
+                mvVoiceCombo->blockSignals(true);
+                mvVoiceCombo->setCurrentText(v);
+                mvVoiceCombo->blockSignals(false);
+            }
+        });
+    }
     connect(mvModelCombo, &QComboBox::currentTextChanged, this, [](const QString& m) { StereoTts::setMimvoxModel(m); });
     connect(mvSpeedSlider, &QSlider::valueChanged, this, [mvSpeedLbl](int val) {
         const double sp = val / 100.0;
@@ -6942,7 +7019,6 @@ QWidget* MainWindow::createAiTab() {
         AiAssistant::setCustomModelName(m_aiModelEdit->text());
         refreshAiStatus();
     });
-    connect(recSoftBtn, &QPushButton::clicked, this, [this]() { switchTab(9); });
     connect(openAiDirBtn, &QPushButton::clicked, this, [this]() {
         QString dir = AiAssistant::aiStorageDirectory();
         QDir().mkpath(dir);
@@ -7413,6 +7489,19 @@ void MainWindow::openRecommendedAdminDialog() {
     connect(saveLogUrlBtn, &QPushButton::clicked, &dlg, [&]() {
         AppLogger::setSendUrl(logUrlEdit->text());
         QMessageBox::information(&dlg, "Админка", "Ссылка для отправки логов сохранена.");
+    });
+
+    auto* partnerApiRow = new QHBoxLayout();
+    auto* partnerApiEdit = new QLineEdit(AiAssistant::partnerApiRefUrl(), &dlg);
+    partnerApiEdit->setPlaceholderText("https://aimlapi.com/?via=ваш_код (или VseGPT / GPTunneL / Novita AI)");
+    auto* savePartnerApiBtn = new QPushButton("Сохранить партнёрку API", &dlg);
+    partnerApiRow->addWidget(new QLabel("Партнёрская ссылка API:", &dlg));
+    partnerApiRow->addWidget(partnerApiEdit, 1);
+    partnerApiRow->addWidget(savePartnerApiBtn);
+    root->addLayout(partnerApiRow);
+    connect(savePartnerApiBtn, &QPushButton::clicked, &dlg, [&]() {
+        AiAssistant::setPartnerApiRefUrl(partnerApiEdit->text());
+        QMessageBox::information(&dlg, "Админка", "Партнёрская ссылка API сохранена. Кнопка «Получить ключ / Партнёрка» в Stereo Agent будет вести на неё.");
     });
 
     // Таблица всех программ (включая скрытые/удалённые)

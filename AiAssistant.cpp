@@ -17,6 +17,8 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QHash>
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <algorithm>
 
 namespace {
@@ -440,6 +442,16 @@ void AiAssistant::setCloudFallbackEnabled(bool on) {
     st.setValue("Ai/CloudFallbackEnabled", on);
 }
 
+QString AiAssistant::partnerApiRefUrl() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    return st.value("Partner/ApiRefUrl", "").toString().trimmed();
+}
+
+void AiAssistant::setPartnerApiRefUrl(const QString& url) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("Partner/ApiRefUrl", url.trimmed());
+}
+
 AiBackendStatus AiAssistant::detectActiveBackend() {
     // 1. Пользовательский endpoint, если задан
     QString customUrl = customEndpointUrl();
@@ -524,7 +536,7 @@ static QString callChatCompletions(const QString& endpointUrl, const QString& mo
     if (!modelName.isEmpty()) payload["model"] = modelName;
     payload["messages"] = msgs;
     payload["temperature"] = 0.3;
-    payload["max_tokens"] = 900;
+    payload["max_tokens"] = 380;
 
     bool ok = false;
     QString raw = httpRequest(host, port, path, QJsonDocument(payload).toJson(QJsonDocument::Compact),
@@ -539,6 +551,27 @@ static QString callChatCompletions(const QString& endpointUrl, const QString& mo
     return ans;
 }
 
+QString AiAssistant::testCloudApiConnection(const QString& endpointUrl, const QString& apiKey,
+                                            const QString& modelName, bool* okOut) {
+    if (okOut) *okOut = false;
+    const QString url = endpointUrl.trimmed();
+    if (url.isEmpty()) return "Укажите Cloud URL провайдера.";
+    QElapsedTimer t;
+    t.start();
+    bool ok = false;
+    QString reply = callChatCompletions(
+        url, modelName.trimmed(),
+        "Ты краткий ассистент. Ответь по-русски 1–3 словами.",
+        "Напиши: Готов к работе.",
+        apiKey.trimmed(), 18000, &ok);
+    const qint64 ms = t.elapsed();
+    if (ok && !reply.isEmpty()) {
+        if (okOut) *okOut = true;
+        return QString("Успешно (%1 мс): %2").arg(ms).arg(reply.left(120));
+    }
+    return QString("Нет ответа от API за %1 мс. Проверьте URL, имя модели и API-ключ.").arg(ms);
+}
+
 QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt, bool* usedLlmOut, QString* providerOut) {
     if (usedLlmOut) *usedLlmOut = false;
     if (providerOut) providerOut->clear();
@@ -548,7 +581,12 @@ QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt,
     // 1. Локальный / пользовательский сервер (если обнаружен с моделью)
     if (backend.available && backend.kind != "cloud" && backend.kind != "online") {
         bool ok = false;
-        QString ans = callChatCompletions(backend.endpointUrl, backend.modelName, systemPrompt, userPrompt, {}, 60000, &ok);
+        QString ans = callChatCompletions(backend.endpointUrl, backend.modelName, systemPrompt, userPrompt, {}, 45000, &ok);
+        if (!ok && backend.kind == "ollama") {
+            // Одноразовый повтор на случай холодной загрузки весов Ollama в VRAM/RAM
+            Sleep(500);
+            ans = callChatCompletions(backend.endpointUrl, backend.modelName, systemPrompt, userPrompt, {}, 45000, &ok);
+        }
         if (ok && !ans.isEmpty()) {
             if (usedLlmOut) *usedLlmOut = true;
             if (providerOut) *providerOut = backend.labelRu;
@@ -556,7 +594,7 @@ QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt,
         }
     }
 
-    // 2. Облачный OpenAI-совместимый API (OpenRouter :free и т.п.), если включён и задан ключ
+    // 2. Облачный / партнёрский OpenAI-совместимый API, если включён и задан ключ
     if (cloudFallbackEnabled() && !cloudApiKey().isEmpty()) {
         bool ok = false;
         QString ans = callChatCompletions(cloudEndpointUrl(), cloudModelName(), systemPrompt, userPrompt, cloudApiKey(), 30000, &ok);
@@ -567,10 +605,10 @@ QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt,
         }
     }
 
-    // 3. Бесплатный онлайн-резерв без API-ключа (Википедия + DuckDuckGo)
+    // 3. Встроенный умный ассистент + бесплатный онлайн-поиск без ключа
     if (cloudFallbackEnabled()) {
         QString prov;
-        QString ans = answerViaOnlineFallback(userPrompt, &prov);
+        QString ans = answerViaOnlineFallback(userPrompt, &prov, systemPrompt);
         if (!ans.isEmpty()) {
             if (providerOut) *providerOut = prov;
             return ans;
@@ -896,18 +934,72 @@ QVector<WebSearchResult> AiAssistant::searchWebInline(const QString& query, int 
     return out;
 }
 
-QString AiAssistant::answerViaOnlineFallback(const QString& userPrompt, QString* providerOut) {
+QString AiAssistant::answerViaOnlineFallback(const QString& userPrompt, QString* providerOut, const QString& systemPrompt) {
     const QString q = userPrompt.trimmed();
     if (q.isEmpty()) return QString();
-
-    // Короткие приветствия обрабатываем мгновенно
     const QString ql = q.toLower();
-    if (ql == "привет" || ql == "привет!" || ql == "здравствуй" || ql == "ку" || ql == "hello" || ql == "hi") {
-        if (providerOut) *providerOut = "Онлайн-помощник";
-        return "Привет! Я Stereo Agent. Сейчас работаю через быстрый онлайн-резерв (без ключа) — задай вопрос или нажми Google.";
+
+    // 0. Встроенный мгновенный русскоязычный ассистент (работает без ключей и без интернета)
+    if (ql == "привет" || ql == "привет!" || ql == "здравствуй" || ql == "здравствуйте" ||
+        ql == "добрый день" || ql == "добрый вечер" || ql == "ку" || ql == "hello" || ql == "hi" ||
+        ql.contains("как дела") || ql.contains("ты тут") || ql.contains("ты здесь")) {
+        if (providerOut) *providerOut = "Stereo Agent";
+        return "Привет! Я Stereo Agent. Готов помочь: спроси про открытое окно, нагрузку системы, время или нажми Google для поиска в сети.";
     }
 
-    // 1. Русская Википедия — краткая выдержка по лучшему совпадению
+    if (ql.contains("что ты умеешь") || ql.contains("кто ты") || ql.contains("помощь") || ql == "help") {
+        if (providerOut) *providerOut = "Stereo Agent";
+        return "Я Stereo Agent — системный помощник StereoTweaker Win11.\n"
+               "• Вижу активное окно под виджетом (перетащи меня на любое окно).\n"
+               "• Показываю нагрузку ОЗУ и самые тяжёлые процессы.\n"
+               "• Ищу ответы прямо в чате через Google / локальную Ollama / облачный API.\n"
+               "• Отвечаю голосом (включая Mimvox / OmniVoice).";
+    }
+
+    // Контекст окна под виджетом
+    if (ql.contains("на экране") || ql.contains("видишь") || ql.contains("какое окно") ||
+        ql.contains("что открыто") || ql.contains("что за программа") || ql.contains("что за окно")) {
+        if (providerOut) *providerOut = "Stereo Agent (экран)";
+        QRegularExpression winRe(QStringLiteral("окно:\\s*«([^»]+)»"));
+        auto m = winRe.match(systemPrompt);
+        if (m.hasMatch() && !m.captured(1).trimmed().isEmpty()) {
+            return "Сейчас под виджетом открыто окно: «" + m.captured(1).trimmed() + "». Задай вопрос по нему или нажми Google.";
+        }
+        return "Сейчас виджет находится над рабочим столом. Перетащи меня на нужное окно, и я сразу определю его заголовок и содержимое.";
+    }
+
+    // Время и дата
+    if (ql.contains("сколько врем") || ql.contains("который час") || ql.contains("какое число") ||
+        ql.contains("какая дата") || ql.contains("сегодня день")) {
+        if (providerOut) *providerOut = "Stereo Agent";
+        const QDateTime now = QDateTime::currentDateTime();
+        return QString("Сейчас %1, дата: %2.").arg(now.toString("HH:mm"), now.toString("dd.MM.yyyy"));
+    }
+
+    // Живая статистика ПК («что сейчас работает», «нагрузка», «озу», «память», «тормозит», «процессы»)
+    if (ql.contains("что сейчас работает") || ql.contains("что работает") || ql.contains("нагрузка") ||
+        ql.contains("сколько памяти") || ql.contains("озу") || ql.contains("тормозит") || ql.contains("процесс")) {
+        if (providerOut) *providerOut = "Stereo Agent (система)";
+        const MemoryStatusSnapshot ram = SystemCleaner::getMemorySnapshot();
+        auto procs = ProcessManager::sampleProcesses();
+        std::sort(procs.begin(), procs.end(), [](const auto& a, const auto& b) {
+            return a.workingSetBytes > b.workingSetBytes;
+        });
+        QString out = QString("ОЗУ занято: %1% (%2 из %3 ГБ, свободно %4 ГБ).\n")
+                          .arg(ram.usagePercent).arg(ram.usedGb, 0, 'f', 1)
+                          .arg(ram.totalGb, 0, 'f', 1).arg(ram.freeGb, 0, 'f', 1);
+        if (!procs.isEmpty()) {
+            out += "Топ активных программ по памяти:\n";
+            const int lim = qMin(5, procs.size());
+            for (int i = 0; i < lim; ++i) {
+                const double mb = static_cast<double>(procs[i].workingSetBytes) / (1024.0 * 1024.0);
+                out += QString("• %1 — %2 МБ\n").arg(procs[i].name).arg(mb, 0, 'f', 0);
+            }
+        }
+        return out.trimmed();
+    }
+
+    // 1. Русская Википедия — ТОЛЬКО если заголовок реально содержит ключевое слово из запроса!
     {
         const QString searchUrl = "https://ru.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit=1&srsearch=" +
                                   QString::fromLatin1(QUrl::toPercentEncoding(q));
@@ -917,15 +1009,23 @@ QString AiAssistant::answerViaOnlineFallback(const QString& userPrompt, QString*
             const QJsonArray arr = QJsonDocument::fromJson(sRaw).object()["query"].toObject()["search"].toArray();
             if (!arr.isEmpty()) {
                 const QString title = arr[0].toObject()["title"].toString();
-                const QString sumUrl = "https://ru.wikipedia.org/api/rest_v1/page/summary/" +
-                                       QString::fromLatin1(QUrl::toPercentEncoding(title));
-                int st2 = 0;
-                const QByteArray sumRaw = winHttpHttpsGet(sumUrl, 6000, &st2);
-                if (!sumRaw.isEmpty() && st2 >= 200 && st2 < 300) {
-                    const QString extract = QJsonDocument::fromJson(sumRaw).object()["extract"].toString().trimmed();
-                    if (!extract.isEmpty()) {
-                        if (providerOut) *providerOut = "Онлайн (Википедия)";
-                        return extract.left(500);
+                const QString titleLow = title.toLower();
+                bool relevant = false;
+                const QStringList words = ql.split(QRegularExpression("[^\\p{L}\\p{N}]+"), Qt::SkipEmptyParts);
+                for (const QString& w : words) {
+                    if (w.size() >= 4 && titleLow.contains(w)) { relevant = true; break; }
+                }
+                if (relevant) {
+                    const QString sumUrl = "https://ru.wikipedia.org/api/rest_v1/page/summary/" +
+                                           QString::fromLatin1(QUrl::toPercentEncoding(title));
+                    int st2 = 0;
+                    const QByteArray sumRaw = winHttpHttpsGet(sumUrl, 6000, &st2);
+                    if (!sumRaw.isEmpty() && st2 >= 200 && st2 < 300) {
+                        const QString extract = QJsonDocument::fromJson(sumRaw).object()["extract"].toString().trimmed();
+                        if (!extract.isEmpty()) {
+                            if (providerOut) *providerOut = "Онлайн (Википедия)";
+                            return extract.left(460);
+                        }
                     }
                 }
             }
@@ -941,10 +1041,11 @@ QString AiAssistant::answerViaOnlineFallback(const QString& userPrompt, QString*
             if (!r.snippet.isEmpty()) lines << ("• " + r.title + ": " + r.snippet);
             else lines << ("• " + r.title);
         }
-        return lines.join("\n").left(650);
+        return lines.join("\n").left(600);
     }
 
-    return QString();
+    if (providerOut) *providerOut = "Stereo Agent";
+    return "Для свободного диалога запустите локальную Ollama (вкладка Stereo Agent → Модели → «Автоподключить Ollama») или укажите API-ключ облачного провайдера.";
 }
 
 QString AiAssistant::translateTextToRu(const QString& sourceText, bool* usedLlmOut, QString* providerOut) {

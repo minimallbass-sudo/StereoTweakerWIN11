@@ -1308,8 +1308,20 @@ void StereoAiWidget::mouseReleaseEvent(QMouseEvent* e) {
         if (m_settings.autoExpandOnDrop && !m_winInfo.isEmpty()) expand(true);
         else snapToEdge();
     } else {
-        expand(!m_expanded);
+        // Одиночный клик НЕ открывает чат — только перетягивание или двойной клик
+        playEventSound(AgentSoundEvent::Click);
     }
+}
+
+void StereoAiWidget::mouseDoubleClickEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton) {
+        m_dragging = false;
+        m_moved = false;
+        hideCapsuleMenu();
+        expand(!m_expanded);
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(e);
 }
 
 void StereoAiWidget::keyPressEvent(QKeyEvent* e) {

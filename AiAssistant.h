@@ -42,7 +42,7 @@ public:
     static QString customModelName();
     static void setCustomModelName(const QString& model);
 
-    // Облачный / онлайн резерв (OpenRouter :free / любой OpenAI-совместимый HTTPS API + бесплатный онлайн-поиск без ключа)
+    // Облачный / партнёрский / онлайн резерв (AI/ML API, VseGPT, GPTunneL, Novita AI, OpenRouter :free, Groq, Gemini)
     static QString cloudEndpointUrl();
     static void setCloudEndpointUrl(const QString& url);
     static QString cloudApiKey();
@@ -51,11 +51,15 @@ public:
     static void setCloudModelName(const QString& model);
     static bool cloudFallbackEnabled();
     static void setCloudFallbackEnabled(bool on);
+    static QString partnerApiRefUrl();
+    static void setPartnerApiRefUrl(const QString& url);
+    static QString testCloudApiConnection(const QString& endpointUrl, const QString& apiKey,
+                                          const QString& modelName, bool* okOut = nullptr);
 
     static AiBackendStatus detectActiveBackend();
     static QString ask(const QString& systemPrompt, const QString& userPrompt, bool* usedLlmOut = nullptr, QString* providerOut = nullptr);
     static QVector<WebSearchResult> searchWebInline(const QString& query, int maxResults = 5);
-    static QString answerViaOnlineFallback(const QString& userPrompt, QString* providerOut = nullptr);
+    static QString answerViaOnlineFallback(const QString& userPrompt, QString* providerOut = nullptr, const QString& systemPrompt = QString());
 
     // Встроенные умные сценарии (работают даже без запущенного ИИ-сервера!)
     static QString analyzeSystemOffline(const QVector<RunningProcessInfo>& procs,

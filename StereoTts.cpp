@@ -32,7 +32,11 @@ QString StereoTts::cloneRefWavPath() {
 }
 
 int StereoTts::activeEngine() {
-    return qBound(0, QSettings().value("StereoTts/Engine", int(EngineEdgeNeural)).toInt(), 3);
+    QSettings st;
+    if (!st.contains("StereoTts/Engine")) {
+        return isMimvoxInstalled() ? int(EngineVoiceClone) : int(EngineEdgeNeural);
+    }
+    return qBound(0, st.value("StereoTts/Engine", int(EngineEdgeNeural)).toInt(), 3);
 }
 
 void StereoTts::setActiveEngine(int engine) {
@@ -401,8 +405,11 @@ void StereoTts::speakVoiceClone(const QString& text) {
         .arg(bodyB64, tokPath, urlEsc, wavEsc,
              (!guiRunning ? "$true" : "$false"), srvExe, mvDir);
 
+    AppLogger::log(QString("StereoTts Mimvox запрос: voice='%1', model='%2', speed=%3, guiRunning=%4")
+                       .arg(voice, model).arg(speed, 0, 'f', 2).arg(guiRunning ? "true" : "false"));
+
     m_proc = new QProcess(this);
-    connect(m_proc, &QProcess::finished, this, [this, text](int code) {
+    connect(m_proc, &QProcess::finished, this, [this, text, voice, guiRunning](int code) {
         QString err;
         if (m_proc) {
             err = QString::fromLocal8Bit(m_proc->readAllStandardError()).trimmed();
@@ -410,10 +417,13 @@ void StereoTts::speakVoiceClone(const QString& text) {
             m_proc = nullptr;
         }
         if (code != 0) {
-            AppLogger::log("StereoTts Mimvox ошибка (code " + QString::number(code) + "): " + err + " — откат на SAPI");
+            const QString lockHint = guiRunning
+                ? " [подсказка: открыто окно mimvox.exe — закройте его или включите API-сервер в настройках Mimvox]"
+                : "";
+            AppLogger::log("StereoTts Mimvox ошибка (voice=" + voice + ", code " + QString::number(code) + "): " + err + lockHint + " — откат на SAPI");
             speakSapi(text);
         } else {
-            AppLogger::log("StereoTts Mimvox: озвучка успешно выполнена");
+            AppLogger::log("StereoTts Mimvox: озвучка успешно выполнена (voice=" + voice + ")");
         }
     });
     m_proc->setProgram("powershell.exe");
