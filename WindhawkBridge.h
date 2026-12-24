@@ -32,10 +32,27 @@ struct SystemModItem {
     QString windhawkModId;
     bool isWindhawkMod = false;
     bool isCustom = false;
+    bool isInstalled = false;
     bool isEnabled = false;
     bool isFavorite = false;
     bool hasPreview = false;
     QVector<ModSettingField> detailedSettings;
+};
+
+struct WindhawkCatalogMod {
+    QString id;
+    QString name;
+    QString description;
+    QString author;
+    QString version;
+    QString category;
+    QString targetProcess;
+    int users = 0;
+    int rating = 0; // 0..10
+    qint64 updatedMs = 0;
+    bool installed = false;
+    bool hasUpdate = false;
+    QString installedVersion;
 };
 
 class WindhawkBridge {
@@ -69,6 +86,10 @@ static QStringList defenderExclusionPaths();
     static bool addCustomMod(const SystemModItem& mod, QString* errorOut = nullptr);
     static bool importModFromFile(const QString& filePath, SystemModItem* outMod = nullptr, QString* errorOut = nullptr);
     static bool removeCustomMod(const QString& modId, bool alsoRemoveFromRegistry, QString* errorOut = nullptr);
+    static bool isModInstalledInWindhawk(const QString& modId);
+    static bool uninstallMod(const QString& modId, QString* errorOut = nullptr);
+    static QVector<WindhawkCatalogMod> fetchOfficialCatalog(bool forceRefresh = false, QString* statusOut = nullptr);
+    static bool installOrUpdateModFromCatalog(const QString& modId, QString* messageOut = nullptr);
 
     static QStringList categories();
     static QVector<SystemModItem> loadMods();

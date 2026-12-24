@@ -117,6 +117,9 @@ private:
     void openAddCustomTweakDialog();
     void openAddCustomModDialog();
     void reloadModsTable();
+    void loadWindhawkCatalogAsync(bool forceRefresh = false);
+    void populateCatalogTable();
+    void rebuildCatalogModInspector(int catalogIdx);
     void updateWindhawkEngineBadge();
     void updateRestoreLastModsButton();
     void applyCompactViewState();
@@ -315,6 +318,14 @@ private:
     QLineEdit* m_modsSearchEdit = nullptr;
     QCheckBox* m_onlyFavoritesCheck = nullptr;
     QTableWidget* m_modsTable = nullptr;
+    class QSplitter* m_modsMainSplitter = nullptr;
+    class QTabWidget* m_modsTabWidget = nullptr;
+    QTableWidget* m_catalogTable = nullptr;
+    QComboBox* m_catalogFilterCombo = nullptr;
+    QLabel* m_catalogStatusLbl = nullptr;
+    QPushButton* m_catalogRefreshBtn = nullptr;
+    QVector<WindhawkCatalogMod> m_catalogMods;
+    bool m_catalogLoading = false;
     QScrollArea* m_modRightWindowScroll = nullptr;
     QVBoxLayout* m_modRightWindowLayout = nullptr;
     QLabel* m_modsFeedbackLabel = nullptr;

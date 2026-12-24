@@ -34,6 +34,8 @@ protected:
 #include <QSpinBox>
 #include <QPointer>
 #include <QScrollBar>
+#include <QSplitter>
+#include <QTabWidget>
 #include <QImage>
 #include <atomic>
 #include <cstdlib>
@@ -517,7 +519,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.0", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.1", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -4475,7 +4477,25 @@ QWidget* MainWindow::createModsTab() {
     modCatL->addStretch();
     splitRow->addWidget(modCatRail, 0);
 
-    m_modsTable = new QTableWidget(page);
+    // Регулируемый разделитель (QSplitter) между списком/каталогом модов и правой панелью настроек + превью
+    m_modsMainSplitter = new QSplitter(Qt::Horizontal, page);
+    m_modsMainSplitter->setChildrenCollapsible(false);
+    m_modsMainSplitter->setHandleWidth(7);
+    m_modsMainSplitter->setStyleSheet(
+        "QSplitter::handle { background: rgba(96,205,255,0.16); border-radius: 3px; margin: 4px 2px; }"
+        "QSplitter::handle:hover { background: rgba(96,205,255,0.68); }"
+    );
+
+    m_modsTabWidget = new QTabWidget(m_modsMainSplitter);
+    m_modsTabWidget->setMinimumWidth(340);
+    m_modsTabWidget->setStyleSheet(
+        "QTabWidget::pane { border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; background: rgba(255,255,255,0.03); top: -1px; }"
+        "QTabBar::tab { background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.78); padding: 7px 14px; border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 4px; font-weight: 600; font-size: 12px; }"
+        "QTabBar::tab:selected { background: rgba(96,205,255,0.22); color: #FFFFFF; border: 1px solid rgba(96,205,255,0.45); border-bottom: none; }"
+        "QTabBar::tab:hover:!selected { background: rgba(255,255,255,0.11); color: #FFFFFF; }"
+    );
+
+    m_modsTable = new QTableWidget(m_modsTabWidget);
     m_modsTable->setColumnCount(6);
     m_modsTable->setHorizontalHeaderLabels({"Вкл.", "Избр.", "Модуль", "Категория", "Статус", ""});
     m_modsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
@@ -4483,8 +4503,8 @@ QWidget* MainWindow::createModsTab() {
     m_modsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     m_modsTable->setColumnWidth(0, 48);
     m_modsTable->setColumnWidth(1, 48);
-    m_modsTable->setColumnWidth(3, 170);
-    m_modsTable->setColumnWidth(4, 100);
+    m_modsTable->setColumnWidth(3, 160);
+    m_modsTable->setColumnWidth(4, 96);
     m_modsTable->setColumnWidth(5, 38);
     m_modsTable->setMouseTracking(true);
     m_modsTable->verticalHeader()->setVisible(false);
@@ -4493,16 +4513,58 @@ QWidget* MainWindow::createModsTab() {
     m_modsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_modsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_modsTable->setStyleSheet(
-        "QTableWidget { background-color: rgba(255,255,255,0.045); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; font-size: 12px; gridline-color: rgba(255,255,255,0.05); }"
+        "QTableWidget { background-color: rgba(255,255,255,0.045); color: #FFFFFF; border: none; border-radius: 8px; font-size: 12px; gridline-color: rgba(255,255,255,0.05); }"
         "QTableWidget::item { padding: 4px 6px; }"
         "QTableWidget::item:hover { background-color: rgba(255,255,255,0.07); }"
         "QTableWidget::item:selected { background-color: rgba(96,205,255,0.22); color: #FFFFFF; }"
         "QHeaderView::section { background-color: rgba(255,255,255,0.07); color: rgba(255,255,255,0.88); font-weight: 600; border: none; padding: 7px 8px; }"
     );
-    splitRow->addWidget(m_modsTable, 2);
+    m_modsTabWidget->addTab(m_modsTable, "✓ Установленные");
+
+    // Вкладка 2: Полный онлайн-каталог всех модов Windhawk (неустановленные + обновления)
+    auto* catalogTab = new QWidget(m_modsTabWidget);
+    auto* catTabL = new QVBoxLayout(catalogTab);
+    catTabL->setContentsMargins(6, 6, 6, 6);
+    catTabL->setSpacing(6);
+
+    auto* catTopRow = new QHBoxLayout();
+    m_catalogFilterCombo = new QComboBox(catalogTab);
+    m_catalogFilterCombo->addItems({"Только неустановленные", "Все моды Windhawk", "Есть обновления"});
+    m_catalogFilterCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(96,205,255,0.3);border-radius:7px;padding:4px 10px;font-size:12px;}");
+    m_catalogStatusLbl = new QLabel("Нажмите «Обновить каталог» или дождитесь загрузки…", catalogTab);
+    m_catalogStatusLbl->setStyleSheet("color:#9BB4D4;font-size:11.5px;");
+    m_catalogRefreshBtn = new QPushButton("↻ Обновить каталог", catalogTab);
+    m_catalogRefreshBtn->setCursor(Qt::PointingHandCursor);
+    m_catalogRefreshBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.20);color:#FFFFFF;border:1px solid rgba(96,205,255,0.45);border-radius:7px;padding:5px 11px;font-weight:600;font-size:11.5px;}QPushButton:hover{background:rgba(96,205,255,0.34);}");
+    catTopRow->addWidget(m_catalogFilterCombo);
+    catTopRow->addWidget(m_catalogStatusLbl, 1);
+    catTopRow->addWidget(m_catalogRefreshBtn);
+    catTabL->addLayout(catTopRow);
+
+    m_catalogTable = new QTableWidget(catalogTab);
+    m_catalogTable->setColumnCount(5);
+    m_catalogTable->setHorizontalHeaderLabels({"Модуль Windhawk", "Категория", "Юзеры / ★", "Версия", "Действие"});
+    m_catalogTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_catalogTable->horizontalHeader()->setStretchLastSection(false);
+    m_catalogTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_catalogTable->setColumnWidth(1, 145);
+    m_catalogTable->setColumnWidth(2, 92);
+    m_catalogTable->setColumnWidth(3, 74);
+    m_catalogTable->setColumnWidth(4, 108);
+    m_catalogTable->setMouseTracking(true);
+    m_catalogTable->verticalHeader()->setVisible(false);
+    m_catalogTable->verticalHeader()->setDefaultSectionSize(34);
+    m_catalogTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_catalogTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_catalogTable->setStyleSheet(m_modsTable->styleSheet());
+    catTabL->addWidget(m_catalogTable, 1);
+
+    m_modsTabWidget->addTab(catalogTab, "🌐 Каталог Windhawk");
+    m_modsMainSplitter->addWidget(m_modsTabWidget);
 
     // Правое окошко со всеми настройками, вариантами и предпросмотром выбранного модуля
-    m_modRightWindowScroll = new QScrollArea(page);
+    m_modRightWindowScroll = new QScrollArea(m_modsMainSplitter);
+    m_modRightWindowScroll->setMinimumWidth(320);
     m_modRightWindowScroll->setWidgetResizable(true);
     m_modRightWindowScroll->setFrameShape(QFrame::NoFrame);
     m_modRightWindowScroll->setStyleSheet(
@@ -4516,8 +4578,43 @@ QWidget* MainWindow::createModsTab() {
     m_modRightWindowLayout->setSpacing(8);
     m_modRightWindowScroll->setWidget(rightContainer);
 
-    splitRow->addWidget(m_modRightWindowScroll, 3);
+    m_modsMainSplitter->addWidget(m_modRightWindowScroll);
+    m_modsMainSplitter->setStretchFactor(0, 5);
+    m_modsMainSplitter->setStretchFactor(1, 6);
+    {
+        QSettings spSt("StereoTipLab", "StereoTweaker");
+        const QByteArray savedSplit = spSt.value("StereoMod/SplitterState").toByteArray();
+        if (!savedSplit.isEmpty()) m_modsMainSplitter->restoreState(savedSplit);
+        else m_modsMainSplitter->setSizes({520, 560});
+    }
+    connect(m_modsMainSplitter, &QSplitter::splitterMoved, this, [this](int, int) {
+        if (!m_modsMainSplitter) return;
+        QSettings spSt("StereoTipLab", "StereoTweaker");
+        spSt.setValue("StereoMod/SplitterState", m_modsMainSplitter->saveState());
+    });
+
+    splitRow->addWidget(m_modsMainSplitter, 1);
     layout->addLayout(splitRow, 1);
+
+    connect(m_catalogFilterCombo, &QComboBox::currentIndexChanged, this, [this]() { populateCatalogTable(); });
+    connect(m_catalogRefreshBtn, &QPushButton::clicked, this, [this]() { loadWindhawkCatalogAsync(true); });
+    connect(m_modsTabWidget, &QTabWidget::currentChanged, this, [this](int tabIdx) {
+        if (tabIdx == 1 && m_catalogMods.isEmpty() && !m_catalogLoading) {
+            loadWindhawkCatalogAsync(false);
+        }
+    });
+    connect(m_catalogTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
+        if (row < 0) return;
+        QTableWidgetItem* c = m_catalogTable->item(row, 0);
+        if (c) rebuildCatalogModInspector(c->data(Qt::UserRole).toInt());
+    });
+    // Автообновление каталога Windhawk каждые 30 минут + мягкая фоновая предзагрузка через 2.5 сек
+    QTimer::singleShot(2500, this, [this]() {
+        if (m_catalogMods.isEmpty() && !m_catalogLoading) loadWindhawkCatalogAsync(false);
+    });
+    auto* catalogAutoTimer = new QTimer(page);
+    connect(catalogAutoTimer, &QTimer::timeout, this, [this]() { loadWindhawkCatalogAsync(true); });
+    catalogAutoTimer->start(30 * 60 * 1000);
 
     m_modsFeedbackLabel = new QLabel(page);
     m_modsFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 12px;");
@@ -4555,10 +4652,10 @@ QWidget* MainWindow::createModsTab() {
     });
 
     connect(restartExpBtn, &QPushButton::clicked, this, []() { ContextMenuEditor::restartExplorer(); });
-    connect(m_modsCategoryCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); });
+    connect(m_modsCategoryCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); populateCatalogTable(); });
     connect(m_modsStateFilterCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); });
     connect(m_modsSortCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); });
-    connect(m_modsSearchEdit, &QLineEdit::textChanged, this, [this]() { reloadModsTable(); });
+    connect(m_modsSearchEdit, &QLineEdit::textChanged, this, [this]() { reloadModsTable(); populateCatalogTable(); });
     connect(m_onlyFavoritesCheck, &QCheckBox::toggled, this, [this]() { reloadModsTable(); });
 
     connect(m_modsTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
@@ -4683,9 +4780,12 @@ void MainWindow::reloadModsTable() {
     int sortMode = m_modsSortCombo ? m_modsSortCombo->currentIndex() : 0;
     QString query = m_modsSearchEdit ? m_modsSearchEdit->text().trimmed() : QString();
 
+    int totalInstalled = 0;
     QVector<int> filteredIndices;
     for (int i = 0; i < m_mods.size(); ++i) {
         const auto& m = m_mods[i];
+        if (!m.isInstalled) continue;
+        ++totalInstalled;
         if (onlyFav && !m.isFavorite) continue;
         if (!selectedCat.isEmpty() && selectedCat != "Все категории" && m.category != selectedCat) continue;
         if (stateFilter == 1 && !m.isEnabled) continue;
@@ -4801,11 +4901,12 @@ void MainWindow::reloadModsTable() {
                 QString("Удалить мод «%1» из списка и реестра Windhawk?").arg(modSnap.title),
                 QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) return;
             QString err;
-            if (WindhawkBridge::removeCustomMod(modSnap.id, true, &err)) {
+            if (WindhawkBridge::uninstallMod(modSnap.id, &err)) {
                 reloadModsTable();
+                loadWindhawkCatalogAsync(false);
                 if (m_modsFeedbackLabel) {
                     m_modsFeedbackLabel->setStyleSheet("color: #FCE100; font-size: 12px;");
-                    m_modsFeedbackLabel->setText(QString("Мод «%1» удалён.").arg(modSnap.title));
+                    m_modsFeedbackLabel->setText(QString("Мод «%1» полностью удалён из Windhawk и перенесён в каталог.").arg(modSnap.title));
                 }
             } else if (m_modsFeedbackLabel) {
                 m_modsFeedbackLabel->setStyleSheet("color: #FF99A4; font-size: 12px;");
@@ -4817,7 +4918,237 @@ void MainWindow::reloadModsTable() {
 
     m_modsTable->blockSignals(false);
     m_modsTable->setSortingEnabled(true);
+    if (m_modsTabWidget) {
+        m_modsTabWidget->setTabText(0, QString("✓ Установленные (%1)").arg(totalInstalled));
+    }
     rebuildModInspectorWindow(firstIdx);
+}
+
+void MainWindow::loadWindhawkCatalogAsync(bool forceRefresh) {
+    if (m_catalogLoading) return;
+    m_catalogLoading = true;
+    if (m_catalogRefreshBtn) {
+        m_catalogRefreshBtn->setEnabled(false);
+        m_catalogRefreshBtn->setText("⏳ Загрузка…");
+    }
+    if (m_catalogStatusLbl) {
+        m_catalogStatusLbl->setText(forceRefresh ? "Обновляю официальный каталог Windhawk…" : "Загружаю каталог Windhawk…");
+    }
+    QPointer<MainWindow> self(this);
+    std::thread([self, forceRefresh]() {
+        QString status;
+        auto list = WindhawkBridge::fetchOfficialCatalog(forceRefresh, &status);
+        QMetaObject::invokeMethod(self.data(), [self, list, status]() {
+            if (!self) return;
+            self->m_catalogLoading = false;
+            self->m_catalogMods = list;
+            if (self->m_catalogRefreshBtn) {
+                self->m_catalogRefreshBtn->setEnabled(true);
+                self->m_catalogRefreshBtn->setText("↻ Обновить каталог");
+            }
+            if (self->m_catalogStatusLbl) {
+                self->m_catalogStatusLbl->setText(status);
+            }
+            self->populateCatalogTable();
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void MainWindow::populateCatalogTable() {
+    if (!m_catalogTable) return;
+    const int filterMode = m_catalogFilterCombo ? m_catalogFilterCombo->currentIndex() : 0;
+    const QString selectedCat = m_modsCategoryCombo ? m_modsCategoryCombo->currentText() : QString("Все категории");
+    const QString query = m_modsSearchEdit ? m_modsSearchEdit->text().trimmed() : QString();
+
+    int availCount = 0;
+    int updCount = 0;
+    QVector<int> shown;
+    for (int i = 0; i < m_catalogMods.size(); ++i) {
+        const auto& m = m_catalogMods[i];
+        if (!m.installed) ++availCount;
+        if (m.hasUpdate) ++updCount;
+        if (filterMode == 0 && m.installed) continue;
+        if (filterMode == 2 && !m.hasUpdate) continue;
+        if (!selectedCat.isEmpty() && selectedCat != "Все категории" && m.category != selectedCat) continue;
+        if (!query.isEmpty()) {
+            bool ok = m.name.contains(query, Qt::CaseInsensitive) ||
+                      m.id.contains(query, Qt::CaseInsensitive) ||
+                      m.description.contains(query, Qt::CaseInsensitive) ||
+                      m.author.contains(query, Qt::CaseInsensitive) ||
+                      m.targetProcess.contains(query, Qt::CaseInsensitive);
+            if (!ok) continue;
+        }
+        shown.append(i);
+    }
+
+    if (m_modsTabWidget) {
+        QString tabLbl = QString("🌐 Каталог Windhawk (%1)").arg(availCount);
+        if (updCount > 0) tabLbl += QString(" • ⬆%1").arg(updCount);
+        m_modsTabWidget->setTabText(1, tabLbl);
+    }
+
+    m_catalogTable->setSortingEnabled(false);
+    m_catalogTable->setRowCount(0);
+    const int cap = qMin(shown.size(), 350); // плавный рендер; поиск сразу сужает до точных совпадений
+    for (int r = 0; r < cap; ++r) {
+        const int idx = shown[r];
+        const auto& m = m_catalogMods[idx];
+        int row = m_catalogTable->rowCount();
+        m_catalogTable->insertRow(row);
+
+        auto* nameItem = new QTableWidgetItem(m.name);
+        nameItem->setData(Qt::UserRole, idx);
+        nameItem->setToolTip(m.id + "\n" + m.description);
+
+        auto* catItem = new QTableWidgetItem(m.category);
+        catItem->setForeground(QColor(255, 255, 255, 170));
+
+        QString statsTxt = QString("%1 • ★%2").arg(m.users).arg(m.rating / 2.0, 0, 'f', 1);
+        auto* statsItem = new QTableWidgetItem(statsTxt);
+        statsItem->setForeground(QColor("#FCE100"));
+
+        auto* verItem = new QTableWidgetItem(m.version.isEmpty() ? "—" : ("v" + m.version));
+        verItem->setForeground(m.hasUpdate ? QColor("#60CDFF") : QColor(255, 255, 255, 165));
+
+        m_catalogTable->setItem(row, 0, nameItem);
+        m_catalogTable->setItem(row, 1, catItem);
+        m_catalogTable->setItem(row, 2, statsItem);
+        m_catalogTable->setItem(row, 3, verItem);
+
+        auto* actBtn = new QPushButton(m.hasUpdate ? "⬆ Обновить" : (m.installed ? "✓ Открыть" : "⬇ Установить"), m_catalogTable);
+        actBtn->setCursor(Qt::PointingHandCursor);
+        actBtn->setFixedHeight(25);
+        actBtn->setStyleSheet(m.hasUpdate
+            ? "QPushButton{background:rgba(96,205,255,0.28);color:#FFFFFF;border:1px solid #60CDFF;border-radius:6px;font-size:11px;font-weight:700;padding:2px 6px;}QPushButton:hover{background:#60CDFF;color:#08121E;}"
+            : (m.installed
+                ? "QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:6px;font-size:11px;font-weight:600;padding:2px 6px;}"
+                : "QPushButton{background:rgba(139,92,246,0.28);color:#EFE8FF;border:1px solid rgba(167,139,250,0.6);border-radius:6px;font-size:11px;font-weight:700;padding:2px 6px;}QPushButton:hover{background:#7C3AED;color:#FFFFFF;}"));
+        const QString modIdSnap = m.id;
+        connect(actBtn, &QPushButton::clicked, this, [this, modIdSnap, actBtn]() {
+            actBtn->setEnabled(false);
+            actBtn->setText("⏳…");
+            QPointer<MainWindow> self(this);
+            std::thread([self, modIdSnap, actBtn]() {
+                QString msg;
+                bool ok = WindhawkBridge::installOrUpdateModFromCatalog(modIdSnap, &msg);
+                QMetaObject::invokeMethod(self.data(), [self, actBtn, ok, msg]() {
+                    if (!self) return;
+                    if (actBtn) {
+                        actBtn->setEnabled(true);
+                        actBtn->setText(ok ? "✓ В Windhawk" : "⬇ Установить");
+                    }
+                    if (self->m_modsFeedbackLabel) {
+                        self->m_modsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
+                        self->m_modsFeedbackLabel->setText(msg);
+                    }
+                    self->reloadModsTable();
+                }, Qt::QueuedConnection);
+            }).detach();
+        });
+        m_catalogTable->setCellWidget(row, 4, actBtn);
+    }
+    if (m_catalogStatusLbl && !m_catalogMods.isEmpty()) {
+        m_catalogStatusLbl->setText(QString("Показано %1 из %2 (всего в Windhawk: %3)").arg(cap).arg(shown.size()).arg(m_catalogMods.size()));
+    }
+}
+
+void MainWindow::rebuildCatalogModInspector(int catalogIdx) {
+    if (!m_modRightWindowLayout) return;
+    auto clearSafe = [](auto& self, QLayout* lay) -> void {
+        if (!lay) return;
+        while (QLayoutItem* child = lay->takeAt(0)) {
+            if (QLayout* sub = child->layout()) {
+                self(self, sub);
+                delete sub;
+            } else {
+                if (QWidget* w = child->widget()) { w->hide(); w->deleteLater(); }
+                delete child;
+            }
+        }
+    };
+    clearSafe(clearSafe, m_modRightWindowLayout);
+
+    if (catalogIdx < 0 || catalogIdx >= m_catalogMods.size()) return;
+    const auto m = m_catalogMods[catalogIdx];
+
+    auto* titleLbl = new QLabel(QString("<b style='font-size:16px;color:#FFFFFF;'>%1</b><br>"
+                                        "<span style='color:#8FA8C8;font-size:11.5px;'>ID: %2 • Автор: %3 • v%4 • ★ %5 (%6 польз.)</span>")
+                                    .arg(m.name.toHtmlEscaped(), m.id.toHtmlEscaped(),
+                                         m.author.isEmpty() ? "—" : m.author.toHtmlEscaped(),
+                                         m.version.isEmpty() ? "—" : m.version.toHtmlEscaped(),
+                                         QString::number(m.rating / 2.0, 'f', 1),
+                                         QString::number(m.users)),
+                                this);
+    titleLbl->setWordWrap(true);
+    m_modRightWindowLayout->addWidget(titleLbl);
+
+    auto* metaLbl = new QLabel(QString("Категория: <b>%1</b>  |  Целевые процессы: <code>%2</code>")
+                                   .arg(m.category.toHtmlEscaped(), m.targetProcess.toHtmlEscaped()),
+                               this);
+    metaLbl->setWordWrap(true);
+    metaLbl->setStyleSheet("color:#B5CBE6;font-size:12px;");
+    m_modRightWindowLayout->addWidget(metaLbl);
+
+    auto* descBox = new QLabel(m.description.isEmpty() ? "Описание отсутствует." : m.description, this);
+    descBox->setWordWrap(true);
+    descBox->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    descBox->setStyleSheet("background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:12px;color:#E6F0FF;font-size:12.5px;");
+    m_modRightWindowLayout->addWidget(descBox);
+
+    auto* btnRow = new QHBoxLayout();
+    auto* instBtn = new QPushButton(m.hasUpdate ? "⬆ Обновить мод в Windhawk" : (m.installed ? "✓ Открыть в Windhawk" : "⬇ Установить мод в Windhawk"), this);
+    instBtn->setCursor(Qt::PointingHandCursor);
+    instBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#071320;border:none;border-radius:9px;padding:8px 14px;font-weight:700;font-size:12.5px;}QPushButton:hover{background:#85DBFF;}");
+    auto* trBtn = new QPushButton("А⇄Я Перевести", this);
+    trBtn->setCursor(Qt::PointingHandCursor);
+    trBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.10);color:#FFFFFF;border:1px solid rgba(96,205,255,0.35);border-radius:9px;padding:8px 12px;font-weight:600;font-size:12px;}QPushButton:hover{background:rgba(96,205,255,0.24);}");
+    auto* ghBtn = new QPushButton("🌐 Страница мода", this);
+    ghBtn->setCursor(Qt::PointingHandCursor);
+    ghBtn->setStyleSheet(trBtn->styleSheet());
+    btnRow->addWidget(instBtn);
+    btnRow->addWidget(trBtn);
+    btnRow->addWidget(ghBtn);
+    btnRow->addStretch();
+    m_modRightWindowLayout->addLayout(btnRow);
+
+    const QString modIdSnap = m.id;
+    const QString descSnap = m.description;
+    connect(instBtn, &QPushButton::clicked, this, [this, modIdSnap, instBtn]() {
+        instBtn->setEnabled(false);
+        instBtn->setText("⏳ Загрузка исходника…");
+        QPointer<MainWindow> self(this);
+        std::thread([self, modIdSnap, instBtn]() {
+            QString msg;
+            bool ok = WindhawkBridge::installOrUpdateModFromCatalog(modIdSnap, &msg);
+            QMetaObject::invokeMethod(self.data(), [self, instBtn, ok, msg]() {
+                if (!self) return;
+                if (instBtn) { instBtn->setEnabled(true); instBtn->setText("✓ Открыто в Windhawk"); }
+                if (self->m_modsFeedbackLabel) {
+                    self->m_modsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
+                    self->m_modsFeedbackLabel->setText(msg);
+                }
+                self->reloadModsTable();
+            }, Qt::QueuedConnection);
+        }).detach();
+    });
+    connect(trBtn, &QPushButton::clicked, this, [this, descSnap, descBox, trBtn]() {
+        trBtn->setEnabled(false);
+        trBtn->setText("Перевод…");
+        QPointer<QLabel> lblPtr(descBox);
+        QPointer<QPushButton> btnPtr(trBtn);
+        std::thread([descSnap, lblPtr, btnPtr]() {
+            QString ru = AiAssistant::translateTextToRu(descSnap);
+            QMetaObject::invokeMethod(lblPtr.data(), [lblPtr, btnPtr, ru]() {
+                if (lblPtr && !ru.trimmed().isEmpty()) lblPtr->setText(ru);
+                if (btnPtr) { btnPtr->setEnabled(true); btnPtr->setText("✓ Переведено"); }
+            }, Qt::QueuedConnection);
+        }).detach();
+    });
+    connect(ghBtn, &QPushButton::clicked, this, [modIdSnap]() {
+        QDesktopServices::openUrl(QUrl("https://windhawk.net/mods/" + modIdSnap));
+    });
+
+    m_modRightWindowLayout->addStretch();
 }
 
 void MainWindow::rebuildModInspectorWindow(int modIndex) {

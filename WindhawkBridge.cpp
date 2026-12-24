@@ -1,6 +1,8 @@
 #include "WindhawkBridge.h"
 #include "WindhawkSourceParser.h"
 #include <windows.h>
+#include <winhttp.h>
+#include <algorithm>
 #include <QFileInfo>
 #include <QDir>
 #include <QSettings>
@@ -1646,10 +1648,13 @@ QVector<SystemModItem> WindhawkBridge::loadMods() {
 
         st.beginGroup("ModProfiles/" + id);
         bool enabledVal = st.value("enabled", defaultEnabled).toBool();
+        m.isInstalled = (id == "menu_speed");
         if (!m.windhawkModId.isEmpty()) {
             QString modKey = "SOFTWARE\\Windhawk\\Engine\\Mods\\" + m.windhawkModId;
             HKEY hCheck = nullptr;
-            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, modKey.toStdWString().c_str(), 0, KEY_READ, &hCheck) == ERROR_SUCCESS) {
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, modKey.toStdWString().c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &hCheck) == ERROR_SUCCESS ||
+                RegOpenKeyExW(HKEY_LOCAL_MACHINE, ("SOFTWARE\\Windhawk\\Engine\\Mods\\local@" + m.windhawkModId).toStdWString().c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &hCheck) == ERROR_SUCCESS) {
+                m.isInstalled = true;
                 DWORD disabledVal = enabledVal ? 0 : 1;
                 DWORD sz = sizeof(disabledVal), type = 0;
                 if (RegQueryValueExW(hCheck, L"Disabled", nullptr, &type, reinterpret_cast<LPBYTE>(&disabledVal), &sz) == ERROR_SUCCESS &&
@@ -1659,7 +1664,7 @@ QVector<SystemModItem> WindhawkBridge::loadMods() {
                 RegCloseKey(hCheck);
             }
         }
-        m.isEnabled = enabledVal;
+        m.isEnabled = m.isInstalled ? enabledVal : false;
 
         QVector<ModSettingField> fields = buildDefaultFieldsForMod(id, menuDelay);
         for (auto& f : fields) {
@@ -1847,6 +1852,7 @@ QVector<SystemModItem> WindhawkBridge::loadMods() {
             wm.sourceBadge = parsedMeta.isLocalSource ? "Локальный Windhawk" : "Установлен в Windhawk";
             wm.windhawkModId = modId;
             wm.isWindhawkMod = true;
+            wm.isInstalled = true;
             wm.hasPreview = isWindhawkModVisual(modId);
             wm.isEnabled = (disabledVal == 0);
             wm.isFavorite = favs.contains(wm.id);
@@ -1884,6 +1890,7 @@ QVector<SystemModItem> WindhawkBridge::loadMods() {
         cm.sourceBadge = "Пользовательский мод";
         cm.isWindhawkMod = true;
         cm.isCustom = true;
+        cm.isInstalled = true;
         cm.isFavorite = favs.contains(cm.id);
         cm.isEnabled = st.value("enabled", false).toBool();
 
@@ -2324,4 +2331,322 @@ bool WindhawkBridge::openModsSourceFolder(QString* errorOut) {
         return false;
     }
     return QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}
+
+namespace {
+    QByteArray whHttpGet(const QString& fullUrl, int maxBytes = 6 * 1024 * 1024, int* statusOut = nullptr) {
+        if (statusOut) *statusOut = 0;
+        URL_COMPONENTS uc{};
+        uc.dwStructSize = sizeof(uc);
+        wchar_t hostBuf[256]{};
+        wchar_t pathBuf[2048]{};
+        uc.lpszHostName = hostBuf;
+        uc.dwHostNameLength = 256;
+        uc.lpszUrlPath = pathBuf;
+        uc.dwUrlPathLength = 2048;
+        std::wstring wUrl = fullUrl.trimmed().toStdWString();
+        if (!WinHttpCrackUrl(wUrl.c_str(), static_cast<DWORD>(wUrl.size()), 0, &uc)) return {};
+
+        HINTERNET hSession = WinHttpOpen(L"StereoTweakerWindhawk/1.2", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!hSession) return {};
+        WinHttpSetTimeouts(hSession, 5000, 6000, 12000, 15000);
+
+        HINTERNET hConnect = WinHttpConnect(hSession, hostBuf, uc.nPort, 0);
+        if (!hConnect) { WinHttpCloseHandle(hSession); return {}; }
+
+        DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", pathBuf, nullptr,
+                                                WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+        if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return {}; }
+
+        DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+        WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
+
+        QByteArray out;
+        if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(hRequest, nullptr)) {
+            DWORD statusCode = 0, sz = sizeof(statusCode);
+            WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
+            if (statusOut) *statusOut = static_cast<int>(statusCode);
+            if (statusCode >= 200 && statusCode < 300) {
+                DWORD avail = 0;
+                while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                    if (out.size() > maxBytes) break;
+                    QByteArray chunk(static_cast<int>(avail), '\0');
+                    DWORD readBytes = 0;
+                    if (WinHttpReadData(hRequest, chunk.data(), avail, &readBytes) && readBytes > 0) {
+                        out.append(chunk.constData(), static_cast<int>(readBytes));
+                    } else break;
+                }
+            }
+        }
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return out;
+    }
+
+    QString whCatalogCachePath() {
+        QString base = qEnvironmentVariable("ProgramData");
+        if (base.isEmpty()) base = "C:\\ProgramData";
+        QString dir = base + "\\StereoTweaker";
+        QDir().mkpath(dir);
+        return QDir::toNativeSeparators(dir + "\\windhawk_catalog_cache.json");
+    }
+
+    QString whEngineRootDir() {
+        QString base = qEnvironmentVariable("ProgramData");
+        if (base.isEmpty()) base = "C:\\ProgramData";
+        return QDir::toNativeSeparators(base + "\\Windhawk");
+    }
+}
+
+bool WindhawkBridge::isModInstalledInWindhawk(const QString& modId) {
+    QString realId = resolveWindhawkModId(modId.trimmed());
+    if (realId.isEmpty()) return false;
+    const QStringList keys = {
+        "SOFTWARE\\Windhawk\\Engine\\Mods\\" + realId,
+        "SOFTWARE\\Windhawk\\Engine\\Mods\\local@" + realId
+    };
+    for (const QString& k : keys) {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, k.toStdWString().c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS) {
+            RegCloseKey(hKey);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool WindhawkBridge::uninstallMod(const QString& modId, QString* errorOut) {
+    QString cleanId = modId.trimmed();
+    if (cleanId.startsWith("wh_")) cleanId = cleanId.mid(3);
+    QString realId = resolveWindhawkModId(cleanId);
+    if (realId.isEmpty()) {
+        if (errorOut) *errorOut = "Не указан идентификатор мода.";
+        return false;
+    }
+
+    // 1. Выключаем в реестре, чтобы Windhawk выгрузил мод
+    const QStringList regKeys = {
+        "SOFTWARE\\Windhawk\\Engine\\Mods\\" + realId,
+        "SOFTWARE\\Windhawk\\Engine\\Mods\\local@" + realId,
+        "SOFTWARE\\Windhawk\\Engine\\ModsWritable\\" + realId,
+        "SOFTWARE\\Windhawk\\Engine\\ModsWritable\\local@" + realId
+    };
+    bool anyRegRemoved = false;
+    bool accessDenied = false;
+    for (const QString& k : regKeys) {
+        HKEY hSub = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, k.toStdWString().c_str(), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &hSub) == ERROR_SUCCESS) {
+            DWORD disabled = 1;
+            RegSetValueExW(hSub, L"Disabled", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&disabled), sizeof(disabled));
+            RegCloseKey(hSub);
+        }
+        LONG res = RegDeleteTreeW(HKEY_LOCAL_MACHINE, k.toStdWString().c_str());
+        if (res == ERROR_SUCCESS) anyRegRemoved = true;
+        else if (res == ERROR_ACCESS_DENIED) accessDenied = true;
+    }
+
+    // 2. Удаляем исходник .wh.cpp и скомпилированные .dll
+    const QString whRoot = whEngineRootDir();
+    const QString srcDir = WindhawkSourceParser::modsSourceDirectory();
+    const QStringList filePaths = {
+        srcDir + "\\" + realId + ".wh.cpp",
+        srcDir + "\\local@" + realId + ".wh.cpp",
+        whRoot + "\\Engine\\Mods\\" + realId + ".dll",
+        whRoot + "\\Engine\\Mods\\64\\" + realId + ".dll",
+        whRoot + "\\Engine\\Mods\\32\\" + realId + ".dll",
+        whRoot + "\\Engine\\Mods\\64\\local@" + realId + ".dll",
+        whRoot + "\\Engine\\Mods\\32\\local@" + realId + ".dll"
+    };
+    for (const QString& fp : filePaths) {
+        if (QFileInfo::exists(fp)) {
+            QFile::remove(fp);
+        }
+    }
+
+    // 3. Убираем из CustomMods и ModProfiles в настройках StereoTweaker
+    QString dummy;
+    removeCustomMod(cleanId, false, &dummy);
+    removeCustomMod(realId, false, &dummy);
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.remove("ModProfiles/" + cleanId);
+    st.remove("ModProfiles/" + realId);
+    st.sync();
+
+    if (accessDenied && !anyRegRemoved) {
+        if (errorOut) *errorOut = "Нет прав для удаления мода из реестра Windhawk. Запустите StereoTweaker от имени администратора.";
+        return false;
+    }
+    return true;
+}
+
+QVector<WindhawkCatalogMod> WindhawkBridge::fetchOfficialCatalog(bool forceRefresh, QString* statusOut) {
+    QByteArray raw;
+    const QString cachePath = whCatalogCachePath();
+    QFileInfo cacheFi(cachePath);
+    const bool cacheFresh = cacheFi.exists() && cacheFi.size() > 1000 &&
+                            cacheFi.lastModified().secsTo(QDateTime::currentDateTime()) < 1800;
+
+    bool fromNetwork = false;
+    if (!forceRefresh && cacheFresh) {
+        QFile f(cachePath);
+        if (f.open(QIODevice::ReadOnly)) {
+            raw = f.readAll();
+            f.close();
+        }
+    }
+
+    if (raw.isEmpty()) {
+        int httpStatus = 0;
+        raw = whHttpGet("https://mods.windhawk.net/catalog.json", 6 * 1024 * 1024, &httpStatus);
+        if (!raw.isEmpty()) {
+            fromNetwork = true;
+            QFile f(cachePath);
+            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                f.write(raw);
+                f.close();
+            }
+        } else if (cacheFi.exists()) {
+            QFile f(cachePath);
+            if (f.open(QIODevice::ReadOnly)) {
+                raw = f.readAll();
+                f.close();
+            }
+            if (statusOut) *statusOut = QString("Офлайн-кэш каталога (HTTP %1)").arg(httpStatus);
+        } else {
+            if (statusOut) *statusOut = QString("Не удалось загрузить каталог Windhawk (HTTP %1)").arg(httpStatus);
+            return {};
+        }
+    }
+
+    QJsonParseError err{};
+    QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (statusOut) *statusOut = "Ошибка разбора catalog.json Windhawk.";
+        return {};
+    }
+
+    const QJsonObject modsObj = doc.object().value("mods").toObject();
+    QVector<WindhawkCatalogMod> result;
+    result.reserve(modsObj.size());
+
+    // Собираем карту установленных модов и их версий из реестра + исходников
+    QHash<QString, QString> installedMap;
+    HKEY hMods = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\Mods", 0, KEY_READ | KEY_WOW64_64KEY, &hMods) == ERROR_SUCCESS) {
+        wchar_t modName[256];
+        DWORD idx = 0;
+        while (true) {
+            DWORD len = 256;
+            if (RegEnumKeyExW(hMods, idx++, modName, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            QString id = QString::fromWCharArray(modName);
+            QString clean = id.startsWith("local@") ? id.mid(6) : id;
+            QString ver = readRegStr(HKEY_LOCAL_MACHINE, "SOFTWARE\\Windhawk\\Engine\\Mods\\" + id, L"Version");
+            if (ver.isEmpty()) {
+                WhParsedModInfo pi = WindhawkSourceParser::parseMod(clean);
+                ver = pi.version;
+            }
+            installedMap.insert(clean, ver);
+        }
+        RegCloseKey(hMods);
+    }
+
+    for (auto it = modsObj.begin(); it != modsObj.end(); ++it) {
+        if (!it.value().isObject()) continue;
+        const QJsonObject obj = it.value().toObject();
+        const QJsonObject meta = obj.value("metadata").toObject();
+        const QJsonObject det = obj.value("details").toObject();
+
+        WindhawkCatalogMod m;
+        m.id = it.key();
+        m.name = meta.value("name").toString().trimmed();
+        if (m.name.isEmpty()) m.name = m.id;
+        m.description = meta.value("description").toString().trimmed();
+        m.author = meta.value("author").toString().trimmed();
+        m.version = meta.value("version").toString().trimmed();
+
+        QStringList incs;
+        for (const QJsonValue& iv : meta.value("include").toArray()) {
+            incs.append(iv.toString());
+        }
+        m.targetProcess = incs.isEmpty() ? "explorer.exe" : incs.join(", ");
+        m.category = classifyWindhawkModCategory(m.id, m.name, m.description, m.targetProcess);
+        m.users = det.value("users").toInt(0);
+        m.rating = det.value("rating").toInt(0);
+        m.updatedMs = static_cast<qint64>(det.value("updated").toDouble(0));
+
+        if (installedMap.contains(m.id)) {
+            m.installed = true;
+            m.installedVersion = installedMap.value(m.id);
+            if (!m.version.isEmpty() && !m.installedVersion.isEmpty() && m.version != m.installedVersion) {
+                m.hasUpdate = true;
+            }
+        }
+        result.append(m);
+    }
+
+    std::sort(result.begin(), result.end(), [](const WindhawkCatalogMod& a, const WindhawkCatalogMod& b) {
+        if (a.hasUpdate != b.hasUpdate) return a.hasUpdate > b.hasUpdate;
+        return a.users > b.users;
+    });
+
+    if (statusOut && statusOut->isEmpty()) {
+        *statusOut = QString("Загружено %1 модов Windhawk (%2)")
+            .arg(result.size())
+            .arg(fromNetwork ? "свежий каталог" : "из кэша");
+    }
+    return result;
+}
+
+bool WindhawkBridge::installOrUpdateModFromCatalog(const QString& modId, QString* messageOut) {
+    QString cleanId = modId.trimmed();
+    if (cleanId.isEmpty()) {
+        if (messageOut) *messageOut = "Не указан ID мода.";
+        return false;
+    }
+
+    // 1. Скачиваем свежий .wh.cpp с официального репозитория Windhawk
+    int st1 = 0;
+    QByteArray src = whHttpGet("https://raw.githubusercontent.com/ramensoftware/windhawk-mods/main/mods/" + cleanId + ".wh.cpp", 2 * 1024 * 1024, &st1);
+    if (src.isEmpty()) {
+        int st2 = 0;
+        src = whHttpGet("https://mods.windhawk.net/mods/" + cleanId + ".wh.cpp", 2 * 1024 * 1024, &st2);
+    }
+
+    QString savedPath;
+    if (!src.isEmpty()) {
+        QString srcDir = WindhawkSourceParser::modsSourceDirectory();
+        QDir().mkpath(srcDir);
+        savedPath = QDir::toNativeSeparators(srcDir + "\\" + cleanId + ".wh.cpp");
+        QFile f(savedPath);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            f.write(src);
+            f.close();
+        }
+    }
+
+    // 2. Копируем ID в буфер и открываем Windhawk (для компиляции/применения)
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        cb->setText(cleanId);
+    }
+
+    QString exe = windhawkExecutablePath();
+    if (!exe.isEmpty() && QFileInfo::exists(exe)) {
+        QProcess::startDetached(exe, {});
+        if (messageOut) {
+            *messageOut = savedPath.isEmpty()
+                ? QString("Windhawk открыт, ID «%1» скопирован в буфер — нажмите «Установить» в Windhawk.").arg(cleanId)
+                : QString("Исходник «%1.wh.cpp» загружен в ModsSource и Windhawk открыт. Нажмите «Установить / Обновить» в окне Windhawk (ID скопирован в буфер).").arg(cleanId);
+        }
+        return true;
+    }
+
+    if (messageOut) {
+        *messageOut = "Windhawk не установлен на ПК. Установите Windhawk по кнопке вверху, затем повторите установку мода.";
+    }
+    return false;
 }
