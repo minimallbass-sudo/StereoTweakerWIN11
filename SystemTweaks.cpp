@@ -68,7 +68,7 @@ namespace {
     bool writeDword(HKEY root, const QString& subKey, const wchar_t* valName, DWORD val, QString* errOut = nullptr) {
         HKEY hKey = nullptr;
         LONG res = RegCreateKeyExW(root, subKey.toStdWString().c_str(), 0, nullptr,
-                                   REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, nullptr);
+                                   REG_OPTION_NON_VOLATILE, KEY_WRITE | KEY_WOW64_64KEY, nullptr, &hKey, nullptr);
         if (res != ERROR_SUCCESS) {
             if (errOut) *errOut = QString("Ошибка доступа к реестру (код %1). Требуются права администратора.").arg(res);
             return false;
@@ -217,14 +217,181 @@ QVector<SystemTweakItem> SystemTweaks::loadAllTweaks() {
         showHidden
     });
 
-    bool widgetsOn = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"TaskbarDa", 1) == 1);
+    DWORD dshPol = readDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Dsh", L"AllowNewsAndInterests", 99);
+    bool widgetsOn = (dshPol != 99)
+        ? (dshPol != 0)
+        : (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"TaskbarDa", 1) == 1);
     list.append({
         "taskbar_widgets", "Виджеты",
         "Виджеты (Погода и новости) на панели задач",
         "Показывает кнопку виджетов в левом углу панели задач и держит фоновый процесс WebView2.",
         "Быстрый просмотр погоды, пробок и ленты MSN.",
-        "При отключении освобождается ОЗУ и пропадает навязчивая лента новостей при случайном наведении мыши.",
+        "При отключении освобождается ОЗУ и пропадает навязчивая лента новостей (обходит блокировку UCPD через политику Dsh).",
         widgetsOn
+    });
+
+    // 4.1 Панель задач (дополнительные настройки)
+    bool tbLeft = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"TaskbarAl", 1) == 0);
+    list.append({
+        "taskbar_align_left", "Панель задач",
+        "Выравнивание панели задач по левому краю",
+        "Переносит кнопку «Пуск» и значки панели задач влево (классический вид Windows 10).",
+        "Привычное фиксированное расположение кнопки «Пуск» в левом углу экрана.",
+        "При отключении значки вернутся в центр панели задач Windows 11.",
+        tbLeft
+    });
+
+    bool tbSeconds = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"ShowSecondsInSystemClock", 0) == 1);
+    list.append({
+        "taskbar_seconds", "Панель задач",
+        "Показывать секунды в часах на панели задач",
+        "Отображает точное время с секундами (ЧЧ:ММ:СС) в системном трее.",
+        "Удобно для точного контроля времени, стримов и отладки.",
+        "При отключении часы вернутся к формату ЧЧ:ММ.",
+        tbSeconds
+    });
+
+    bool tbEndTask = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings", L"TaskbarEndTask", 0) == 1);
+    list.append({
+        "taskbar_end_task", "Панель задач",
+        "Пункт «Завершить задачу» по ПКМ на панели задач",
+        "Добавляет быструю команду принудительного закрытия зависшей программы прямо в меню её значка на панели задач.",
+        "Позволяет мгновенно закрывать зависшие окна без открытия Диспетчера задач.",
+        "При отключении пункт скроется из контекстного меню панели задач.",
+        tbEndTask
+    });
+
+    bool tbSearch = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Search", L"SearchboxTaskbarMode", 1) != 0);
+    list.append({
+        "taskbar_search_box", "Панель задач",
+        "Кнопка / поле поиска на панели задач",
+        "Отображает значок или строку поиска рядом с кнопкой «Пуск».",
+        "Быстрый клик мышью для поиска файлов и программ.",
+        "При отключении освобождается место на панели задач (поиск всё равно работает через клавишу Win).",
+        tbSearch
+    });
+
+    bool tbTaskView = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"ShowTaskViewButton", 1) == 1);
+    list.append({
+        "taskbar_taskview", "Панель задач",
+        "Кнопка «Представление задач» на панели задач",
+        "Показывает кнопку переключения виртуальных рабочих столов.",
+        "Удобно, если вы пользуетесь несколькими рабочими столами мышкой.",
+        "При отключении кнопка скроется (сочетание Win + Tab продолжит работать).",
+        tbTaskView
+    });
+
+    // 4.2 Проводник
+    bool showExt = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"HideFileExt", 1) == 0);
+    list.append({
+        "explorer_extensions", "Проводник",
+        "Показывать расширения файлов (.exe, .txt, .png)",
+        "Всегда отображает реальное расширение в конце имени файла.",
+        "Защищает от поддельных файлов (напр. document.pdf.exe) и удобно при работе.",
+        "При отключении Windows снова скроет известные расширения.",
+        showExt
+    });
+
+    bool openThisPc = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"LaunchTo", 2) == 1);
+    list.append({
+        "explorer_this_pc", "Проводник",
+        "Открывать Проводник сразу в «Этот компьютер»",
+        "При нажатии Win + E сразу показывает диски C:/D: вместо раздела «Главная».",
+        "Быстрый доступ к дискам без лишнего клика и списка недавних файлов.",
+        "При отключении Проводник будет открываться на вкладке «Главная».",
+        openThisPc
+    });
+
+    bool expCompact = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"UseCompactMode", 0) == 1);
+    list.append({
+        "explorer_compact", "Проводник",
+        "Компактный режим списков в Проводнике",
+        "Уменьшает отступы между файлами и папками в Проводнике Windows 11.",
+        "На одном экране помещается заметно больше файлов.",
+        "При отключении вернутся увеличенные сенсорные отступы Windows 11.",
+        expCompact
+    });
+
+    bool snapAssist = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"SnapAssist", 1) == 1);
+    list.append({
+        "explorer_snap_assist", "Проводник",
+        "Подсказки Snap Assist при прикреплении окон",
+        "Предлагает выбрать второе окно рядом при перетаскивании окна к краю экрана.",
+        "Удобно для быстрой работы с двумя окнами на одном мониторе.",
+        "При отключении окна просто прикрепляются к краю без всплывающего выбора.",
+        snapAssist
+    });
+
+    // 4.3 Игры и Производительность
+    bool gameMode = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\GameBar", L"AutoGameModeEnabled", 1) == 1);
+    list.append({
+        "gaming_game_mode", "Игры",
+        "Игровой режим Windows 11 (Game Mode)",
+        "Снижает фоновую активность Windows Update и уведомлений во время запуска игр.",
+        "Стабилизирует время кадра (1% Low FPS) в играх.",
+        "При отключении Windows не будет автоматически переключаться в игровой приоритет.",
+        gameMode
+    });
+
+    bool hagsOn = (readDword(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", L"HwSchMode", 1) == 2);
+    list.append({
+        "gaming_hags", "Игры",
+        "Аппаратное планирование GPU (HAGS)",
+        "Передаёт управление очередями видеопамяти самой видеокарте (требуется для DLSS 3 Frame Generation).",
+        "Снижает задержку ввода и открывает генерацию кадров на RTX 40/50 (требуется перезагрузка).",
+        "При отключении планирование графики вернётся к CPU.",
+        hagsOn
+    });
+
+    bool transpOn = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"EnableTransparency", 1) == 1);
+    list.append({
+        "perf_transparency", "Оформление",
+        "Эффекты прозрачности Mica и Acrylic",
+        "Включает полупрозрачность окон, меню «Пуск» и панели задач Windows 11.",
+        "Фирменный стеклянный дизайн Windows 11 и StereoTweaker.",
+        "При отключении снижается нагрузка на встроенную графику и экономится батарея ноутбука.",
+        transpOn
+    });
+
+    bool darkApps = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", 0) == 0);
+    list.append({
+        "theme_dark_apps", "Оформление",
+        "Тёмная тема приложений Windows 11",
+        "Переключает Проводник, Параметры и UWP-приложения в тёмную тему.",
+        "Снижает нагрузку на глаза вечером и лучше сочетается с Liquid Glass.",
+        "При отключении приложения перейдут на светлую тему.",
+        darkApps
+    });
+
+    bool darkSys = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme", 0) == 0);
+    list.append({
+        "theme_dark_system", "Оформление",
+        "Тёмная тема панели задач и меню «Пуск»",
+        "Делает панель задач, трей и меню «Пуск» тёмными.",
+        "Единый строгий тёмный стиль оболочки Windows 11.",
+        "При отключении панель задач станет светлой.",
+        darkSys
+    });
+
+    // 4.4 Приватность и Система (дополнительно)
+    bool bingSearch = (readDword(HKEY_CURRENT_USER, "Software\\Policies\\Microsoft\\Windows\\Explorer", L"DisableSearchBoxSuggestions", 0) == 0);
+    list.append({
+        "privacy_bing_search", "Конфиденциальность",
+        "Веб-поиск Bing в меню «Пуск»",
+        "Отправляет ваши поисковые запросы из меню «Пуск» в интернет (Bing).",
+        "Показывает результаты из сети прямо в поиске Windows.",
+        "При отключении поиск в меню «Пуск» ищет только локальные файлы и программы — работает в разы быстрее!",
+        bingSearch
+    });
+
+    bool verboseBoot = (readDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"VerboseStatus", 0) == 1);
+    list.append({
+        "security_verbose_status", "Производительность",
+        "Подробные статусы при загрузке и выключении Windows",
+        "Вместо простого «Подождите» показывает, какая именно служба запускается или останавливается.",
+        "Помогает сразу понять, что тормозит загрузку или выключение ПК.",
+        "При отключении вернутся стандартные короткие надписи Windows.",
+        verboseBoot
     });
 
     // 5. Контекстное меню по умолчанию
@@ -460,8 +627,67 @@ bool SystemTweaks::setTweakEnabled(SystemTweakItem& item, bool enabled, QString*
         ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
                         L"Hidden", enabled ? 1 : 2, errorOut);
     } else if (item.id == "taskbar_widgets") {
+        // В Windows 11 23H2/24H2 прямой доступ к HKCU\...\TaskbarDa блокируется драйвером UCPD (код 5).
+        // Используем официальную политику HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests,
+        // а TaskbarDa обновляем дополнительно без провала при ошибке UCPD.
+        QString polErr;
+        bool polOk = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Dsh",
+                                L"AllowNewsAndInterests", enabled ? 1 : 0, &polErr);
+        QString hkcuErr;
+        bool hkcuOk = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                                 L"TaskbarDa", enabled ? 1 : 0, &hkcuErr);
+        ok = polOk || hkcuOk;
+        if (!ok && errorOut) {
+            *errorOut = polErr.isEmpty() ? hkcuErr : polErr;
+        }
+    } else if (item.id == "taskbar_align_left") {
         ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
-                        L"TaskbarDa", enabled ? 1 : 0, errorOut);
+                        L"TaskbarAl", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "taskbar_seconds") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"ShowSecondsInSystemClock", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "taskbar_end_task") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings",
+                        L"TaskbarEndTask", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "taskbar_search_box") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+                        L"SearchboxTaskbarMode", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "taskbar_taskview") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"ShowTaskViewButton", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "explorer_extensions") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"HideFileExt", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "explorer_this_pc") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"LaunchTo", enabled ? 1 : 2, errorOut);
+    } else if (item.id == "explorer_compact") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"UseCompactMode", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "explorer_snap_assist") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"SnapAssist", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "gaming_game_mode") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\GameBar",
+                        L"AutoGameModeEnabled", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "gaming_hags") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+                        L"HwSchMode", enabled ? 2 : 1, errorOut);
+    } else if (item.id == "perf_transparency") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                        L"EnableTransparency", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "theme_dark_apps") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                        L"AppsUseLightTheme", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "theme_dark_system") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                        L"SystemUsesLightTheme", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "privacy_bing_search") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Policies\\Microsoft\\Windows\\Explorer",
+                        L"DisableSearchBoxSuggestions", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "security_verbose_status") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                        L"VerboseStatus", enabled ? 1 : 0, errorOut);
     } else if (item.id == "default_context_menu") {
         if (enabled) {
             ok = writeStr(HKEY_CURRENT_USER, "Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32",

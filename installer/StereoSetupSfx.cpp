@@ -11,13 +11,13 @@ static std::wstring getTempExtractDir() {
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) > 0) {
         std::wstring base = std::wstring(localApp) + L"\\StereoTipLab";
         CreateDirectoryW(base.c_str(), nullptr);
-        std::wstring dir = base + L"\\StereoSetup_v1.2.2";
+        std::wstring dir = base + L"\\StereoSetup_v1.2.3";
         CreateDirectoryW(dir.c_str(), nullptr);
         return dir;
     }
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
-    std::wstring dir = std::wstring(tmp) + L"StereoTipLab_StereoSetup_v1.2.2";
+    std::wstring dir = std::wstring(tmp) + L"StereoTipLab_StereoSetup_v1.2.3";
     CreateDirectoryW(dir.c_str(), nullptr);
     return dir;
 }

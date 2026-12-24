@@ -540,7 +540,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.2", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.3", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -982,7 +982,7 @@ QWidget* MainWindow::createSystemSettingsTab() {
     );
 
     auto* allRoot = new QTreeWidgetItem(m_sysCatTree, {"Все категории"});
-    QStringList cats = {"Файловая система", "Ярлыки", "Производительность", "Питание", "Рабочий стол", "Виджеты", "Контекстное меню", "Конфиденциальность", "Реклама", "Буфер обмена"};
+    QStringList cats = {"Панель задач", "Проводник", "Оформление", "Игры", "Производительность", "Питание", "Рабочий стол", "Виджеты", "Контекстное меню", "Файловая система", "Ярлыки", "Конфиденциальность", "Реклама", "Буфер обмена"};
     for (const QString& c : cats) new QTreeWidgetItem(allRoot, {c});
     allRoot->setExpanded(true);
     m_sysCatTree->setCurrentItem(allRoot);
