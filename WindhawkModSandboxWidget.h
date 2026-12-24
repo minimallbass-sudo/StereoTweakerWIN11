@@ -85,9 +85,12 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
 
 private:
+    void syncInlineMovie();
     QVector<SandboxScreenshot> m_shots;
     int m_index = 0;
     QString m_statusMsg;
+    class QMovie* m_inlineMovie = nullptr;
+    class QBuffer* m_inlineBuf = nullptr;
 };
 
 class WindhawkModSandboxWidget : public QFrame {

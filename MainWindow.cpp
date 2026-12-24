@@ -540,7 +540,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.3", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.4", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -4854,11 +4854,6 @@ QWidget* MainWindow::createModsTab() {
         QTableWidgetItem* c = m_modsTable->item(row, 0);
         if (c) rebuildModInspectorWindow(c->data(Qt::UserRole).toInt());
     });
-    connect(m_modsTable, &QTableWidget::cellEntered, this, [this](int row, int) {
-        if (row < 0) return;
-        QTableWidgetItem* c = m_modsTable->item(row, 0);
-        if (c) rebuildModInspectorWindow(c->data(Qt::UserRole).toInt());
-    });
 
     connect(m_modsTable, &QTableWidget::cellChanged, this, [this](int row, int col) {
         if (row < 0) return;
@@ -5057,7 +5052,20 @@ void MainWindow::reloadModsTable() {
         catItem->setForeground(QColor(255, 255, 255, 175));
 
         auto* statusItem = new NumericSortItem();
-        if (m.isEnabled) {
+        QString catNewVer;
+        const QString effId = WindhawkBridge::resolveEffectiveModId(m);
+        for (const auto& cm : m_catalogMods) {
+            if (cm.id == effId && cm.hasUpdate) {
+                catNewVer = cm.version;
+                break;
+            }
+        }
+        if (!catNewVer.isEmpty()) {
+            statusItem->setText("⬆ Обновл. v" + catNewVer);
+            statusItem->setData(Qt::UserRole + 1, 4);
+            statusItem->setForeground(QColor("#60CDFF"));
+            statusItem->setToolTip("В каталоге Windhawk доступна новая версия v" + catNewVer + ". Выберите мод, чтобы обновить прямо здесь.");
+        } else if (m.isEnabled) {
             bool nativeOnly = (m.id == "menu_speed");
             if (nativeOnly) {
                 statusItem->setText("● Win 11");
@@ -5141,6 +5149,9 @@ void MainWindow::loadWindhawkCatalogAsync(bool forceRefresh) {
                 self->m_catalogStatusLbl->setText(status);
             }
             self->populateCatalogTable();
+            if (self->m_modsTabWidget && self->m_modsTabWidget->currentIndex() == 0) {
+                self->reloadModsTable();
+            }
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -5262,8 +5273,9 @@ void MainWindow::rebuildCatalogModInspector(int catalogIdx) {
     if (catalogIdx < 0 || catalogIdx >= m_catalogMods.size()) return;
     const auto m = m_catalogMods[catalogIdx];
 
+    // 1. Заголовок и метаданные (как в Windhawk)
     auto* titleLbl = new QLabel(QString("<b style='font-size:16px;color:#FFFFFF;'>%1</b><br>"
-                                        "<span style='color:#8FA8C8;font-size:11.5px;'>ID: %2 • Автор: %3 • v%4 • ★ %5 (%6 польз.)</span>")
+                                        "<span style='color:#8FA8C8;font-size:11.5px;'>ID: <code>%2</code> • Автор: <b>%3</b> • Версия: <b>v%4</b> • ★ %5 (%6 польз.)</span>")
                                     .arg(m.name.toHtmlEscaped(), m.id.toHtmlEscaped(),
                                          m.author.isEmpty() ? "—" : m.author.toHtmlEscaped(),
                                          m.version.isEmpty() ? "—" : m.version.toHtmlEscaped(),
@@ -5273,27 +5285,23 @@ void MainWindow::rebuildCatalogModInspector(int catalogIdx) {
     titleLbl->setWordWrap(true);
     m_modRightWindowLayout->addWidget(titleLbl);
 
-    auto* metaLbl = new QLabel(QString("Категория: <b>%1</b>  |  Целевые процессы: <code>%2</code>")
-                                   .arg(m.category.toHtmlEscaped(), m.targetProcess.toHtmlEscaped()),
+    auto* metaLbl = new QLabel(QString("Категория: <b>%1</b>  |  Целевые процессы: <code>%2</code>%3")
+                                   .arg(m.category.toHtmlEscaped(), m.targetProcess.toHtmlEscaped(),
+                                        m.hasUpdate ? QString("  |  <span style='color:#60CDFF;font-weight:700;'>⬆ Обновление: v%1 → v%2</span>").arg(m.installedVersion.toHtmlEscaped(), m.version.toHtmlEscaped()) : QString()),
                                this);
     metaLbl->setWordWrap(true);
     metaLbl->setStyleSheet("color:#B5CBE6;font-size:12px;");
     m_modRightWindowLayout->addWidget(metaLbl);
 
-    auto* descBox = new QLabel(m.description.isEmpty() ? "Описание отсутствует." : m.description, this);
-    descBox->setWordWrap(true);
-    descBox->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    descBox->setStyleSheet("background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:12px;color:#E6F0FF;font-size:12.5px;");
-    m_modRightWindowLayout->addWidget(descBox);
-
+    // 2. Кнопки действий
     auto* btnRow = new QHBoxLayout();
-    auto* instBtn = new QPushButton(m.hasUpdate ? "⬆ Обновить мод в Windhawk" : (m.installed ? "✓ Открыть в Windhawk" : "⬇ Установить мод в Windhawk"), this);
+    auto* instBtn = new QPushButton(m.hasUpdate ? "⬆ Обновить в Windhawk" : (m.installed ? "✓ Открыть в Windhawk" : "⬇ Установить мод"), this);
     instBtn->setCursor(Qt::PointingHandCursor);
-    instBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#071320;border:none;border-radius:9px;padding:8px 14px;font-weight:700;font-size:12.5px;}QPushButton:hover{background:#85DBFF;}");
+    instBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#071320;border:none;border-radius:9px;padding:7px 14px;font-weight:700;font-size:12px;}QPushButton:hover{background:#85DBFF;}");
     auto* trBtn = new QPushButton("А⇄Я Перевести", this);
     trBtn->setCursor(Qt::PointingHandCursor);
-    trBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.10);color:#FFFFFF;border:1px solid rgba(96,205,255,0.35);border-radius:9px;padding:8px 12px;font-weight:600;font-size:12px;}QPushButton:hover{background:rgba(96,205,255,0.24);}");
-    auto* ghBtn = new QPushButton("🌐 Страница мода", this);
+    trBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.10);color:#FFFFFF;border:1px solid rgba(96,205,255,0.35);border-radius:9px;padding:7px 12px;font-weight:600;font-size:12px;}QPushButton:hover{background:rgba(96,205,255,0.24);}");
+    auto* ghBtn = new QPushButton("🌐 windhawk.net", this);
     ghBtn->setCursor(Qt::PointingHandCursor);
     ghBtn->setStyleSheet(trBtn->styleSheet());
     btnRow->addWidget(instBtn);
@@ -5302,8 +5310,84 @@ void MainWindow::rebuildCatalogModInspector(int catalogIdx) {
     btnRow->addStretch();
     m_modRightWindowLayout->addLayout(btnRow);
 
+    // 3. Интерактивное превью скриншотов и GIF-анимаций (как в Windhawk!)
+    auto* sandbox = new WindhawkModSandboxWidget(this);
+    sandbox->setModState(m.id, m.name, m.description, m.targetProcess, m.installed, {});
+    sandbox->switchToScreenshotsMode(true);
+    sandbox->setScreenshotStatus("Загружаю полные данные и скриншоты мода из Windhawk…");
+    m_modRightWindowLayout->addWidget(sandbox);
+
+    // 4. Полный Readme и список параметров мода (загружаются из .wh.cpp в фоне)
+    auto* readmeBox = new QTextBrowser(this);
+    readmeBox->setOpenExternalLinks(true);
+    readmeBox->setMinimumHeight(180);
+    readmeBox->setStyleSheet(
+        "QTextBrowser{background:rgba(255,255,255,0.055);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:10px;color:#E6F0FF;font-size:12.5px;}");
+    readmeBox->setHtml(QString("<p>%1</p><p style='color:#8FA8C8;font-size:11.5px;'>⏳ Загружаю полное описание, настройки и скриншоты из исходника Windhawk…</p>")
+                           .arg(m.description.toHtmlEscaped()));
+    m_modRightWindowLayout->addWidget(readmeBox, 1);
+
+    auto* settingsPreviewLbl = new QLabel(this);
+    settingsPreviewLbl->setWordWrap(true);
+    settingsPreviewLbl->setStyleSheet("color:#B8CEE8;font-size:11.5px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:8px;padding:8px;");
+    settingsPreviewLbl->setVisible(false);
+    m_modRightWindowLayout->addWidget(settingsPreviewLbl);
+
     const QString modIdSnap = m.id;
     const QString descSnap = m.description;
+    QPointer<WindhawkModSandboxWidget> sbPtr(sandbox);
+    QPointer<QTextBrowser> rmPtr(readmeBox);
+    QPointer<QLabel> stPtr(settingsPreviewLbl);
+
+    // Фоновая загрузка полного .wh.cpp + парсинг Readme, настроек и скачивание всех скриншотов/GIF
+    std::thread([modIdSnap, descSnap, sbPtr, rmPtr, stPtr]() {
+        const QString srcPath = WindhawkBridge::fetchModSourceToCache(modIdSnap);
+        WhParsedModInfo parsed = srcPath.isEmpty() ? WhParsedModInfo{} : WindhawkSourceParser::parseSourceFile(srcPath);
+        const QString md = parsed.readmeMarkdown.trimmed().isEmpty() ? descSnap : parsed.readmeMarkdown;
+        const QStringList imgUrls = WindhawkSourceParser::extractImageUrls(md);
+        const QString html = WindhawkSourceParser::markdownToDarkHtml(md);
+
+        QString settingsSummary;
+        if (!parsed.settings.isEmpty()) {
+            settingsSummary = QString("<b>Доступные настройки мода (%1 шт.):</b> ").arg(parsed.settings.size());
+            QStringList names;
+            for (int i = 0; i < qMin(12, parsed.settings.size()); ++i) {
+                names.append(parsed.settings[i].displayNameRu.isEmpty() ? parsed.settings[i].displayName : parsed.settings[i].displayNameRu);
+            }
+            settingsSummary += names.join(" • ");
+            if (parsed.settings.size() > 12) settingsSummary += QString(" … и ещё %1").arg(parsed.settings.size() - 12);
+        }
+
+        QMetaObject::invokeMethod(qApp, [sbPtr, rmPtr, stPtr, html, settingsSummary, imgUrls]() {
+            if (rmPtr) rmPtr->setHtml(html);
+            if (stPtr && !settingsSummary.isEmpty()) {
+                stPtr->setText(settingsSummary);
+                stPtr->setVisible(true);
+            }
+            if (sbPtr) {
+                if (imgUrls.isEmpty()) {
+                    sbPtr->setScreenshotStatus("В Readme этого мода нет скриншотов — показана интерактивная анимация.");
+                    sbPtr->switchToScreenshotsMode(false);
+                } else {
+                    sbPtr->setScreenshotStatus(QString("Загружаю скриншоты и GIF (%1 шт.)…").arg(imgUrls.size()));
+                }
+            }
+        }, Qt::QueuedConnection);
+
+        for (int i = 0; i < qMin(8, imgUrls.size()); ++i) {
+            if (!sbPtr) break;
+            const QString u = imgUrls[i];
+            const QByteArray bytes = WindhawkSourceParser::loadOrDownloadImage(u);
+            if (bytes.isEmpty()) continue;
+            QImage img;
+            img.loadFromData(bytes);
+            if (img.isNull()) continue;
+            QMetaObject::invokeMethod(qApp, [sbPtr, u, img, bytes]() {
+                if (sbPtr) sbPtr->addScreenshot(u, img, bytes);
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
+
     connect(instBtn, &QPushButton::clicked, this, [this, modIdSnap, instBtn]() {
         instBtn->setEnabled(false);
         instBtn->setText("⏳ Загрузка исходника…");
@@ -5322,15 +5406,18 @@ void MainWindow::rebuildCatalogModInspector(int catalogIdx) {
             }, Qt::QueuedConnection);
         }).detach();
     });
-    connect(trBtn, &QPushButton::clicked, this, [this, descSnap, descBox, trBtn]() {
+    connect(trBtn, &QPushButton::clicked, this, [this, rmPtr, trBtn]() {
+        if (!rmPtr) return;
+        const QString plain = rmPtr->toPlainText().left(1800);
         trBtn->setEnabled(false);
         trBtn->setText("Перевод…");
-        QPointer<QLabel> lblPtr(descBox);
         QPointer<QPushButton> btnPtr(trBtn);
-        std::thread([descSnap, lblPtr, btnPtr]() {
-            QString ru = AiAssistant::translateTextToRu(descSnap);
-            QMetaObject::invokeMethod(lblPtr.data(), [lblPtr, btnPtr, ru]() {
-                if (lblPtr && !ru.trimmed().isEmpty()) lblPtr->setText(ru);
+        std::thread([plain, rmPtr, btnPtr]() {
+            QString ru = AiAssistant::translateTextToRu(plain);
+            QMetaObject::invokeMethod(qApp, [rmPtr, btnPtr, ru]() {
+                if (rmPtr && !ru.trimmed().isEmpty()) {
+                    rmPtr->setHtml("<p style='color:#E6F0FF;'>" + ru.toHtmlEscaped().replace("\n", "<br>") + "</p>");
+                }
                 if (btnPtr) { btnPtr->setEnabled(true); btnPtr->setText("✓ Переведено"); }
             }, Qt::QueuedConnection);
         }).detach();
@@ -5338,8 +5425,6 @@ void MainWindow::rebuildCatalogModInspector(int catalogIdx) {
     connect(ghBtn, &QPushButton::clicked, this, [modIdSnap]() {
         QDesktopServices::openUrl(QUrl("https://windhawk.net/mods/" + modIdSnap));
     });
-
-    m_modRightWindowLayout->addStretch();
 }
 
 void MainWindow::rebuildModInspectorWindow(int modIndex) {
@@ -5380,6 +5465,44 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
 
     // Загружаем РЕАЛЬНЫЙ исходник .wh.cpp + метаданные + Readme + YAML-настройки + живые значения реестра!
     WhParsedModInfo parsed = WindhawkSourceParser::parseMod(realModId);
+
+    // Если в официальном каталоге Windhawk есть более новая версия — показываем плашку обновления с кнопкой «Обновить сейчас»
+    for (const auto& cm : m_catalogMods) {
+        if (cm.id == realModId && cm.hasUpdate) {
+            auto* updBar = new QFrame(this);
+            updBar->setStyleSheet("QFrame{background:rgba(96,205,255,0.16);border:1px solid rgba(96,205,255,0.55);border-radius:10px;}QLabel{border:none;background:transparent;}");
+            auto* ul = new QHBoxLayout(updBar);
+            ul->setContentsMargins(10, 7, 10, 7);
+            auto* ulbl = new QLabel(QString("⬆ Доступно обновление в Windhawk: <b>v%1 → v%2</b>")
+                                        .arg(cm.installedVersion.isEmpty() ? parsed.version : cm.installedVersion, cm.version), updBar);
+            ulbl->setStyleSheet("color:#DFF4FF;font-size:12px;");
+            auto* ubtn = new QPushButton("⬆ Обновить сейчас", updBar);
+            ubtn->setCursor(Qt::PointingHandCursor);
+            ubtn->setStyleSheet("QPushButton{background:#60CDFF;color:#061220;border:none;border-radius:7px;padding:5px 12px;font-weight:700;font-size:11.5px;}QPushButton:hover{background:#85DBFF;}");
+            connect(ubtn, &QPushButton::clicked, this, [this, realModId, ubtn]() {
+                ubtn->setEnabled(false);
+                ubtn->setText("⏳ Обновляю…");
+                QPointer<MainWindow> self(this);
+                std::thread([self, realModId, ubtn]() {
+                    QString msg;
+                    bool ok = WindhawkBridge::installOrUpdateModFromCatalog(realModId, &msg);
+                    QMetaObject::invokeMethod(self.data(), [self, ubtn, ok, msg]() {
+                        if (!self) return;
+                        if (ubtn) { ubtn->setEnabled(true); ubtn->setText(ok ? "✓ Открыто в Windhawk" : "⬆ Обновить сейчас"); }
+                        if (self->m_modsFeedbackLabel) {
+                            self->m_modsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
+                            self->m_modsFeedbackLabel->setText(msg);
+                        }
+                        self->loadWindhawkCatalogAsync(true);
+                    }, Qt::QueuedConnection);
+                }).detach();
+            });
+            ul->addWidget(ulbl, 1);
+            ul->addWidget(ubtn);
+            m_modRightWindowLayout->addWidget(updBar);
+            break;
+        }
+    }
     QVector<WhParsedSetting> liveSettings = parsed.settings;
 
     if (parsed.foundSource && !liveSettings.isEmpty()) {

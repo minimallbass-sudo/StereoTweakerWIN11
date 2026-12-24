@@ -89,6 +89,7 @@ static QStringList defenderExclusionPaths();
     static bool isModInstalledInWindhawk(const QString& modId);
     static bool uninstallMod(const QString& modId, QString* errorOut = nullptr);
     static QVector<WindhawkCatalogMod> fetchOfficialCatalog(bool forceRefresh = false, QString* statusOut = nullptr);
+    static QString fetchModSourceToCache(const QString& modId);
     static bool installOrUpdateModFromCatalog(const QString& modId, QString* messageOut = nullptr);
 
     static QStringList categories();

@@ -2602,6 +2602,43 @@ QVector<WindhawkCatalogMod> WindhawkBridge::fetchOfficialCatalog(bool forceRefre
     return result;
 }
 
+QString WindhawkBridge::fetchModSourceToCache(const QString& modId) {
+    QString cleanId = modId.trimmed();
+    if (cleanId.startsWith("wh_")) cleanId = cleanId.mid(3);
+    if (cleanId.isEmpty()) return {};
+
+    // 1. Если исходник уже есть локально в Windhawk\ModsSource — используем его
+    QString localPath = WindhawkSourceParser::findSourceFile(cleanId);
+    if (!localPath.isEmpty() && QFileInfo::exists(localPath)) return localPath;
+
+    // 2. Проверяем кэш исходников StereoTweaker
+    QString base = qEnvironmentVariable("ProgramData");
+    if (base.isEmpty()) base = "C:\\ProgramData";
+    QString cacheDir = base + "\\StereoTweaker\\wh_src_cache";
+    QDir().mkpath(cacheDir);
+    QString cacheFile = QDir::toNativeSeparators(cacheDir + "\\" + cleanId + ".wh.cpp");
+    QFileInfo fi(cacheFile);
+    if (fi.exists() && fi.size() > 200 && fi.lastModified().secsTo(QDateTime::currentDateTime()) < 86400) {
+        return cacheFile;
+    }
+
+    // 3. Скачиваем свежий .wh.cpp с GitHub / mods.windhawk.net
+    int st = 0;
+    QByteArray src = whHttpGet("https://raw.githubusercontent.com/ramensoftware/windhawk-mods/main/mods/" + cleanId + ".wh.cpp", 2 * 1024 * 1024, &st);
+    if (src.isEmpty()) {
+        src = whHttpGet("https://mods.windhawk.net/mods/" + cleanId + ".wh.cpp", 2 * 1024 * 1024, &st);
+    }
+    if (!src.isEmpty()) {
+        QFile f(cacheFile);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            f.write(src);
+            f.close();
+            return cacheFile;
+        }
+    }
+    return fi.exists() ? cacheFile : QString();
+}
+
 bool WindhawkBridge::installOrUpdateModFromCatalog(const QString& modId, QString* messageOut) {
     QString cleanId = modId.trimmed();
     if (cleanId.isEmpty()) {

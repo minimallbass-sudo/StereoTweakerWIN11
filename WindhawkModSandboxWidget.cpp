@@ -532,24 +532,61 @@ WindhawkScreenshotStage::WindhawkScreenshotStage(QWidget* parent) : QWidget(pare
     setToolTip("Нажмите на скриншот, чтобы открыть оригинал в браузере");
 }
 
+void WindhawkScreenshotStage::syncInlineMovie() {
+    if (m_inlineMovie) {
+        m_inlineMovie->stop();
+        m_inlineMovie->deleteLater();
+        m_inlineMovie = nullptr;
+    }
+    if (m_inlineBuf) {
+        m_inlineBuf->close();
+        m_inlineBuf->deleteLater();
+        m_inlineBuf = nullptr;
+    }
+    if (m_shots.isEmpty() || m_index < 0 || m_index >= m_shots.size()) return;
+    const auto& shot = m_shots[m_index];
+    const bool isAnim = shot.url.contains(".gif", Qt::CaseInsensitive) ||
+                        shot.url.contains(".webp", Qt::CaseInsensitive) ||
+                        shot.rawBytes.startsWith("GIF87a") || shot.rawBytes.startsWith("GIF89a");
+    if (!isAnim || shot.rawBytes.isEmpty()) return;
+
+    m_inlineBuf = new QBuffer(this);
+    m_inlineBuf->setData(shot.rawBytes);
+    m_inlineBuf->open(QIODevice::ReadOnly);
+    m_inlineMovie = new QMovie(m_inlineBuf, QByteArray(), this);
+    if (m_inlineMovie->isValid() && m_inlineMovie->frameCount() != 1) {
+        connect(m_inlineMovie, &QMovie::frameChanged, this, [this](int) { update(); });
+        m_inlineMovie->start();
+    } else {
+        m_inlineMovie->deleteLater();
+        m_inlineMovie = nullptr;
+        m_inlineBuf->close();
+        m_inlineBuf->deleteLater();
+        m_inlineBuf = nullptr;
+    }
+}
+
 void WindhawkScreenshotStage::setScreenshots(const QVector<SandboxScreenshot>& shots) {
     m_shots = shots;
     m_index = 0;
+    syncInlineMovie();
     emit countChanged(m_shots.size());
     update();
 }
 
 void WindhawkScreenshotStage::addOrUpdateScreenshot(const QString& url, const QImage& img, const QByteArray& rawBytes) {
     if (img.isNull()) return;
-    for (auto& s : m_shots) {
-        if (s.url == url) {
-            s.image = img;
-            if (!rawBytes.isEmpty()) s.rawBytes = rawBytes;
+    for (int i = 0; i < m_shots.size(); ++i) {
+        if (m_shots[i].url == url) {
+            m_shots[i].image = img;
+            if (!rawBytes.isEmpty()) m_shots[i].rawBytes = rawBytes;
+            if (i == m_index) syncInlineMovie();
             update();
             return;
         }
     }
     m_shots.append({url, img, rawBytes});
+    if (m_shots.size() == 1) syncInlineMovie();
     emit countChanged(m_shots.size());
     update();
 }
@@ -562,6 +599,7 @@ void WindhawkScreenshotStage::setStatusMessage(const QString& msg) {
 void WindhawkScreenshotStage::step(int delta) {
     if (m_shots.isEmpty()) return;
     m_index = (m_index + delta + m_shots.size()) % m_shots.size();
+    syncInlineMovie();
     update();
 }
 
@@ -643,13 +681,28 @@ void WindhawkScreenshotStage::paintEvent(QPaintEvent*) {
         QString text = m_statusMsg.isEmpty() ? "В описании этого мода скриншоты не найдены.\nИспользуйте вкладку «Анимация»." : m_statusMsg;
         p.drawText(r.adjusted(14, 14, -14, -14), Qt::AlignCenter | Qt::TextWordWrap, text);
     } else {
-        const QImage& img = m_shots[m_index].image;
+        QImage frameImg;
+        bool animPlaying = false;
+        if (m_inlineMovie && m_inlineMovie->state() == QMovie::Running) {
+            frameImg = m_inlineMovie->currentImage();
+            animPlaying = !frameImg.isNull();
+        }
+        const QImage& img = animPlaying ? frameImg : m_shots[m_index].image;
         const QSizeF boxSz(qMax(1.0, r.width() - 12.0), qMax(1.0, r.height() - 16.0));
         QSizeF scaled = QSizeF(img.size()).scaled(boxSz, Qt::KeepAspectRatio);
         QRectF dst(r.center().x() - scaled.width() / 2.0,
                    r.center().y() - scaled.height() / 2.0,
                    scaled.width(), scaled.height());
         p.drawImage(dst, img);
+        if (animPlaying) {
+            QRectF badge(r.right() - 42, r.top() + 6, 34, 17);
+            p.setBrush(QColor(12, 18, 30, 200));
+            p.setPen(QColor(96, 205, 255, 180));
+            p.drawRoundedRect(badge, 5, 5);
+            p.setPen(QColor("#60CDFF"));
+            p.setFont(QFont("Segoe UI", 7.5, QFont::Bold));
+            p.drawText(badge, Qt::AlignCenter, "GIF");
+        }
 
         // Индикаторы-точки внизу при нескольких скриншотах
         if (m_shots.size() > 1) {
