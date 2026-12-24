@@ -10,3 +10,5 @@ cmake-build-*/
 .vscode/
 api/token
 *.env
+Скриншоты/
+Скриншоты презентация/

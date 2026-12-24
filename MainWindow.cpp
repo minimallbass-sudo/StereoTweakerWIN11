@@ -10,6 +10,7 @@
 #include <QStackedWidget>
 #include <QButtonGroup>
 #include "StereoAiWidget.h"
+#include "HermesAgentBridge.h"
 #include "CleanupOrbWidget.h"
 #include "AppLogger.h"
 #include <QFrame>
@@ -516,7 +517,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.1.7", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.0", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -6476,6 +6477,109 @@ QWidget* MainWindow::createAiTab() {
         });
     }
     modL->addWidget(serverCard);
+
+    // ─── Блок автономного агента Hermes (Nous Research, MIT) ───
+    auto* hermesCard = new QFrame(modelsPage);
+    hermesCard->setStyleSheet("QFrame{background:#101726;border:1px solid rgba(139,92,246,0.34);border-radius:14px;}QLabel{border:none;background:transparent;}");
+    auto* hmL = new QVBoxLayout(hermesCard);
+    hmL->setContentsMargins(16, 12, 16, 12);
+    hmL->setSpacing(8);
+
+    auto* hmTop = new QHBoxLayout();
+    auto* hmTitle = new QLabel(
+        "<b style='font-size:14.5px;color:#FFFFFF;'>⚡ Автономный агент Hermes (Nous Research, MIT)</b><br>"
+        "<span style='color:#9BB2CE;font-size:11.5px;'>Устанавливается по требованию в %LOCALAPPDATA%\\hermes, автоматически подхватывает текущий API/Ollama/LM Studio и всегда запускается <b>без прав администратора</b>.</span>",
+        hermesCard);
+    hmTitle->setWordWrap(true);
+    const HermesStatus hmInit = HermesAgentBridge::detect();
+    auto* hmPill = new QLabel(hmInit.summaryRu, hermesCard);
+    hmPill->setStyleSheet(hmInit.installed
+        ? "background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;"
+        : "background:rgba(139,92,246,0.16);color:#D8B4FE;border:1px solid rgba(139,92,246,0.45);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;");
+    hmTop->addWidget(hmTitle, 1);
+    hmTop->addWidget(hmPill, 0, Qt::AlignTop);
+    hmL->addLayout(hmTop);
+
+    auto* hmModeRow = new QHBoxLayout();
+    auto* hmModeLbl = new QLabel("Режим безопасности:", hermesCard);
+    hmModeLbl->setStyleSheet("color:#CFE2FA;font-size:12px;font-weight:600;");
+    auto* hmModeCombo = new QComboBox(hermesCard);
+    hmModeCombo->addItem("🛡 Безопасный (чат, поиск, анализ окна и скиллы — по умолчанию)");
+    hmModeCombo->addItem("⚡ Автономный агент (терминал и файлы, с подтверждением, без прав админа)");
+    hmModeCombo->setCurrentIndex(HermesAgentBridge::safetyMode() == HermesSafetyMode::Autonomous ? 1 : 0);
+    hmModeCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(139,92,246,0.4);border-radius:8px;padding:5px 10px;font-size:12px;}");
+    hmModeRow->addWidget(hmModeLbl);
+    hmModeRow->addWidget(hmModeCombo, 1);
+    hmL->addLayout(hmModeRow);
+
+    auto* hmBtnRow = new QHBoxLayout();
+    auto* hmInstallBtn = new QPushButton(hmInit.installed ? "↻ Обновить / Переустановить Hermes" : "⬇ Установить Hermes в 1 клик", hermesCard);
+    hmInstallBtn->setCursor(Qt::PointingHandCursor);
+    hmInstallBtn->setStyleSheet("QPushButton{background:#7C3AED;color:#FFFFFF;border:none;border-radius:9px;padding:7px 14px;font-weight:700;font-size:12px;}QPushButton:hover{background:#8B5CF6;}QPushButton:disabled{background:#3F3A56;color:#9CA3AF;}");
+    auto* hmSyncBtn = new QPushButton("🔄 Синхронизировать конфиг", hermesCard);
+    hmSyncBtn->setCursor(Qt::PointingHandCursor);
+    hmSyncBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#DFF4FF;border:1px solid rgba(96,205,255,0.4);border-radius:9px;padding:7px 12px;font-weight:600;font-size:12px;}QPushButton:hover{background:rgba(96,205,255,0.28);}");
+    auto* hmSkillsBtn = new QPushButton("🧩 Установить скиллы StereoTweaker", hermesCard);
+    hmSkillsBtn->setCursor(Qt::PointingHandCursor);
+    hmSkillsBtn->setStyleSheet(hmSyncBtn->styleSheet());
+    hmBtnRow->addWidget(hmInstallBtn);
+    hmBtnRow->addWidget(hmSyncBtn);
+    hmBtnRow->addWidget(hmSkillsBtn);
+    hmBtnRow->addStretch();
+    hmL->addLayout(hmBtnRow);
+
+    auto* hmNote = new QLabel(
+        "💡 Для локальных моделей с tool calling рекомендуется 6–8 ГБ VRAM / 16 ГБ ОЗУ (4B–8B), либо любой облачный API из блока выше. "
+        "Переключить чат на Hermes можно кнопкой «⚡ Hermes» прямо в окне плавающего виджета.",
+        hermesCard);
+    hmNote->setWordWrap(true);
+    hmNote->setStyleSheet("color:#8BA3C0;font-size:11px;");
+    hmL->addWidget(hmNote);
+
+    connect(hmModeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [hmNote](int idx){
+        HermesAgentBridge::setSafetyMode(idx == 1 ? HermesSafetyMode::Autonomous : HermesSafetyMode::Safe);
+        QString details;
+        HermesAgentBridge::syncConfigFromStereoAgent(&details);
+        hmNote->setText("✓ " + details);
+    });
+    connect(hmSyncBtn, &QPushButton::clicked, this, [this, hmNote](){
+        QString details;
+        bool ok = HermesAgentBridge::syncConfigFromStereoAgent(&details);
+        hmNote->setText((ok ? "✓ " : "⚠ ") + details);
+        if (ok) QMessageBox::information(this, "Hermes Agent", details + "\n\nФайл: " + HermesAgentBridge::configFilePath());
+        else QMessageBox::warning(this, "Hermes Agent", details);
+    });
+    connect(hmSkillsBtn, &QPushButton::clicked, this, [this, hmNote](){
+        QString details;
+        bool ok = HermesAgentBridge::installStereoTweakerSkills(&details);
+        hmNote->setText((ok ? "✓ " : "⚠ ") + details);
+        QMessageBox::information(this, "Скиллы Hermes", details);
+    });
+    connect(hmInstallBtn, &QPushButton::clicked, this, [this, hmInstallBtn, hmPill, hmNote](){
+        hmInstallBtn->setEnabled(false);
+        hmInstallBtn->setText("⏳ Установка Hermes…");
+        hmPill->setText("◐ Устанавливается (без прав админа)…");
+        HermesAgentBridge::installAsync(
+            [this, hmNote](const QString& line){
+                QMetaObject::invokeMethod(this, [hmNote, line](){ hmNote->setText("⏳ " + line); }, Qt::QueuedConnection);
+            },
+            [this, hmInstallBtn, hmPill, hmNote](bool ok, const QString& summary){
+                QMetaObject::invokeMethod(this, [this, hmInstallBtn, hmPill, hmNote, ok, summary](){
+                    const HermesStatus st = HermesAgentBridge::detect();
+                    hmInstallBtn->setEnabled(true);
+                    hmInstallBtn->setText(st.installed ? "↻ Обновить / Переустановить Hermes" : "⬇ Установить Hermes в 1 клик");
+                    hmPill->setText(st.summaryRu);
+                    hmPill->setStyleSheet(st.installed
+                        ? "background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;"
+                        : "background:rgba(252,205,65,0.14);color:#FCD252;border:1px solid rgba(252,205,65,0.42);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;");
+                    hmNote->setText((ok ? "✓ " : "⚠ ") + summary);
+                    if (ok) QMessageBox::information(this, "Hermes Agent", summary);
+                    else QMessageBox::warning(this, "Hermes Agent", summary);
+                }, Qt::QueuedConnection);
+            }
+        );
+    });
+    modL->addWidget(hermesCard);
 
     // Экран установки в стиле Mimvox (3 шага + выбор движка и моделей + прогресс)
     auto* mvWelcome = new QFrame(modelsPage);

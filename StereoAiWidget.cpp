@@ -1,5 +1,6 @@
 #include "StereoAiWidget.h"
 #include "AiAssistant.h"
+#include "HermesAgentBridge.h"
 #include "AppLogger.h"
 #include "StereoTts.h"
 #include <QApplication>
@@ -633,12 +634,34 @@ StereoAiWidget::StereoAiWidget()
     m_ctxLbl = new QLabel("Stereo Agent готов", this);
     m_ctxLbl->setStyleSheet("color:#9fd8ff;font-size:11px;font-weight:600;");
     m_ctxLbl->setWordWrap(true);
+    m_hermesToggle = new QPushButton(this);
+    m_hermesToggle->setCheckable(true);
+    m_hermesToggle->setChecked(HermesAgentBridge::isChatHermesModeEnabled());
+    m_hermesToggle->setCursor(Qt::PointingHandCursor);
+    m_hermesToggle->setFixedHeight(24);
+    auto updateHermesBtn = [this](bool on) {
+        if (!m_hermesToggle) return;
+        m_hermesToggle->setText(on ? "⚡ Hermes" : "💬 Чат");
+        m_hermesToggle->setToolTip(on
+            ? "Автономный режим Hermes Agent (без прав админа). Нажмите для возврата в быстрый чат."
+            : "Быстрый чат Stereo Agent. Нажмите, чтобы переключиться на Hermes Agent.");
+        m_hermesToggle->setStyleSheet(on
+            ? "QPushButton{background:rgba(139,92,246,0.34);color:#EFE8FF;border:1px solid rgba(167,139,250,0.75);border-radius:12px;padding:2px 9px;font-size:11px;font-weight:700;}QPushButton:hover{background:rgba(139,92,246,0.52);}"
+            : "QPushButton{background:rgba(255,255,255,0.08);color:#B9DCFF;border:1px solid rgba(96,205,255,0.28);border-radius:12px;padding:2px 9px;font-size:11px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.22);}");
+    };
+    updateHermesBtn(m_hermesToggle->isChecked());
+    connect(m_hermesToggle, &QPushButton::toggled, this, [this, updateHermesBtn](bool on){
+        HermesAgentBridge::setChatHermesModeEnabled(on);
+        updateHermesBtn(on);
+        playEventSound(AgentSoundEvent::Select);
+    });
     auto* closeBtn = new QPushButton("×", this);
     closeBtn->setFixedSize(26, 26);
     closeBtn->setCursor(Qt::PointingHandCursor);
     closeBtn->setToolTip("Свернуть (Esc)");
     closeBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#cfe9ff;border:none;border-radius:13px;font-size:15px;font-weight:700;}QPushButton:hover{background:rgba(96,205,255,0.3);}");
     hdrRow->addWidget(m_ctxLbl, 1);
+    hdrRow->addWidget(m_hermesToggle);
     hdrRow->addWidget(closeBtn);
     lay->addLayout(hdrRow);
 
@@ -1444,13 +1467,23 @@ void StereoAiWidget::ask() {
     const QString win = m_winInfo;
     const QString baseSys = m_settings.systemPrompt.trimmed().isEmpty() ? defaultSystemPrompt() : m_settings.systemPrompt;
     const QString sys = baseSys + activeSkillsPromptSuffix() + (win.isEmpty() ? QString() : (" Пользователь сейчас смотрит на окно: «" + win + "»."));
+    const bool useHermes = HermesAgentBridge::isChatHermesModeEnabled();
     QPointer<StereoAiWidget> self(this);
-    m_out->append("<p style='color:#8FA8C8;font-size:11.5px;'>Думаю…</p>");
+    m_out->append(useHermes
+        ? "<p style='color:#C4B5FD;font-size:11.5px;'>⚡ Hermes Agent выполняет задачу (без прав администратора)…</p>"
+        : "<p style='color:#8FA8C8;font-size:11.5px;'>Думаю…</p>");
     playEventSound(AgentSoundEvent::Thinking);
-    std::thread([self, sys, q, win]{
+    std::thread([self, sys, q, win, useHermes]{
         bool u = false;
         QString prov;
-        QString ans = AiAssistant::ask(sys, q, &u, &prov);
+        QString ans;
+        if (useHermes) {
+            ans = HermesAgentBridge::runTask(q, win, &u);
+            prov = (HermesAgentBridge::safetyMode() == HermesSafetyMode::Autonomous)
+                ? "Hermes Autonomous" : "Hermes Safe";
+        } else {
+            ans = AiAssistant::ask(sys, q, &u, &prov);
+        }
         if (!self) return;
         QMetaObject::invokeMethod(self.data(), [self, q, ans, win, prov]() mutable {
             if (!self) return;

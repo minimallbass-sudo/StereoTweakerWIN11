@@ -182,6 +182,7 @@ private:
     QLineEdit* m_input = nullptr;
     QTextBrowser* m_out = nullptr;
     QLabel* m_ctxLbl = nullptr;
+    QPushButton* m_hermesToggle = nullptr;
     QPropertyAnimation* m_geoAnim = nullptr;
     QSystemTrayIcon* m_tray = nullptr;
     QWidget* m_capsulePopup = nullptr;

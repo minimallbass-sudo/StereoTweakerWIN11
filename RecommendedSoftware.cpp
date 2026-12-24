@@ -276,7 +276,9 @@ QString RecommendedSoftware::adminOverridesPath() {
 
 QString RecommendedSoftware::remoteFeedUrl() {
     QSettings st("StereoTipLab", "StereoTweaker");
-    return st.value("RemotePromos/FeedUrl").toString().trimmed();
+    const QString saved = st.value("RemotePromos/FeedUrl").toString().trimmed();
+    if (!saved.isEmpty()) return saved;
+    return QStringLiteral("https://minimallbass-sudo.github.io/StereoTweakerWIN11/promos.json");
 }
 
 void RecommendedSoftware::setRemoteFeedUrl(const QString& url) {

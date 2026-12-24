@@ -1,0 +1,1908 @@
+<!DOCTYPE html>
+<html lang="ru" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StereoTweaker Windows 11 — Ускорение, чистка и ИИ без VPN</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-blur: 11px;
+      --bg-brightness: 0.28;
+    }
+
+    body {
+      background-color: #070a10;
+      color: #f3f6fc;
+      font-family: "Segoe UI Variable", "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
+      overflow-x: clip;
+    }
+
+    /* Темный атмосферный фон с размытием обоев (OPEN_SELF_PC_4K.jpg) и мягким прожектором */
+    .mask-bg-layer {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse 36% 65% at 50% 0%, rgba(210, 232, 255, 0.16), transparent 68%),
+        radial-gradient(circle at 18% 82%, rgba(56, 189, 248, 0.12), transparent 45%),
+        radial-gradient(circle at 84% 78%, rgba(16, 185, 129, 0.10), transparent 45%),
+        linear-gradient(180deg, #070a10 0%, #0b101b 55%, #070a10 100%);
+    }
+
+    .mask-bg-layer img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 42%;
+      filter: blur(var(--bg-blur, 11px)) brightness(var(--bg-brightness, 0.28)) contrast(1.16) saturate(0.88);
+      transform: scale(1.08);
+      opacity: 0;
+      transition: opacity 0.5s ease, filter 0.35s ease;
+    }
+
+    .mask-bg-layer img.loaded {
+      opacity: 0.92;
+    }
+
+    .mask-bg-vignette {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 50% 18%, rgba(7, 10, 16, 0.22) 0%, rgba(7, 10, 16, 0.78) 72%, rgba(5, 7, 12, 0.94) 100%),
+        linear-gradient(180deg, rgba(7, 10, 16, 0.45) 0%, rgba(7, 10, 16, 0.72) 100%);
+    }
+
+    /* Эффект матового стекла Windows 11 Mica / Liquid Glass */
+    .mica-panel {
+      background: rgba(20, 26, 38, 0.68);
+      backdrop-filter: blur(22px) saturate(135%);
+      -webkit-backdrop-filter: blur(22px) saturate(135%);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .mica-card {
+      background: rgba(18, 24, 36, 0.62);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease, background-color 0.28s ease;
+    }
+
+    .mica-card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(96, 205, 255, 0.35);
+      background: rgba(24, 32, 48, 0.78);
+    }
+
+    .win11-taskbar {
+      background: rgba(16, 21, 32, 0.82);
+      backdrop-filter: blur(28px) saturate(160%);
+      -webkit-backdrop-filter: blur(28px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    /* Рамка скриншота + световой блик + сканирование */
+    .shot-frame {
+      position: relative;
+      overflow: hidden;
+      border-radius: 16px;
+      background: #0b101b;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      cursor: pointer;
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.3s ease, box-shadow 0.35s ease;
+    }
+
+    .shot-frame:hover {
+      transform: translateY(-3px) scale(1.01);
+      border-color: rgba(96, 205, 255, 0.45);
+      box-shadow: 0 22px 46px rgba(0, 0, 0, 0.55);
+    }
+
+    .shot-glare::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(115deg, transparent 25%, rgba(255, 255, 255, 0.12) 50%, transparent 75%);
+      transform: translateX(-130%);
+      transition: transform 0.8s ease;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .shot-glare:hover::after {
+      transform: translateX(130%);
+    }
+
+    .scan-overlay::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(52, 211, 153, 0.85), transparent);
+      box-shadow: 0 0 14px rgba(52, 211, 153, 0.7);
+      animation: scanLine 3.6s linear infinite;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    @keyframes scanLine {
+      0% { top: 0%; opacity: 0; }
+      12% { opacity: 1; }
+      88% { opacity: 1; }
+      100% { top: 100%; opacity: 0; }
+    }
+
+    @keyframes heroFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+    .hero-float { animation: heroFloat 6s ease-in-out infinite; }
+
+    /* Анимации вылета при прокрутке */
+    .reveal-up, .reveal-left, .reveal-right {
+      opacity: 0;
+      transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1), transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity, transform;
+    }
+    .reveal-up { transform: translateY(28px); }
+    .reveal-left { transform: translateX(-32px); }
+    .reveal-right { transform: translateX(32px); }
+    .reveal-up.visible, .reveal-left.visible, .reveal-right.visible {
+      opacity: 1;
+      transform: translate(0, 0);
+    }
+
+    /* Горизонтальный трек модулей */
+    .h-scroll-track {
+      display: flex;
+      gap: 1.25rem;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+      padding-bottom: 0.75rem;
+    }
+    .h-scroll-track::-webkit-scrollbar { display: none; }
+    .h-slide { scroll-snap-align: center; flex: 0 0 auto; }
+
+    /* Бегущая строка партнёрок */
+    .marquee-wrapper {
+      mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+      -webkit-mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+    }
+    .marquee-track {
+      display: flex;
+      width: max-content;
+      animation: marqueeScroll 42s linear infinite;
+    }
+    .marquee-wrapper:hover .marquee-track { animation-play-state: paused; }
+    @keyframes marqueeScroll {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+
+    /* 3D-шар Stereo Agent */
+    .agent-orb {
+      background: radial-gradient(circle at 32% 30%, #a7f3d0 0%, #34d399 35%, #059669 72%, #064e3b 100%);
+      box-shadow: 0 0 24px rgba(52, 211, 153, 0.55), inset 0 0 10px rgba(255, 255, 255, 0.45);
+      animation: orbBreath 3.4s ease-in-out infinite;
+    }
+    @keyframes orbBreath {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 22px rgba(52, 211, 153, 0.5); }
+      50% { transform: scale(1.06); box-shadow: 0 0 32px rgba(52, 211, 153, 0.8); }
+    }
+    .agent-orbit {
+      border: 1.5px dashed rgba(167, 243, 208, 0.55);
+      animation: orbSpin 9s linear infinite;
+    }
+    @keyframes orbSpin {
+      from { transform: rotate(0deg) rotateX(62deg); }
+      to { transform: rotate(360deg) rotateX(62deg); }
+    }
+  </style>
+</head>
+<body class="pb-36 sm:pb-40">
+
+  <!-- Тёмный размытый фон (человек в маске OPEN_SELF_PC_4K.jpg + виньетка) -->
+  <div class="mask-bg-layer" aria-hidden="true">
+    <img id="bgWallpaperImg" src="screenshots/OPEN_SELF_PC_4K.jpg" alt=""
+         onload="this.classList.add('loaded')"
+         onerror="this.style.display='none'" />
+    <div class="mask-bg-vignette"></div>
+  </div>
+
+  <!-- Верхняя фиксированная панель навигации -->
+  <header class="sticky top-0 z-40 px-3 sm:px-6 pt-3">
+    <div class="max-w-7xl mx-auto mica-panel rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
+      <a href="#top" class="flex items-center gap-2.5 group shrink-0">
+        <!-- Кастомизированный твиком логотип Windows 11 -->
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#60cdff]/20 via-purple-500/15 to-emerald-400/20 border border-white/15 flex items-center justify-center shadow-inner">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="2" width="9" height="9" rx="2.2" fill="#60cdff" fill-opacity="0.9"/>
+            <path d="M4.5 6.5h4" stroke="#08101a" stroke-width="1.4" stroke-linecap="round"/>
+            <circle cx="7.5" cy="6.5" r="1.1" fill="#08101a"/>
+            <rect x="13" y="2" width="9" height="9" rx="2.2" fill="#a78bfa" fill-opacity="0.9"/>
+            <path d="M17.5 4.4l.7 1.4 1.4.7-1.4.7-.7 1.4-.7-1.4-1.4-.7 1.4-.7.7-1.4z" fill="#08101a"/>
+            <rect x="2" y="13" width="9" height="9" rx="2.2" fill="#34d399" fill-opacity="0.9"/>
+            <circle cx="6.5" cy="17.5" r="2" fill="#08101a"/>
+            <rect x="13" y="13" width="9" height="9" rx="2.2" fill="#fbbf24" fill-opacity="0.9"/>
+            <rect x="15" y="16.3" width="5" height="2.4" rx="1.2" fill="#08101a"/>
+          </svg>
+        </div>
+        <div class="leading-tight">
+          <div class="font-bold text-sm text-white tracking-tight group-hover:text-[#60cdff] transition-colors">StereoTweaker Win11</div>
+          <div class="text-[10px] text-slate-400">StereoTipLab • <span data-version>v1.2.0</span></div>
+        </div>
+      </a>
+
+      <nav class="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300">
+        <a href="#benefits" class="hover:text-white transition-colors">Чем полезен</a>
+        <a href="#modules" class="hover:text-white transition-colors">Возможности</a>
+        <a href="#ai" class="hover:text-white transition-colors">ИИ без VPN</a>
+        <a href="#gallery" class="hover:text-white transition-colors">Скриншоты</a>
+        <a href="#software" class="hover:text-white transition-colors">Полезный софт</a>
+      </nav>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <a data-link="telegram" href="https://t.me/StereoTipLab" target="_blank" rel="noopener noreferrer"
+           class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 text-xs text-slate-200 transition-colors">
+          Telegram
+        </a>
+        <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.2.0/StereoSetup.exe" target="_blank" rel="noopener noreferrer"
+           onclick="trackDownload()"
+           class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#60cdff] hover:bg-[#82d7ff] text-[#08101a] font-bold text-xs transition-colors">
+          ⬇ Скачать
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- 1. ПЕРВЫЙ ЭКРАН: МИНИ-ПРЕЗЕНТАЦИЯ + РЕШЕНИЕ БОЛЕЙ -->
+  <section id="top" class="px-4 sm:px-6 pt-8 sm:pt-12 pb-12 sm:pb-16">
+    <div class="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-12 items-center">
+
+      <!-- Левая колонка: крупное название, выгоды и кнопки -->
+      <div class="lg:col-span-6 min-w-0 space-y-5 text-center lg:text-left">
+        <div class="flex flex-wrap items-center justify-center lg:justify-start gap-2.5">
+          <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full mica-panel border border-emerald-400/25 text-xs">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span class="text-slate-300">Уже скачали:</span>
+            <span id="publicDownloadCounter" class="font-mono font-bold text-white">1 482</span>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 font-mono text-[11px] text-sky-300">Бесплатно • <span data-version>v1.2.0</span></span>
+        </div>
+
+        <div class="flex items-center justify-center lg:justify-start gap-3">
+          <!-- Крупный твикнутый логотип Win11 -->
+          <div class="hidden sm:flex w-12 h-12 rounded-2xl bg-gradient-to-br from-[#60cdff]/20 via-purple-500/20 to-emerald-400/20 border border-white/15 items-center justify-center shrink-0">
+            <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none">
+              <rect x="2" y="2" width="9" height="9" rx="2.4" fill="#60cdff"/>
+              <path d="M4.5 6.5h4" stroke="#08101a" stroke-width="1.5" stroke-linecap="round"/>
+              <rect x="13" y="2" width="9" height="9" rx="2.4" fill="#a78bfa"/>
+              <path d="M17.5 4.4l.7 1.4 1.4.7-1.4.7-.7 1.4-.7-1.4-1.4-.7 1.4-.7.7-1.4z" fill="#08101a"/>
+              <rect x="2" y="13" width="9" height="9" rx="2.4" fill="#34d399"/>
+              <circle cx="6.5" cy="17.5" r="2.1" fill="#08101a"/>
+              <rect x="13" y="13" width="9" height="9" rx="2.4" fill="#fbbf24"/>
+              <rect x="15" y="16.3" width="5" height="2.4" rx="1.2" fill="#08101a"/>
+            </svg>
+          </div>
+          <h1 class="text-3xl sm:text-5xl font-black tracking-tight leading-[1.08] text-white">
+            StereoTweaker <span class="bg-gradient-to-r from-[#60cdff] via-sky-200 to-emerald-300 bg-clip-text text-transparent">Windows 11</span>
+          </h1>
+        </div>
+
+        <p class="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl mx-auto lg:mx-0">
+          Настройте Windows 11 под игры, монтаж или работу за пару минут: <b class="text-white">временное отключение автозапуска под задачу</b>, удаление навязанных программ, отключение шпионских служб и <b class="text-white">ИИ-помощник без VPN</b>. Полностью бесплатно — без рекламы и подписок.
+        </p>
+
+        <!-- 3 кликабельные боли (переключают слайд мини-презентации) -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
+          <button onclick="setHeroSlide(0)" class="mica-card rounded-xl p-3 text-left group">
+            <div class="text-xs font-bold text-[#60cdff] mb-0.5">⏱ Автозапуск по таймеру</div>
+            <div class="text-[11px] text-slate-300 leading-snug">Выключайте лишнее под игры или монтаж с автовозвратом.</div>
+          </button>
+          <button onclick="setHeroSlide(1)" class="mica-card rounded-xl p-3 text-left group">
+            <div class="text-xs font-bold text-emerald-300 mb-0.5">🛡 Без мусора и слежки</div>
+            <div class="text-[11px] text-slate-300 leading-snug">Удаление программ Win 11, чистка ОЗУ и стоп телеметрии.</div>
+          </button>
+          <button onclick="setHeroSlide(2)" class="mica-card rounded-xl p-3 text-left group">
+            <div class="text-xs font-bold text-purple-300 mb-0.5">🤖 ИИ без VPN и подписок</div>
+            <div class="text-[11px] text-slate-300 leading-snug">Плавающий чат, переводчик А↔Я и офлайн-диктовка.</div>
+          </button>
+        </div>
+
+        <!-- Главные кнопки -->
+        <div class="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 pt-1">
+          <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.2.0/StereoSetup.exe" target="_blank" rel="noopener noreferrer"
+             onclick="trackDownload()"
+             class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#60cdff] hover:bg-[#82d7ff] text-[#08101a] font-bold text-sm shadow-lg shadow-sky-500/20 transition-all">
+            <span>⬇</span> Скачать бесплатно
+          </a>
+          <button onclick="openUpdateModal()"
+             class="inline-flex items-center gap-2 px-4 py-3 rounded-xl mica-panel hover:bg-white/10 text-slate-100 font-medium text-sm transition-colors">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Что нового
+          </button>
+          <a data-link="coffee" href="https://pay.cloudtips.ru/p/4d5ce92c" target="_blank" rel="noopener noreferrer"
+             onclick="trackCoffeeClick()"
+             class="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-amber-200 font-semibold text-sm transition-colors">
+            <span>☕</span> Купить кофе
+          </a>
+        </div>
+      </div>
+
+      <!-- Правая колонка: интерактивная мини-презентация программы -->
+      <div class="lg:col-span-6 min-w-0 w-full">
+        <div class="mica-panel rounded-3xl p-4 sm:p-5 border border-white/12 hero-float space-y-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <span id="heroSlideBadge" class="px-2.5 py-1 rounded-lg bg-sky-400/15 border border-sky-400/30 text-sky-300 font-mono text-[11px]">Слайд 1 / 4 • Под задачи</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button onclick="stepHeroSlide(-1)" aria-label="Предыдущий слайд" class="w-8 h-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-xs text-white transition-colors">←</button>
+              <button onclick="stepHeroSlide(1)" aria-label="Следующий слайд" class="w-8 h-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-xs text-white transition-colors">→</button>
+            </div>
+          </div>
+
+          <div id="heroSlideFrame" onclick="openCurrentHeroLightbox()" class="shot-frame shot-glare w-full aspect-[16/10]">
+            <div id="heroSlideMockup" class="absolute inset-0"></div>
+            <img id="heroSlideImg" src="" alt="Превью StereoTweaker Windows 11"
+                 class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-500 z-[2]" />
+            <div class="absolute bottom-2.5 right-2.5 z-[6] px-2.5 py-1 rounded-lg bg-black/75 border border-white/10 text-[10px] font-mono text-slate-200">🔍 Открыть крупно</div>
+          </div>
+
+          <div class="space-y-1 px-0.5">
+            <h2 id="heroSlideTitle" class="font-bold text-white text-sm sm:text-base leading-snug">Настройка Windows 11 под ваши задачи</h2>
+            <p id="heroSlideDesc" class="text-xs text-slate-300 leading-relaxed">Выберите готовый режим для игр, работы или нейросетей — программа сама уберёт лишнее и ускорит систему.</p>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+            <button onclick="setHeroSlide(0)" class="hero-tab-btn px-2 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-semibold transition-all border">1. Под задачи</button>
+            <button onclick="setHeroSlide(1)" class="hero-tab-btn px-2 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-medium transition-all border">2. Чистка</button>
+            <button onclick="setHeroSlide(2)" class="hero-tab-btn px-2 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-medium transition-all border">3. ИИ без VPN</button>
+            <button onclick="setHeroSlide(3)" class="hero-tab-btn px-2 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-medium transition-all border">4. Стиль</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- 2. ЧЕМ ПОЛЕЗЕН: КЛЮЧЕВЫЕ И УНИКАЛЬНЫЕ ФИШКИ БЕЗ РЕКЛАМЫ И ПОДПИСОК -->
+  <section id="benefits" class="px-4 sm:px-6 py-10 sm:py-12">
+    <div class="max-w-7xl mx-auto space-y-6">
+      <div class="text-center max-w-3xl mx-auto reveal-up">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-400/10 border border-emerald-400/30 text-[11px] font-semibold text-emerald-300 mb-3">
+          ✨ 100% бесплатно • Без рекламы • Без подписок • С откатом изменений
+        </div>
+        <h2 class="text-2xl sm:text-3xl font-extrabold text-white">Уникальные фишки StereoTweaker</h2>
+        <p class="text-xs sm:text-sm text-slate-400 mt-2">То, ради чего обычно ставят 5 разных утилит, собрано в одном аккуратном окне на русском языке.</p>
+      </div>
+
+      <!-- 3 главных выделенных блока -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="mica-card rounded-2xl p-5 reveal-left border border-amber-400/25 relative overflow-hidden">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div class="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-lg">⏱</div>
+            <span class="px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300 text-[10px] font-semibold">Уникальная фишка</span>
+          </div>
+          <h3 class="font-bold text-white text-base mb-1.5">Автозапуск на время и под задачу</h3>
+          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            Переключайте профили автозапуска под <b class="text-white">игры, монтаж, дизайн или ИИ</b>. Можно отключить лишние программы <b class="text-amber-200">на определённое время (например, на 3 часа)</b> — после таймера всё аккуратно вернётся назад само.
+          </p>
+        </div>
+
+        <div class="mica-card rounded-2xl p-5 reveal-up border border-sky-400/25 relative overflow-hidden">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div class="w-10 h-10 rounded-xl bg-sky-400/15 border border-sky-400/30 flex items-center justify-center text-lg">🧹</div>
+            <span class="px-2 py-0.5 rounded-md bg-sky-400/15 text-sky-300 text-[10px] font-semibold">В один клик</span>
+          </div>
+          <h3 class="font-bold text-white text-base mb-1.5">Очистка от стандартных программ Win 11</h3>
+          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            Убирает навязанные <b class="text-white">Copilot, OneDrive, Новости, Погоду, Clipchamp, Teams</b> и рекламные советы по готовому профилю, оставляя Store, Терминал и нужные утилиты. А <b class="text-sky-200">Stereo Clean Program</b> удаляет обычные программы без хвостов и пустых папок.
+          </p>
+        </div>
+
+        <div class="mica-card rounded-2xl p-5 reveal-right border border-emerald-400/25 relative overflow-hidden">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-400/15 border border-emerald-400/30 flex items-center justify-center text-lg">🛡</div>
+            <span class="px-2 py-0.5 rounded-md bg-emerald-400/15 text-emerald-300 text-[10px] font-semibold">Приватность</span>
+          </div>
+          <h3 class="font-bold text-white text-base mb-1.5">Отключение шпионских сервисов</h3>
+          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            Выключайте телеметрию, диагностику, геолокацию и скрытые фоновые службы Windows 11. Возле каждой службы честно указано — <b class="text-emerald-300">«Безопасно»</b> или <b class="text-amber-300">«Осторожно»</b>, и кому её можно отключать.
+          </p>
+        </div>
+      </div>
+
+      <!-- Компактная полоса других классных фишек -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 reveal-up">
+        <div class="mica-panel rounded-2xl p-4 border border-white/[0.08]">
+          <div class="text-xs font-bold text-purple-300 mb-1">💎 Liquid Glass и моды</div>
+          <p class="text-[11px] text-slate-300 leading-relaxed">Прозрачная панель задач, меню «Пуск» как стекло и громкость колёсиком мыши через Windhawk.</p>
+        </div>
+        <div class="mica-panel rounded-2xl p-4 border border-white/[0.08]">
+          <div class="text-xs font-bold text-sky-300 mb-1">🖱 Своё меню ПКМ</div>
+          <p class="text-[11px] text-slate-300 leading-relaxed">Возврат классического меню Windows в 1 клик и живая песочница для настройки пунктов.</p>
+        </div>
+        <div class="mica-panel rounded-2xl p-4 border border-white/[0.08]">
+          <div class="text-xs font-bold text-emerald-300 mb-1">🎙 Офлайн-диктовка и А↔Я</div>
+          <p class="text-[11px] text-slate-300 leading-relaxed">Печатайте голосом без интернета (GigaAM v3) и переводите любой выделенный текст поверх окон.</p>
+        </div>
+        <div class="mica-panel rounded-2xl p-4 border border-white/[0.08]">
+          <div class="text-xs font-bold text-amber-300 mb-1">🔒 Без рекламы и подписок</div>
+          <p class="text-[11px] text-slate-300 leading-relaxed">Никаких скрытых платежей и слежки — все настройки, словари и профили хранятся только на вашем ПК.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. ГОРИЗОНТАЛЬНАЯ ЛЕНТА МОДУЛЕЙ -->
+  <section id="modules" class="px-4 sm:px-6 py-10 sm:py-12">
+    <div class="max-w-7xl mx-auto space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-up">
+        <div>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-white">Все разделы программы</h2>
+          <p class="text-xs sm:text-sm text-slate-400 mt-1">Крутите колёсиком или листайте вправо — внутри живые превью каждого раздела.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="moduleSlideCounter" class="text-xs font-mono text-slate-400 mr-1">1 / 5</span>
+          <button onclick="scrollModules(-1)" class="px-3 py-1.5 rounded-xl mica-panel hover:bg-white/10 text-xs text-white">←</button>
+          <button onclick="scrollModules(1)" class="px-3 py-1.5 rounded-xl mica-panel hover:bg-white/10 text-xs text-white">→</button>
+        </div>
+      </div>
+
+      <div id="horizontalModulesTrack" class="h-scroll-track">
+        <!-- Модуль 1: Настройки системы -->
+        <article class="h-slide w-[88vw] sm:w-[430px] mica-panel rounded-3xl p-4 flex flex-col gap-3.5">
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-sky-400/15 text-sky-300 text-[11px] font-semibold">Настройки Windows 11</span>
+            <span class="text-[11px] text-slate-400">Понятные переключатели</span>
+          </div>
+          <div class="shot-frame shot-glare aspect-[16/10]" onclick="openSlotLightbox('shot_settings', 'Настройки системы Windows 11')">
+            <div class="mock-layer absolute inset-0" data-mock="shot_settings"></div>
+            <img data-shot="shot_settings" src="screenshots/settings.jpg" alt="Настройки системы"
+                 onload="this.classList.remove('opacity-0')"
+                 onerror="if(!this.dataset.f){this.dataset.f='1';this.src='screenshots/settings.jpg';}else{this.style.display='none';}"
+                 class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300 z-[2]" />
+            <div class="absolute bottom-2.5 right-2.5 z-[6] px-2.5 py-1 rounded-lg bg-black/70 text-[10px] font-mono text-slate-200">🔍 Увеличить</div>
+          </div>
+          <div>
+            <h3 class="font-bold text-white text-base">Всё разложено по полочкам</h3>
+            <p class="text-xs text-slate-300 mt-1 leading-relaxed">Убирайте рекламу, лишние анимации, приписку «— ярлык» и гибернацию в один клик с подробным пояснением последствий.</p>
+          </div>
+        </article>
+
+        <!-- Модуль 2: Stereo Context -->
+        <article class="h-slide w-[88vw] sm:w-[430px] mica-panel rounded-3xl p-4 flex flex-col gap-3.5">
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-blue-400/15 text-blue-300 text-[11px] font-semibold">Stereo Context</span>
+            <span class="text-[11px] text-slate-400">Правая кнопка мыши</span>
+          </div>
+          <div class="shot-frame shot-glare aspect-[16/10]" onclick="openSlotLightbox('shot_context', 'Stereo Context — настройка меню ПКМ')">
+            <div class="mock-layer absolute inset-0" data-mock="shot_context"></div>
+            <img data-shot="shot_context" src="screenshots/context.jpg" alt="Stereo Context"
+                 onload="this.classList.remove('opacity-0')"
+                 onerror="if(!this.dataset.f){this.dataset.f='1';this.src='screenshots/context.jpg';}else{this.style.display='none';}"
+                 class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300 z-[2]" />
+            <div class="absolute bottom-2.5 right-2.5 z-[6] px-2.5 py-1 rounded-lg bg-black/70 text-[10px] font-mono text-slate-200">🔍 Увеличить</div>
+          </div>
+          <div>
+            <h3 class="font-bold text-white text-base">Удобное меню без лишнего</h3>
+            <p class="text-xs text-slate-300 mt-1 leading-relaxed">Верните классическое меню Windows одним нажатием или настройте своё прямо в интерактивной песочнице.</p>
+          </div>
+        </article>
+
+        <!-- Модуль 3: Stereo Mod -->
+        <article class="h-slide w-[88vw] sm:w-[430px] mica-panel rounded-3xl p-4 flex flex-col gap-3.5">
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-purple-400/15 text-purple-300 text-[11px] font-semibold">Stereo Mod + Windhawk</span>
+            <span class="text-[11px] text-slate-400">Liquid Glass</span>
+          </div>
+          <div class="shot-frame shot-glare aspect-[16/10]" onclick="openSlotLightbox('shot_mod', 'Stereo Mod — оформление Liquid Glass')">
+            <div class="mock-layer absolute inset-0" data-mock="shot_mod"></div>
+            <img data-shot="shot_mod" src="screenshots/mod.jpg" alt="Stereo Mod"
+                 onload="this.classList.remove('opacity-0')"
+                 onerror="if(!this.dataset.f){this.dataset.f='1';this.src='screenshots/mod.jpg';}else{this.style.display='none';}"
+                 class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300 z-[2]" />
+            <div class="absolute bottom-2.5 right-2.5 z-[6] px-2.5 py-1 rounded-lg bg-black/70 text-[10px] font-mono text-slate-200">🔍 Увеличить</div>
+          </div>
+          <div>
+            <h3 class="font-bold text-white text-base">Эффект матового стекла</h3>
+            <p class="text-xs text-slate-300 mt-1 leading-relaxed">Готовые наборы оформления панели задач, меню «Пуск» и Проводника с переводом всех настроек на русский.</p>
+          </div>
+        </article>
+
+        <!-- Модуль 4: Stereo Clean -->
+        <article class="h-slide w-[88vw] sm:w-[430px] mica-panel rounded-3xl p-4 flex flex-col gap-3.5">
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-400/15 text-emerald-300 text-[11px] font-semibold">Stereo Clean</span>
+            <span class="text-[11px] text-slate-400">Очистка и ОЗУ</span>
+          </div>
+          <div class="shot-frame shot-glare scan-overlay aspect-[16/10]" onclick="openSlotLightbox('shot_clean', 'Stereo Clean — глубокая очистка и память')">
+            <div class="mock-layer absolute inset-0" data-mock="shot_clean"></div>
+            <img data-shot="shot_clean" src="screenshots/clean.jpg" alt="Stereo Clean"
+                 onload="this.classList.remove('opacity-0')"
+                 onerror="if(!this.dataset.f){this.dataset.f='1';this.src='screenshots/clean.jpg';}else{this.style.display='none';}"
+                 class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300 z-[2]" />
+            <div class="absolute bottom-2.5 right-2.5 z-[6] px-2.5 py-1 rounded-lg bg-black/70 text-[10px] font-mono text-slate-200">🔍 Увеличить</div>
+          </div>
+          <div>
+            <h3 class="font-bold text-white text-base">Глубокая уборка в один клик</h3>
+            <p class="text-xs text-slate-300 mt-1 leading-relaxed">Освобождает гигабайты кэша браузеров, шейдеров NVIDIA/DirectX и сбрасывает зависшую оперативную память.</p>
+          </div>
+        </article>
+
+        <!-- Модуль 5: Stereo Диспетчер -->
+        <article class="h-slide w-[88vw] sm:w-[430px] mica-panel rounded-3xl p-4 flex flex-col gap-3.5">
+          <div class="flex items-center justify-between">
+            <span class="px-2.5 py-1 rounded-lg bg-amber-400/15 text-amber-300 text-[11px] font-semibold">Stereo Диспетчер</span>
+            <span class="text-[11px] text-slate-400">Процессы и службы</span>
+          </div>
+          <div class="shot-frame shot-glare aspect-[16/10]" onclick="openSlotLightbox('shot_manager', 'Stereo Диспетчер — контроль нагрузки')">
+            <div class="mock-layer absolute inset-0" data-mock="shot_manager"></div>
+            <img data-shot="shot_manager" src="screenshots/manager.jpg" alt="Stereo Диспетчер"
+                 onload="this.classList.remove('opacity-0')"
+                 onerror="if(!this.dataset.f){this.dataset.f='1';this.src='screenshots/manager.jpg';}else{this.style.display='none';}"
+                 class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300 z-[2]" />
+            <div class="absolute bottom-2.5 right-2.5 z-[6] px-2.5 py-1 rounded-lg bg-black/70 text-[10px] font-mono text-slate-200">🔍 Увеличить</div>
+          </div>
+          <div>
+            <h3 class="font-bold text-white text-base">Видно всё, что грузит ПК</h3>
+            <p class="text-xs text-slate-300 mt-1 leading-relaxed">Живые графики CPU, RAM и видеопамяти, профили автозапуска и проверка подозрительных процессов.</p>
+          </div>
+        </article>
+      </div>
+
+      <div id="moduleDots" class="flex justify-center gap-2">
+        <button onclick="goToModule(0)" class="w-6 h-1.5 rounded-full bg-[#60cdff] transition-all"></button>
+        <button onclick="goToModule(1)" class="w-2 h-1.5 rounded-full bg-white/20 transition-all"></button>
+        <button onclick="goToModule(2)" class="w-2 h-1.5 rounded-full bg-white/20 transition-all"></button>
+        <button onclick="goToModule(3)" class="w-2 h-1.5 rounded-full bg-white/20 transition-all"></button>
+        <button onclick="goToModule(4)" class="w-2 h-1.5 rounded-full bg-white/20 transition-all"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. ИИ И ГОЛОС БЕЗ VPN -->
+  <section id="ai" class="px-4 sm:px-6 py-10 sm:py-12">
+    <div class="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-5 xl:gap-6">
+      <div class="mica-panel rounded-3xl p-5 flex flex-col gap-4 reveal-left border border-emerald-400/25 min-w-0">
+        <div class="flex items-center justify-between gap-2">
+          <span class="px-2.5 py-1 rounded-lg bg-emerald-400/15 text-emerald-300 text-xs font-semibold">Stereo Agent</span>
+          <span class="text-xs text-slate-400">Работает без VPN</span>
+        </div>
+        <div class="shot-frame shot-glare aspect-[16/9]" onclick="openSlotLightbox('shot_agent', 'Stereo Agent — встроенный ИИ-помощник без VPN')">
+          <div class="mock-layer absolute inset-0" data-mock="shot_agent"></div>
+          <img data-shot="shot_agent" src="screenshots/agent.jpg" alt="Stereo Agent"
+               onload="this.classList.remove('opacity-0')"
+               onerror="if(!this.dataset.f){this.dataset.f='1';this.src='screenshots/agent.jpg';}else{this.style.display='none';}"
+               class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300 z-[2]" />
+          <div class="absolute bottom-2.5 right-2.5 z-[6] px-2.5 py-1 rounded-lg bg-black/70 text-[10px] font-mono text-slate-200">🔍 Увеличить</div>
+        </div>
+        <div>
+          <h3 class="font-bold text-white text-lg">Плавающий 3D-помощник поверх всех окон</h3>
+          <p class="text-xs sm:text-sm text-slate-300 mt-1.5 leading-relaxed">
+            Вызывается по <code class="px-1.5 py-0.5 rounded bg-white/10 text-emerald-300">Alt + Space</code>. Перетащите шар на любое окно — агент поймёт, что на экране. По правому клику открывает быстрый запуск программ и Помодоро-таймер. Поддерживает автономного агента <b class="text-violet-300">Hermes Agent (Nous Research, MIT)</b> с установкой в 1 клик и запуском без прав администратора.
+          </p>
+        </div>
+      </div>
+
+      <div class="mica-panel rounded-3xl p-5 flex flex-col gap-4 reveal-right border border-sky-400/25">
+        <div class="flex items-center justify-between gap-2">
+          <span class="px-2.5 py-1 rounded-lg bg-sky-400/15 text-sky-300 text-xs font-semibold">StereoTalk + Переводчик А↔Я</span>
+          <span class="text-xs text-slate-400">Без интернета</span>
+        </div>
+        <div class="shot-frame shot-glare aspect-[16/9]" onclick="openSlotLightbox('shot_talk', 'StereoTalk — голосовой ввод текста без интернета')">
+          <div class="mock-layer absolute inset-0" data-mock="shot_talk"></div>
+          <img data-shot="shot_talk" src="screenshots/talk.jpg" alt="StereoTalk"
+               onload="this.classList.remove('opacity-0')"
+               onerror="if(!this.dataset.f){this.dataset.f='1';this.src='screenshots/talk.jpg';}else{this.style.display='none';}"
+               class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300 z-[2]" />
+          <div class="absolute bottom-2.5 right-2.5 z-[6] px-2.5 py-1 rounded-lg bg-black/70 text-[10px] font-mono text-slate-200">🔍 Увеличить</div>
+        </div>
+        <div>
+          <h3 class="font-bold text-white text-lg">Голосовой ввод и мгновенный перевод текста</h3>
+          <p class="text-xs sm:text-sm text-slate-300 mt-1.5 leading-relaxed">
+            Диктуйте текст голосом в любой программе (GigaAM v3 сам ставит знаки препинания и убирает «эээ/ммм»), а при выделении текста на английском сразу всплывает переводчик <b class="text-white">А↔Я</b>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. ГАЛЕРЕЯ ВСЕХ СКРИНШОТОВ -->
+  <section id="gallery" class="px-4 sm:px-6 py-10 sm:py-12">
+    <div class="max-w-7xl mx-auto space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 reveal-up">
+        <div>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-white">Галерея экранов программы</h2>
+          <p class="text-xs sm:text-sm text-slate-400 mt-1">Нажмите на любую карточку, чтобы открыть её крупно.</p>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button data-gcat="all" class="gal-filter px-3 py-1.5 rounded-lg text-xs font-semibold border">Все</button>
+          <button data-gcat="system" class="gal-filter px-3 py-1.5 rounded-lg text-xs font-medium border">Система и чистка</button>
+          <button data-gcat="ui" class="gal-filter px-3 py-1.5 rounded-lg text-xs font-medium border">Оформление</button>
+          <button data-gcat="ai" class="gal-filter px-3 py-1.5 rounded-lg text-xs font-medium border">ИИ и голос</button>
+          <button data-gcat="widgets" class="gal-filter px-3 py-1.5 rounded-lg text-xs font-medium border">Виджеты</button>
+        </div>
+      </div>
+
+      <div id="screenshotGalleryGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+    </div>
+  </section>
+
+  <!-- 6. УМНЫЙ ПОДБОРЩИК + ПОЛЕЗНЫЙ СОФТ (ПАРТНЁРКИ) -->
+  <section id="software" class="px-4 sm:px-6 py-10 sm:py-12">
+    <div class="max-w-7xl mx-auto space-y-6">
+      <!-- Умный подборщик -->
+      <div class="mica-panel rounded-3xl p-5 sm:p-6 border border-emerald-400/20 reveal-up">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-4">
+          <div>
+            <div class="text-[11px] font-mono text-emerald-300 mb-1">УМНЫЙ ПОДБОРЩИК</div>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-white">Что хотите улучшить на компьютере?</h2>
+          </div>
+          <div id="advisorChips" class="flex flex-wrap gap-2"></div>
+        </div>
+        <div class="rounded-2xl bg-black/35 border border-white/[0.07] p-4 space-y-3">
+          <p id="advisorTipText" class="text-xs sm:text-sm text-slate-200 leading-relaxed"></p>
+          <div id="advisorPartnerCards" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        </div>
+      </div>
+
+      <!-- Каталог программ -->
+      <div class="space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <h2 class="text-2xl font-extrabold text-white">Рекомендуемый софт и сервисы</h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">Проверенные программы и полезные сервисы для пользователей Windows 11.</p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button data-cat="all" class="soft-filter px-3 py-1.5 rounded-lg text-xs font-semibold border">Все</button>
+            <button data-cat="ИИ / Нейросети" class="soft-filter px-3 py-1.5 rounded-lg text-xs font-medium border">ИИ / Нейросети</button>
+            <button data-cat="Безопасность" class="soft-filter px-3 py-1.5 rounded-lg text-xs font-medium border">Безопасность</button>
+            <button data-cat="Геймер" class="soft-filter px-3 py-1.5 rounded-lg text-xs font-medium border">Геймер</button>
+            <button data-cat="Монтажёр" class="soft-filter px-3 py-1.5 rounded-lg text-xs font-medium border">Монтажёр</button>
+            <button data-cat="Разработчик" class="soft-filter px-3 py-1.5 rounded-lg text-xs font-medium border">Разработчик</button>
+          </div>
+        </div>
+
+        <div id="softwareGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. ПОДДЕРЖАТЬ ПРОЕКТ И ФУТЕР -->
+  <section class="px-4 sm:px-6 pt-8 pb-6">
+    <div class="max-w-7xl mx-auto">
+      <div class="mica-panel rounded-3xl p-6 sm:p-8 border border-amber-400/25 flex flex-col md:flex-row items-center justify-between gap-6 reveal-up">
+        <div class="text-center md:text-left max-w-xl">
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 text-amber-300 text-xs font-semibold mb-3">☕ Поддержка проекта</div>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">Программа бесплатная и без рекламы</h2>
+          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed mb-5">
+            Если StereoTweaker ускорил ваш компьютер и сэкономил время — можете угостить разработчика кофе через CloudTips или заглянуть в наш Telegram-канал.
+          </p>
+          <div class="flex flex-wrap justify-center md:justify-start gap-2.5">
+            <a data-link="coffee" href="https://pay.cloudtips.ru/p/4d5ce92c" target="_blank" rel="noopener noreferrer"
+               onclick="trackCoffeeClick()"
+               class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition-colors">
+              <span>☕</span> Купить кофе
+            </a>
+            <a data-link="github" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11" target="_blank" rel="noopener noreferrer"
+               class="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 font-medium text-sm transition-colors">
+              GitHub
+            </a>
+            <a data-link="telegram" href="https://t.me/StereoTipLab" target="_blank" rel="noopener noreferrer"
+               class="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 font-medium text-sm transition-colors">
+              Telegram
+            </a>
+          </div>
+          <div id="extraContactBox" class="hidden mt-3 text-xs text-slate-400"></div>
+        </div>
+
+        <!-- QR-код CloudTips -->
+        <div class="shot-frame shot-glare w-40 sm:w-44 aspect-[3/4] shrink-0 border border-amber-400/35 bg-white p-1.5"
+             onclick="openSlotLightbox('qr_cloudtips', 'Поддержать StereoTipLab через CloudTips')">
+          <div class="mock-layer absolute inset-0" data-mock="qr_cloudtips"></div>
+          <img data-shot="qr_cloudtips" src="screenshots/cloudtips-qr.png" alt="QR CloudTips StereoTipLab"
+               onload="this.classList.remove('opacity-0')"
+               onerror="if(!this.dataset.f){this.dataset.f='1';this.src='screenshots/cloudtips-qr.png';}else{this.style.display='none';}"
+               class="absolute inset-0 w-full h-full object-cover rounded-xl opacity-0 transition-opacity duration-300 z-[2]" />
+        </div>
+      </div>
+
+      <footer class="mt-8 pt-5 border-t border-white/[0.07] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+        <div>© 2026 StereoTipLab — StereoTweaker Windows 11 (<span data-version>v1.2.0</span>)</div>
+        <div class="flex items-center gap-5">
+          <a data-link="github" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11" target="_blank" rel="noopener noreferrer" class="hover:text-slate-200 transition-colors">GitHub</a>
+          <a data-link="telegram" href="https://t.me/StereoTipLab" target="_blank" rel="noopener noreferrer" class="hover:text-slate-200 transition-colors">Telegram</a>
+          <a data-link="coffee" href="https://pay.cloudtips.ru/p/4d5ce92c" target="_blank" rel="noopener noreferrer" onclick="trackCoffeeClick()" class="hover:text-amber-300 transition-colors">CloudTips</a>
+        </div>
+      </footer>
+    </div>
+  </section>
+
+  <!-- НИЖНЯЯ БЕГУЩАЯ СТРОКА ПАРТНЁРОК + ПАНЕЛЬ ЗАДАЧ WINDOWS 11 -->
+  <div class="fixed bottom-0 inset-x-0 z-40 pointer-events-none flex flex-col items-center gap-2 pb-3 px-3">
+    <div class="w-full max-w-5xl marquee-wrapper pointer-events-auto bg-[#0d121c]/65 backdrop-blur-md border border-white/[0.08] rounded-full py-1.5 overflow-hidden">
+      <div id="partnerMarqueeTrack" class="marquee-track items-center gap-6 px-4"></div>
+    </div>
+
+    <div class="pointer-events-auto win11-taskbar rounded-2xl p-1.5 flex items-center gap-1.5 max-w-full">
+      <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.2.0/StereoSetup.exe" target="_blank" rel="noopener noreferrer"
+         onclick="trackDownload()"
+         class="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2 rounded-xl bg-[#60cdff] hover:bg-[#82d7ff] text-[#08101a] font-bold text-xs sm:text-sm transition-colors">
+        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span>Скачать</span>
+      </a>
+
+      <button onclick="openUpdateModal()"
+         class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-slate-100 font-medium text-xs sm:text-sm transition-colors">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+        <span>Обновить</span>
+      </button>
+
+      <a data-link="coffee" href="https://pay.cloudtips.ru/p/4d5ce92c" target="_blank" rel="noopener noreferrer"
+         onclick="trackCoffeeClick()"
+         class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 text-amber-200 font-medium text-xs sm:text-sm transition-colors">
+        <span>☕</span>
+        <span class="hidden sm:inline">Купить кофе</span>
+        <span class="sm:hidden">Кофе</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- ПЛАВАЮЩИЙ STEREO AGENT (ВЫРОВНЕН ПО КРАЯМ ЭКРАНА) -->
+  <div class="fixed right-3 sm:right-6 bottom-28 sm:bottom-28 z-50 flex flex-col items-end gap-2.5 max-w-[calc(100vw-1.5rem)]">
+    <!-- Подсказка в фоне -->
+    <div id="agentNudge" class="hidden mica-panel rounded-2xl p-3 max-w-[270px] border border-emerald-400/35 shadow-2xl">
+      <div class="flex items-start justify-between gap-2">
+        <p id="agentNudgeText" class="text-xs text-slate-200 leading-relaxed"></p>
+        <button onclick="hideAgentNudge()" class="text-slate-400 hover:text-white text-xs leading-none shrink-0">✕</button>
+      </div>
+      <button onclick="toggleAgentChat(true)" class="mt-2 w-full py-1.5 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 border border-emerald-400/35 text-emerald-200 text-[11px] font-semibold transition-colors">
+        Открыть помощника
+      </button>
+    </div>
+
+    <!-- Окно чата -->
+    <div id="agentChatWindow" class="hidden mica-panel rounded-3xl border border-emerald-400/35 shadow-2xl overflow-hidden flex flex-col w-[min(350px,calc(100vw-1.5rem))] max-h-[min(480px,calc(100vh-9rem))]">
+      <!-- Шапка чата -->
+      <div class="px-4 py-3 bg-black/40 border-b border-white/[0.08] flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-7 h-7 rounded-full agent-orb shrink-0"></div>
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-white truncate">Stereo Agent</div>
+            <div class="text-[10px] text-emerald-300">Помощник в фоне • онлайн</div>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="clearAgentChat()" title="Очистить" class="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[10px] text-slate-300">Сброс</button>
+          <button onclick="toggleAgentChat(false)" class="w-7 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-slate-300 text-xs">✕</button>
+        </div>
+      </div>
+
+      <!-- Сообщения -->
+      <div id="agentMessages" class="flex-1 overflow-y-auto p-3.5 space-y-2.5 text-xs"></div>
+
+      <!-- Быстрые кнопки 2x2 (чётко умещаются внутри окна) -->
+      <div class="px-3 py-2 border-t border-white/[0.06] bg-black/25 grid grid-cols-2 gap-1.5">
+        <button onclick="sendAgentPrompt('Как ускорить Windows 11 и почистить память?')" class="px-2 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] text-slate-200 truncate text-left">⚡ Ускорить ПК</button>
+        <button onclick="sendAgentPrompt('Какие ИИ сервисы без VPN советуешь?')" class="px-2 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] text-slate-200 truncate text-left">🤖 ИИ без VPN</button>
+        <button onclick="sendAgentPrompt('Какую защиту и антивирус выбрать?')" class="px-2 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] text-slate-200 truncate text-left">🛡 Защита ПК</button>
+        <button onclick="sendAgentPrompt('Как повысить FPS в играх?')" class="px-2 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] text-slate-200 truncate text-left">🎮 Игры / FPS</button>
+      </div>
+
+      <!-- Ввод сообщения -->
+      <form onsubmit="handleAgentSubmit(event)" class="p-2.5 bg-black/45 border-t border-white/[0.08] flex items-center gap-1.5">
+        <input id="agentInput" type="text" placeholder="Спросите про Windows 11..."
+               class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400" />
+        <button type="submit" class="px-3 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs shrink-0">Отпр.</button>
+        <button type="button" onclick="searchAgentGoogle()" title="Найти в Google" class="px-2.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] text-slate-200 text-xs font-semibold shrink-0">G</button>
+      </form>
+    </div>
+
+    <!-- Кнопка 3D-шара -->
+    <button onclick="toggleAgentChat()" aria-label="Открыть Stereo Agent"
+            class="relative w-14 h-14 rounded-full flex items-center justify-center group focus:outline-none">
+      <span class="absolute inset-0 rounded-full agent-orbit pointer-events-none"></span>
+      <span class="w-11 h-11 rounded-full agent-orb flex items-center justify-center text-slate-950 font-black text-sm">AI</span>
+      <span id="agentUnreadDot" class="absolute top-1 right-1 w-3 h-3 rounded-full bg-amber-400 border-2 border-[#070a10]"></span>
+    </button>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: УВЕЛИЧЕНИЕ СКРИНШОТА -->
+  <div id="screenshotLightbox" onclick="if(event.target===this) closeLightbox()" style="overscroll-behavior:contain" class="fixed inset-0 z-[70] hidden items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+    <div class="relative max-w-5xl w-full mica-panel rounded-2xl p-3 sm:p-4 border border-white/15">
+      <div class="flex items-center justify-between gap-3 mb-2.5 px-1">
+        <span id="lightboxCaption" class="text-xs sm:text-sm font-semibold text-white truncate"></span>
+        <button onclick="closeLightbox()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white shrink-0">✕ Закрыть</button>
+      </div>
+      <div id="lightboxStage" class="relative w-full aspect-[16/10] max-h-[78vh] rounded-xl overflow-hidden bg-[#070a10] border border-white/10 flex items-center justify-center">
+        <div id="lightboxMock" class="absolute inset-0"></div>
+        <img id="lightboxImg" src="" alt="" class="relative z-[2] max-w-full max-h-full object-contain hidden" />
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: ОБНОВЛЕНИЕ -->
+  <div id="updateModal" onclick="if(event.target===this) closeUpdateModal()" style="overscroll-behavior:contain" class="fixed inset-0 z-[70] hidden items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+    <div class="mica-panel rounded-3xl p-6 max-w-md w-full border border-white/15 relative">
+      <button onclick="closeUpdateModal()" class="absolute top-4 right-4 w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-slate-200">✕</button>
+      <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-400/15 text-emerald-300 font-mono text-[11px] mb-3">● Версия <span data-version>v1.2.0</span></div>
+      <h3 class="font-bold text-xl text-white mb-2">Что нового в этой версии</h3>
+      <p class="text-xs sm:text-sm text-slate-300 mb-4">Свежие версии программы всегда выходят бесплатно на GitHub.</p>
+      <div class="rounded-xl bg-black/40 border border-white/[0.06] p-3.5 space-y-1.5 text-xs text-slate-200 mb-5">
+        <div>• Плавающий ИИ-помощник Stereo Agent без VPN</div>
+        <div>• Переводчик выделенного текста А↔Я поверх окон</div>
+        <div>• Автономный агент Hermes Agent (Nous Research, MIT) в 1 клик</div>
+        <div>• Готовые наборы Liquid Glass и быстрая очистка ОЗУ</div>
+      </div>
+      <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.2.0/StereoSetup.exe" target="_blank" rel="noopener noreferrer"
+         onclick="trackDownload()"
+         class="w-full inline-flex items-center justify-center py-3 rounded-xl bg-[#60cdff] hover:bg-[#82d7ff] text-[#08101a] font-bold text-sm transition-colors">
+        Скачать последнюю версию
+      </a>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toastBox" class="fixed top-16 right-4 z-[80] hidden px-4 py-2.5 rounded-xl mica-panel border border-sky-400/40 text-xs text-sky-200 shadow-2xl"></div>
+
+  <script>
+    // =========================================================================
+    // 1. БАЗОВЫЕ ДАННЫЕ + ЛОКАЛЬНАЯ И ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ
+    // =========================================================================
+    const LOCAL_CFG_KEY = 'stereotweaker_admin_cfg_v2';
+    const LOCAL_MEDIA_KEY = 'stereotweaker_admin_media_v2';
+    const LOCAL_EVENTS_KEY = 'stereotweaker_events_v2';
+
+    let db = null;
+    let currentUser = null;
+    let cloudAddDoc = null;
+    let cloudCollection = null;
+
+    let baseDownloads = 1482;
+    let realDownloadsCount = 0;
+    let mediaMap = {};
+
+    const DIRECT_EXE_URL = 'https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.2.0/StereoSetup.exe';
+    const OLD_RELEASES_URL = 'https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases';
+
+    let siteLinks = {
+      download: DIRECT_EXE_URL,
+      github: 'https://github.com/minimallbass-sudo/StereoTweakerWIN11',
+      telegram: 'https://t.me/StereoTipLab',
+      coffee: 'https://pay.cloudtips.ru/p/4d5ce92c',
+      version: 'v1.2.0',
+      extraContact: ''
+    };
+
+    let softwareList = [
+      { id: 'studyai', name: 'Study AI', cat: 'ИИ / Нейросети', badge: 'Хит', desc: 'Удобный доступ к популярным нейросетям без VPN.', url: 'https://t.me/StereoTipLab', img: '', marquee: true },
+      { id: 'pro32', name: 'PRO32 Security', cat: 'Безопасность', badge: 'Защита', desc: 'Лёгкий антивирус, который не тормозит Windows 11.', url: 'https://pro32.com/', img: '', marquee: true },
+      { id: 'steam', name: 'Steam', cat: 'Геймер', badge: 'Бесплатно', desc: 'Главный магазин и библиотека игр для ПК.', url: 'https://store.steampowered.com/', img: '', marquee: true },
+      { id: 'discord', name: 'Discord', cat: 'Геймер', badge: 'Общение', desc: 'Голосовая связь с друзьями и трансляции экрана.', url: 'https://discord.com/', img: '', marquee: true },
+      { id: 'obs', name: 'OBS Studio', cat: 'Монтажёр', badge: 'Топ', desc: 'Бесплатная запись экрана и стримы без потери качества.', url: 'https://obsproject.com/', img: '', marquee: true },
+      { id: 'davinci', name: 'DaVinci Resolve', cat: 'Монтажёр', badge: 'Профи', desc: 'Мощный и бесплатный редактор для монтажа видео.', url: 'https://www.blackmagicdesign.com/products/davinciresolve', img: '', marquee: true },
+      { id: 'vscode', name: 'VS Code', cat: 'Разработчик', badge: 'Работа', desc: 'Быстрый и удобный редактор кода и текстов.', url: 'https://code.visualstudio.com/', img: '', marquee: true },
+      { id: 'lmstudio', name: 'LM Studio', cat: 'ИИ / Нейросети', badge: 'Локально', desc: 'Запуск нейросетей прямо на вашем компьютере.', url: 'https://lmstudio.ai/', img: '', marquee: true },
+      { id: 'ollama', name: 'Ollama', cat: 'ИИ / Нейросети', badge: 'Офлайн', desc: 'Простой запуск локальных ИИ-моделей без интернета.', url: 'https://ollama.com/', img: '', marquee: true },
+      { id: 'bitwarden', name: 'Bitwarden', cat: 'Безопасность', badge: 'Пароли', desc: 'Надёжное хранение всех паролей в одном месте.', url: 'https://bitwarden.com/', img: '', marquee: true },
+      { id: 'everything', name: 'Everything', cat: 'Разработчик', badge: 'Удобно', desc: 'Находит любой файл на компьютере за доли секунды.', url: 'https://www.voidtools.com/', img: '', marquee: true },
+      { id: 'afterburner', name: 'MSI Afterburner', cat: 'Геймер', badge: 'Игры', desc: 'Показывает FPS и температуру видеокарты прямо в игре.', url: 'https://www.msi.com/Landing/afterburner', img: '', marquee: true }
+    ];
+
+    let advisorScenarios = [
+      { id: 'ai', label: '🤖 ИИ без VPN', tip: 'Включите Stereo Agent (Alt+Space) и голосовой ввод StereoTalk. А если нужны дополнительные облачные нейросети — попробуйте эти сервисы:', partnerIds: ['studyai', 'lmstudio'] },
+      { id: 'security', label: '🛡 Защита ПК', tip: 'Отключите лишний сбор данных во вкладке «Службы» — там отмечено, что безопасно. Для защиты от вирусов и хранения паролей советуем:', partnerIds: ['pro32', 'bitwarden'] },
+      { id: 'gaming', label: '🎮 Игры без лагов', tip: 'Включите режим «Геймер» в разделе «Программы Win 11» и очистите кэш через Stereo Clean. Для контроля температур и игр пригодятся:', partnerIds: ['afterburner', 'steam'] },
+      { id: 'creator', label: '🎬 Работа и монтаж', tip: 'Освободите память через Stereo Clean и настройте автозапуск под рабочие программы. Из проверенных программ рекомендуем:', partnerIds: ['davinci', 'vscode'] }
+    ];
+
+    function formatNum(n) {
+      return Math.max(0, Math.floor(n || 0)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    }
+
+    function showToast(msg) {
+      const box = document.getElementById('toastBox');
+      if (!box) return;
+      box.textContent = msg;
+      box.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => box.classList.add('hidden'), 2600);
+    }
+
+    function getAutoIconUrl(url, customImg) {
+      if (customImg && customImg.trim()) return customImg.trim();
+      try {
+        const host = new URL(url).hostname;
+        return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`;
+      } catch {
+        return 'https://placehold.co/64x64/141923/60cdff?text=APP';
+      }
+    }
+
+    // =========================================================================
+    // 2. ВСТРОЕННЫЕ ЖИВЫЕ МАКЕТЫ ЭКРАНОВ STEREOTWEAKER (ПОКА НЕ ЗАГРУЖЕНЫ ФОТО)
+    // =========================================================================
+    const ACCENT_NAV_STYLES = {
+      sky: 'bg-sky-400/20 text-sky-300 font-semibold border border-sky-400/35',
+      emerald: 'bg-emerald-400/20 text-emerald-300 font-semibold border border-emerald-400/35',
+      purple: 'bg-purple-400/20 text-purple-300 font-semibold border border-purple-400/35',
+      amber: 'bg-amber-400/20 text-amber-300 font-semibold border border-amber-400/35'
+    };
+
+    function buildAppWindow(activeNav, title, accent, bodyHtml) {
+      const activeCls = ACCENT_NAV_STYLES[accent] || ACCENT_NAV_STYLES.sky;
+      return `
+        <div class="w-full h-full bg-[#090d14] text-[10px] sm:text-[11px] flex flex-col select-none overflow-hidden">
+          <div class="px-3 py-1.5 bg-[#0f1520] border-b border-white/10 flex items-center justify-between">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span>
+              <span class="font-semibold text-slate-200 truncate">StereoTweaker Win11 — ${title}</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="px-1.5 py-0.5 rounded bg-sky-400/15 text-[8px] font-mono text-sky-300">Win 11 26H2</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-400/15 text-[8px] font-mono text-emerald-300">А↔Я ВКЛ</span>
+            </div>
+          </div>
+          <div class="flex-1 flex min-h-0">
+            <div class="w-[24%] bg-[#0c111a] border-r border-white/[0.07] p-2 flex flex-col gap-1">
+              ${['Персонализация', 'Система', 'Программы Win', 'ИИ и голос'].map(item => `
+                <div class="px-2 py-1 rounded-md truncate ${item === activeNav ? activeCls : 'text-slate-400'}">${item}</div>
+              `).join('')}
+              <div class="mt-auto space-y-1">
+                <div class="px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-300 text-[8px] text-center">☕ Купить кофе</div>
+                <div class="px-1.5 py-0.5 rounded bg-emerald-400/15 text-emerald-300 text-[8px] text-center">● Админ</div>
+              </div>
+            </div>
+            <div class="flex-1 p-2.5 overflow-hidden flex flex-col gap-2">${bodyHtml}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function getMockupHtml(slotId) {
+      switch (slotId) {
+        case 'shot_apps':
+          return buildAppWindow('Программы Win', 'Программы Win 11', 'sky', `
+            <div class="flex items-center justify-between bg-white/[0.04] rounded-lg px-2.5 py-1.5 border border-white/10">
+              <span class="text-slate-300">Профиль: <b class="text-sky-300">🎮 Геймер</b></span>
+              <span class="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-bold text-[9px]">Применить</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5 flex-1">
+              ${[
+                ['Microsoft Store', 'Вкл.', true], ['OneDrive', 'Удал.', false], ['Copilot AI', 'Удал.', false],
+                ['Терминал', 'Вкл.', true], ['Xbox Game Bar', 'Вкл.', true], ['Clipchamp', 'Удал.', false]
+              ].map(([n, st, on]) => `
+                <div class="rounded-lg p-2 bg-white/[0.03] border ${on ? 'border-emerald-400/30' : 'border-white/[0.06]'} flex flex-col justify-between">
+                  <div class="font-semibold text-white truncate text-[9px]">${n}</div>
+                  <div class="${on ? 'text-emerald-300' : 'text-slate-500'} text-[8px]">${on ? '✓ ' + st : '☐ ' + st}</div>
+                </div>
+              `).join('')}
+            </div>
+          `);
+
+        case 'shot_clean':
+          return buildAppWindow('Система', 'Stereo Clean — Очистка и ОЗУ', 'emerald', `
+            <div class="space-y-1">
+              <div class="flex justify-between text-[9px] text-slate-300"><span>Оперативная память: 38% занято</span><span class="text-emerald-300">Свободно 19.7 ГБ</span></div>
+              <div class="h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full w-[38%] bg-gradient-to-r from-sky-400 to-emerald-400"></div></div>
+            </div>
+            <div class="flex-1 flex items-center justify-center relative">
+              <div class="w-24 h-24 rounded-full bg-gradient-to-br from-sky-400/30 to-emerald-400/20 border-2 border-sky-400/70 flex flex-col items-center justify-center shadow-[0_0_28px_rgba(56,189,248,0.35)]">
+                <div class="text-[8px] text-sky-200 font-mono">STEREO CLEAN</div>
+                <div class="text-xs font-extrabold text-white">Очистить</div>
+                <div class="text-[8px] text-emerald-300">3.58 ГБ</div>
+              </div>
+              <span class="absolute top-1 left-2 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/35 text-[8px] text-rose-200">Кэш браузеров</span>
+              <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-[8px] text-amber-200">Корзина</span>
+              <span class="absolute bottom-1 left-3 px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/35 text-[8px] text-sky-200">Шейдеры NVIDIA</span>
+              <span class="absolute bottom-1 right-3 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-[8px] text-emerald-200">Временные файлы</span>
+            </div>
+          `);
+
+        case 'shot_agent':
+          return buildAppWindow('ИИ и голос', 'Stereo Agent (Без VPN)', 'emerald', `
+            <div class="flex items-center justify-between px-2 py-1 rounded-lg bg-emerald-400/10 border border-emerald-400/30 text-[9px] text-emerald-300">
+              <span>● Бесплатный API из коробки + локальные модели</span>
+            </div>
+            <div class="flex gap-1.5 flex-wrap">
+              <span class="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-bold text-[9px]">Анализ системы</span>
+              <span class="px-2 py-0.5 rounded bg-white/10 text-slate-200 text-[9px]">Перевод А↔Я</span>
+              <span class="px-2 py-0.5 rounded bg-emerald-400/20 text-emerald-200 text-[9px]">Живое общение</span>
+            </div>
+            <div class="flex-1 rounded-xl bg-black/45 border border-white/10 p-2.5 flex items-center gap-3">
+              <div class="w-11 h-11 rounded-full agent-orb shrink-0"></div>
+              <div class="space-y-1 text-[9px] text-slate-300">
+                <div class="font-bold text-white">Плавающий 3D-виджет поверх всех окон</div>
+                <div>Перетащите на любое окно или нажмите <b class="text-emerald-300">Alt + Space</b>.</div>
+              </div>
+            </div>
+          `);
+
+        case 'shot_mod':
+          return buildAppWindow('Персонализация', 'Stereo Mod — Liquid Glass', 'purple', `
+            <div class="flex items-center justify-between bg-purple-400/10 border border-purple-400/30 rounded-lg px-2.5 py-1">
+              <span class="text-purple-200 font-semibold text-[9px]">💎 Набор: Liquid Glass (вся система)</span>
+              <span class="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-bold text-[8px]">Включить</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 flex-1">
+              <div class="rounded-lg bg-black/40 border border-white/10 p-2 space-y-1">
+                <div class="text-emerald-300 text-[9px]">● Taskbar Glass — Активен</div>
+                <div class="text-emerald-300 text-[9px]">● Start Menu Blur — Активен</div>
+                <div class="text-emerald-300 text-[9px]">● Volume Wheel — Активен</div>
+                <div class="text-slate-400 text-[9px]">○ Taskbar Clock — Выкл</div>
+              </div>
+              <div class="rounded-lg bg-gradient-to-br from-sky-500/20 to-purple-500/20 border border-white/15 p-2 flex flex-col justify-end items-center">
+                <div class="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/25 flex gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-sm bg-sky-400"></span>
+                  <span class="w-2.5 h-2.5 rounded-sm bg-emerald-400"></span>
+                  <span class="w-2.5 h-2.5 rounded-sm bg-amber-400"></span>
+                  <span class="w-2.5 h-2.5 rounded-sm bg-purple-400"></span>
+                </div>
+              </div>
+            </div>
+          `);
+
+        case 'shot_settings':
+          return buildAppWindow('Персонализация', 'Настройки системы Windows 11', 'sky', `
+            <div class="space-y-1.5">
+              ${[
+                ['Длинные пути Win32 (до 32 767 символов)', true],
+                ['Убрать «— ярлык» у новых ярлыков', true],
+                ['Гибернация и быстрый запуск (экономит 8 ГБ)', false],
+                ['Виджеты и новости на панели задач', false]
+              ].map(([t, on]) => `
+                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08]">
+                  <span class="text-slate-200 truncate text-[9px]">${t}</span>
+                  <div class="w-7 h-4 rounded-full ${on ? 'bg-sky-400' : 'bg-white/15'} p-0.5 flex ${on ? 'justify-end' : 'justify-start'} shrink-0">
+                    <div class="w-3 h-3 rounded-full bg-white"></div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `);
+
+        case 'shot_context':
+          return buildAppWindow('Персонализация', 'Stereo Context — Меню ПКМ', 'sky', `
+            <div class="flex items-center justify-between text-[9px]">
+              <span class="text-slate-300">Песочница правой кнопки мыши</span>
+              <span class="px-2 py-0.5 rounded bg-sky-400/20 text-sky-300 border border-sky-400/35">Классическое меню</span>
+            </div>
+            <div class="flex-1 flex items-center justify-center">
+              <div class="w-44 rounded-xl bg-[#181e2b] border border-white/15 p-2 space-y-1 shadow-xl">
+                <div class="px-2 py-1 rounded bg-white/10 text-white text-[9px]">📂 Открыть в Терминале</div>
+                <div class="px-2 py-1 rounded text-slate-300 text-[9px]">📋 Копировать путь</div>
+                <div class="px-2 py-1 rounded text-slate-300 text-[9px]">🔄 Обновить (F5)</div>
+                <div class="px-2 py-1 rounded text-sky-300 text-[9px]">⚙ Свойства</div>
+              </div>
+            </div>
+          `);
+
+        case 'shot_manager':
+          return buildAppWindow('Система', 'Stereo Диспетчер', 'amber', `
+            <div class="grid grid-cols-3 gap-1.5">
+              <div class="p-2 rounded-lg bg-sky-400/10 border border-sky-400/25"><div class="text-[8px] text-slate-400">CPU</div><div class="text-sm font-bold text-sky-300 font-mono">8%</div></div>
+              <div class="p-2 rounded-lg bg-emerald-400/10 border border-emerald-400/25"><div class="text-[8px] text-slate-400">RAM</div><div class="text-sm font-bold text-emerald-300 font-mono">38%</div></div>
+              <div class="p-2 rounded-lg bg-amber-400/10 border border-amber-400/25"><div class="text-[8px] text-slate-400">VRAM</div><div class="text-sm font-bold text-amber-300 font-mono">4%</div></div>
+            </div>
+            <div class="flex-1 rounded-lg bg-black/40 border border-white/10 p-2 space-y-1 font-mono text-[8px]">
+              <div class="flex justify-between text-emerald-300"><span>explorer.exe</span><span>Безопасен • 48 МБ</span></div>
+              <div class="flex justify-between text-emerald-300"><span>dwm.exe</span><span>Системный • 62 МБ</span></div>
+              <div class="flex justify-between text-sky-300"><span>StereoTweaker.exe</span><span>Активен • 24 МБ</span></div>
+            </div>
+          `);
+
+        case 'shot_services':
+          return buildAppWindow('Система', 'Службы Windows 11 (Анти-шпион)', 'emerald', `
+            <div class="text-[9px] text-slate-300 flex justify-between"><span>Отключение шпионских сервисов</span><span class="text-emerald-300">С откатом</span></div>
+            <div class="space-y-1 flex-1 font-mono text-[8px]">
+              <div class="flex justify-between px-2 py-1 rounded bg-white/[0.04]"><span>Телеметрия и диагностика</span><span class="text-emerald-300">Безопасно • Выкл</span></div>
+              <div class="flex justify-between px-2 py-1 rounded bg-white/[0.04]"><span>Служба геолокации</span><span class="text-emerald-300">Безопасно • Выкл</span></div>
+              <div class="flex justify-between px-2 py-1 rounded bg-white/[0.04]"><span>SysMain (Superfetch)</span><span class="text-emerald-300">Для SSD • Выкл</span></div>
+              <div class="flex justify-between px-2 py-1 rounded bg-white/[0.04]"><span>Windows Search</span><span class="text-amber-300">По задачам</span></div>
+            </div>
+          `);
+
+        case 'shot_startup':
+          return buildAppWindow('Система', 'Автозапуск по таймеру', 'amber', `
+            <div class="flex items-center justify-between bg-amber-400/10 border border-amber-400/30 rounded-lg px-2 py-1 text-[9px]">
+              <span class="text-amber-200 font-semibold">⏱ Профиль: Режим ИИ / Игры</span>
+              <span class="text-slate-300">Возврат через 3 ч</span>
+            </div>
+            <div class="space-y-1 flex-1 text-[8px]">
+              <div class="flex justify-between px-2 py-1 rounded bg-white/[0.04]"><span class="text-white">StereoTweaker</span><span class="text-emerald-300">Вкл</span></div>
+              <div class="flex justify-between px-2 py-1 rounded bg-white/[0.04]"><span class="text-slate-400">YandexDisk2 / Облака</span><span class="text-amber-300">Пауза 3ч</span></div>
+              <div class="flex justify-between px-2 py-1 rounded bg-white/[0.04]"><span class="text-slate-400">Edge AutoLaunch</span><span class="text-rose-300">Откл</span></div>
+            </div>
+          `);
+
+        case 'shot_talk':
+          return buildAppWindow('ИИ и голос', 'StereoTalk — Голосовой ввод', 'emerald', `
+            <div class="flex-1 flex flex-col items-center justify-center gap-2">
+              <div class="w-12 h-12 rounded-full bg-emerald-400/20 border-2 border-emerald-400 flex items-center justify-center text-lg">🎙</div>
+              <div class="flex items-end gap-1 h-5">
+                ${[35, 70, 100, 55, 85, 45, 95, 60, 40].map(h => `<span class="w-1.5 rounded-full bg-emerald-400" style="height:${h}%"></span>`).join('')}
+              </div>
+              <div class="text-[9px] text-slate-300">GigaAM v3 • Офлайн без интернета • Ctrl + Space</div>
+            </div>
+          `);
+
+        case 'qr_cloudtips':
+          return `
+            <div class="w-full h-full bg-white rounded-xl p-3 flex flex-col items-center justify-center text-slate-900 text-center">
+              <div class="text-[11px] font-extrabold text-sky-600 mb-1">CloudTips</div>
+              <div class="text-[10px] font-bold mb-2">Чаевые картой</div>
+              <div class="w-24 h-24 rounded-lg border-4 border-slate-900 p-1.5 grid grid-cols-5 grid-rows-5 gap-0.5 mb-2">
+                ${[1,1,0,1,1, 1,0,1,0,1, 0,1,1,1,0, 1,0,1,0,1, 1,1,0,1,1].map(b => `<span class="${b ? 'bg-slate-900' : 'bg-transparent'} rounded-[1px]"></span>`).join('')}
+              </div>
+              <div class="text-[11px] font-bold">StereoTipLab</div>
+            </div>
+          `;
+
+        default:
+          return buildAppWindow('Система', 'StereoTweaker Windows 11', 'sky', `
+            <div class="flex-1 flex flex-col items-center justify-center text-center gap-1.5">
+              <div class="w-10 h-10 rounded-xl bg-sky-400/15 border border-sky-400/35 flex items-center justify-center text-sky-300 font-bold">S</div>
+              <div class="text-xs font-bold text-white">Интерфейс StereoTweaker</div>
+              <div class="text-[9px] text-slate-400">Загрузите свой скриншот в admin.html</div>
+            </div>
+          `);
+      }
+    }
+
+    function hydrateAllMockups() {
+      document.querySelectorAll('.mock-layer[data-mock]').forEach(el => {
+        el.innerHTML = getMockupHtml(el.getAttribute('data-mock'));
+      });
+    }
+
+    // =========================================================================
+    // 3. ПРИМЕНЕНИЕ НАСТРОЕК, ССЫЛОК, ОБОЕВ И СЧЁТЧИКОВ
+    // =========================================================================
+    function updatePublicDownloadCounter() {
+      const el = document.getElementById('publicDownloadCounter');
+      if (el) el.textContent = formatNum(baseDownloads + realDownloadsCount);
+    }
+
+    function applyLinksAndContacts() {
+      document.querySelectorAll('[data-link]').forEach(el => {
+        const key = el.getAttribute('data-link');
+        if (siteLinks[key]) el.setAttribute('href', siteLinks[key]);
+      });
+      document.querySelectorAll('[data-version]').forEach(el => {
+        el.textContent = siteLinks.version || 'v1.2.0';
+      });
+      const extraBox = document.getElementById('extraContactBox');
+      if (extraBox) {
+        if (siteLinks.extraContact) {
+          extraBox.textContent = 'Связь: ' + siteLinks.extraContact;
+          extraBox.classList.remove('hidden');
+        } else {
+          extraBox.classList.add('hidden');
+        }
+      }
+    }
+
+    function applyWallpaperAndMedia() {
+      const bgImg = document.getElementById('bgWallpaperImg');
+      if (bgImg && mediaMap['bg_wallpaper']) {
+        bgImg.style.display = 'block';
+        bgImg.src = mediaMap['bg_wallpaper'];
+        bgImg.classList.add('loaded');
+      }
+      document.querySelectorAll('[data-shot]').forEach(img => {
+        const slotId = img.getAttribute('data-shot');
+        if (mediaMap[slotId]) {
+          img.style.display = 'block';
+          img.src = mediaMap[slotId];
+          img.classList.remove('opacity-0');
+        }
+      });
+      setHeroSlide(currentHeroSlide, true);
+      renderGallery(currentGalleryCat);
+    }
+
+    function applyConfigObject(data) {
+      if (!data) return;
+      if (data.links) {
+        siteLinks = { ...siteLinks, ...data.links };
+        if (siteLinks.download === OLD_RELEASES_URL) siteLinks.download = DIRECT_EXE_URL;
+      }
+      if (Array.isArray(data.softwareList) && data.softwareList.length) softwareList = data.softwareList;
+      if (Array.isArray(data.advisorScenarios) && data.advisorScenarios.length) advisorScenarios = data.advisorScenarios;
+
+      applyLinksAndContacts();
+      updatePublicDownloadCounter();
+      renderSoftware(currentSoftCat);
+      renderPartnerMarquee();
+      renderAdvisor(currentAdvisorId);
+    }
+
+    function saveLocalEvent(ev) {
+      try {
+        const list = JSON.parse(localStorage.getItem(LOCAL_EVENTS_KEY) || '[]');
+        list.unshift(ev);
+        localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify(list.slice(0, 300)));
+      } catch {}
+    }
+
+    async function logGlobalEvent(type, label, partnerId = '') {
+      const ev = {
+        type,
+        label,
+        partnerId,
+        createdAt: Date.now(),
+        time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+      };
+      saveLocalEvent(ev);
+
+      if (db && currentUser && cloudAddDoc && cloudCollection) {
+        try {
+          const appId = typeof __app_id !== 'undefined' ? __app_id : 'stereotweaker-win11';
+          await cloudAddDoc(cloudCollection(db, 'artifacts', appId, 'public', 'data', 'site_events'), ev);
+        } catch (err) {
+          console.error('Event log error:', err);
+        }
+      }
+    }
+
+    function trackDownload() {
+      realDownloadsCount++;
+      updatePublicDownloadCounter();
+      showToast(`Скачивание StereoSetup.exe (${siteLinks.version || 'v1.2.0'}) началось...`);
+      logGlobalEvent('download', 'Скачивание StereoSetup.exe');
+    }
+
+    function trackPartnerClick(id, name) {
+      logGlobalEvent('partner', name || id, id);
+    }
+
+    function trackCoffeeClick() {
+      logGlobalEvent('coffee', 'Купить кофе (CloudTips)');
+    }
+
+    // =========================================================================
+    // 4. ПОЛЕЗНЫЙ СОФТ, БЕГУЩАЯ СТРОКА И ПОДБОРЩИК
+    // =========================================================================
+    let currentSoftCat = 'all';
+    let currentAdvisorId = 'ai';
+    let currentGalleryCat = 'all';
+
+    function renderSoftware(cat = currentSoftCat) {
+      currentSoftCat = cat;
+      document.querySelectorAll('.soft-filter').forEach(btn => {
+        btn.className = btn.dataset.cat === cat
+          ? 'soft-filter px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border bg-[#60cdff]/15 border-[#60cdff]/45 text-[#60cdff]'
+          : 'soft-filter px-3 py-1.5 rounded-lg text-xs font-medium transition-all border bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-white';
+      });
+
+      const items = cat === 'all' ? softwareList : softwareList.filter(s => s.cat === cat);
+      const grid = document.getElementById('softwareGrid');
+      if (!grid) return;
+
+      grid.innerHTML = items.map(s => {
+        const iconSrc = getAutoIconUrl(s.url, s.img);
+        const safeName = s.name.replace(/'/g, "\\'");
+        return `
+          <a href="${s.url}" target="_blank" rel="noopener noreferrer"
+             onclick="trackPartnerClick('${s.id}', '${safeName}')"
+             class="mica-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 group">
+            <div>
+              <div class="flex items-start justify-between gap-2 mb-3">
+                <img src="${iconSrc}" alt="${s.name}"
+                     onerror="this.src='https://placehold.co/64x64/141923/60cdff?text=${encodeURIComponent(s.name.slice(0,2).toUpperCase())}'"
+                     class="w-10 h-10 rounded-xl object-cover bg-white/[0.06] border border-white/10 p-1" />
+                ${s.badge ? `<span class="px-2 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-medium text-sky-300">${s.badge}</span>` : ''}
+              </div>
+              <h3 class="font-semibold text-white text-sm mb-1 group-hover:text-[#60cdff] transition-colors">${s.name}</h3>
+              <p class="text-xs text-slate-300 leading-relaxed">${s.desc}</p>
+            </div>
+            <div class="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[11px] text-slate-400 group-hover:text-white transition-colors">
+              <span>${s.cat}</span>
+              <span>Перейти ↗</span>
+            </div>
+          </a>
+        `;
+      }).join('');
+    }
+
+    function renderPartnerMarquee() {
+      const track = document.getElementById('partnerMarqueeTrack');
+      if (!track) return;
+      const visibleItems = softwareList.filter(s => s.marquee !== false);
+      const buildItems = () => visibleItems.map(s => {
+        const iconSrc = getAutoIconUrl(s.url, s.img);
+        const safeName = s.name.replace(/'/g, "\\'");
+        return `
+          <a href="${s.url}" target="_blank" rel="noopener noreferrer"
+             onclick="trackPartnerClick('${s.id}', '${safeName}')"
+             class="inline-flex items-center gap-2 text-xs text-slate-300/85 hover:text-white transition-colors shrink-0">
+            <img src="${iconSrc}" alt="${s.name}"
+                 onerror="this.src='https://placehold.co/32x32/141923/60cdff?text=${encodeURIComponent(s.name.slice(0,1))}'"
+                 class="w-4 h-4 rounded object-cover opacity-90" />
+            <span class="font-medium">${s.name}</span>
+            ${s.badge ? `<span class="text-[10px] text-sky-400/80 font-mono">• ${s.badge}</span>` : ''}
+          </a>
+        `;
+      }).join('<span class="text-white/15 select-none">•</span>');
+
+      track.innerHTML = buildItems() + '<span class="text-white/15 select-none">•</span>' + buildItems();
+    }
+
+    function renderAdvisor(scenarioId = currentAdvisorId) {
+      currentAdvisorId = scenarioId;
+      const chipsEl = document.getElementById('advisorChips');
+      const tipEl = document.getElementById('advisorTipText');
+      const cardsEl = document.getElementById('advisorPartnerCards');
+      if (!chipsEl || !tipEl || !cardsEl) return;
+
+      chipsEl.innerHTML = advisorScenarios.map(sc => {
+        const active = sc.id === scenarioId;
+        return `
+          <button onclick="renderAdvisor('${sc.id}')"
+            class="px-3.5 py-2 rounded-xl text-xs font-medium transition-all border ${
+              active
+                ? 'bg-emerald-400/15 border-emerald-400/45 text-emerald-200'
+                : 'bg-white/[0.04] border-white/[0.08] text-slate-300 hover:text-white hover:bg-white/[0.08]'
+            }">${sc.label}</button>
+        `;
+      }).join('');
+
+      const activeSc = advisorScenarios.find(s => s.id === scenarioId) || advisorScenarios[0];
+      tipEl.textContent = activeSc.tip;
+
+      const matched = (activeSc.partnerIds || []).map(pid => softwareList.find(s => s.id === pid)).filter(Boolean);
+      const finalCards = matched.length ? matched : softwareList.slice(0, 2);
+
+      cardsEl.innerHTML = finalCards.map(s => {
+        const iconSrc = getAutoIconUrl(s.url, s.img);
+        const safeName = s.name.replace(/'/g, "\\'");
+        return `
+          <a href="${s.url}" target="_blank" rel="noopener noreferrer"
+             onclick="trackPartnerClick('${s.id}', '${safeName}')"
+             class="flex items-center gap-3 p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] hover:border-emerald-400/40 transition-all group">
+            <img src="${iconSrc}" alt="${s.name}" onerror="this.src='https://placehold.co/48x48/141923/34d399?text=AI'"
+                 class="w-9 h-9 rounded-lg object-cover bg-white/5 border border-white/10 shrink-0" />
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-semibold text-white group-hover:text-emerald-300 truncate">${s.name}</div>
+              <div class="text-[11px] text-slate-400 truncate">${s.desc}</div>
+            </div>
+            <span class="text-xs text-emerald-400 shrink-0">↗</span>
+          </a>
+        `;
+      }).join('');
+    }
+
+    document.querySelectorAll('.soft-filter').forEach(btn => {
+      btn.addEventListener('click', () => renderSoftware(btn.dataset.cat));
+    });
+
+    // =========================================================================
+    // 5. МИНИ-ПРЕЗЕНТАЦИЯ НА ПЕРВОМ ЭКРАНЕ + ГАЛЕРЕЯ СКРИНШОТОВ
+    // =========================================================================
+    const HERO_SLIDES = [
+      {
+        slotId: 'shot_apps',
+        badge: 'Слайд 1 / 4 • Под задачи',
+        title: 'Настройка Windows 11 под ваши задачи',
+        desc: 'Выберите готовый режим для игр, работы или нейросетей — программа сама уберёт лишнее и ускорит систему.',
+        img: 'screenshots/apps-win11.jpg',
+        fallback: 'screenshots/apps-win11.jpg',
+        scan: false
+      },
+      {
+        slotId: 'shot_clean',
+        badge: 'Слайд 2 / 4 • Чистка',
+        title: 'Быстрая очистка памяти и диска',
+        desc: 'Убирает старый кэш, временные файлы и освобождает оперативную память в одно нажатие.',
+        img: 'screenshots/clean.jpg',
+        fallback: 'screenshots/clean.jpg',
+        scan: true
+      },
+      {
+        slotId: 'shot_agent',
+        badge: 'Слайд 3 / 4 • ИИ без VPN',
+        title: 'ИИ-помощник прямо в системе — без VPN',
+        desc: 'Отвечает на вопросы, переводит выделенный текст поверх окон и печатает под диктовку без интернета.',
+        img: 'screenshots/agent.jpg',
+        fallback: 'screenshots/agent.jpg',
+        scan: false
+      },
+      {
+        slotId: 'shot_mod',
+        badge: 'Слайд 4 / 4 • Красивый вид',
+        title: 'Стиль матового стекла и удобное меню',
+        desc: 'Прозрачная панель задач, аккуратное меню «Пуск» и привычное меню правой кнопки мыши.',
+        img: 'screenshots/mod.jpg',
+        fallback: 'screenshots/mod.jpg',
+        scan: false
+      }
+    ];
+
+    let currentHeroSlide = 0;
+    let heroAutoTimer = null;
+
+    function setHeroSlide(idx, instant = false) {
+      currentHeroSlide = (idx + HERO_SLIDES.length) % HERO_SLIDES.length;
+      const s = HERO_SLIDES[currentHeroSlide];
+      document.getElementById('heroSlideBadge').textContent = s.badge;
+      document.getElementById('heroSlideTitle').textContent = s.title;
+      document.getElementById('heroSlideDesc').textContent = s.desc;
+      document.getElementById('heroSlideFrame').classList.toggle('scan-overlay', !!s.scan);
+      document.getElementById('heroSlideMockup').innerHTML = getMockupHtml(s.slotId);
+
+      const imgEl = document.getElementById('heroSlideImg');
+      const resolvedSrc = mediaMap[s.slotId] || s.img;
+
+      imgEl.classList.add('opacity-0');
+      imgEl.style.display = 'block';
+      imgEl.dataset.f = '';
+      imgEl.onload = () => imgEl.classList.remove('opacity-0');
+      imgEl.onerror = function() {
+        if (!this.dataset.f) {
+          this.dataset.f = '1';
+          this.src = s.fallback;
+        } else {
+          this.style.display = 'none';
+        }
+      };
+      imgEl.src = resolvedSrc;
+
+      document.querySelectorAll('.hero-tab-btn').forEach((btn, i) => {
+        btn.className = i === currentHeroSlide
+          ? 'hero-tab-btn px-2 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-semibold transition-all border bg-[#60cdff]/20 border-[#60cdff]/50 text-[#60cdff]'
+          : 'hero-tab-btn px-2 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-medium transition-all border bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white';
+      });
+
+      clearInterval(heroAutoTimer);
+      heroAutoTimer = setInterval(() => setHeroSlide(currentHeroSlide + 1), 6500);
+    }
+
+    function stepHeroSlide(dir) {
+      setHeroSlide(currentHeroSlide + dir);
+    }
+
+    function openCurrentHeroLightbox() {
+      const s = HERO_SLIDES[currentHeroSlide];
+      openSlotLightbox(s.slotId, s.title);
+    }
+
+    const ALL_SCREENSHOTS = [
+      { slotId: 'shot_settings', cat: 'system', title: 'Настройки Windows 11', file: 'screenshots/settings.jpg', alt: 'screenshots/settings.jpg', scan: false },
+      { slotId: 'shot_clean', cat: 'system', title: 'Очистка и память (Stereo Clean)', file: 'screenshots/clean.jpg', alt: 'screenshots/clean.jpg', scan: true },
+      { slotId: 'shot_manager', cat: 'system', title: 'Stereo Диспетчер', file: 'screenshots/manager.jpg', alt: 'screenshots/manager.jpg', scan: false },
+      { slotId: 'shot_services', cat: 'system', title: 'Службы Windows 11', file: 'screenshots/services.jpg', alt: 'screenshots/services.jpg', scan: false },
+      { slotId: 'shot_startup', cat: 'system', title: 'Автозапуск программ', file: 'screenshots/startup.jpg', alt: 'screenshots/startup.jpg', scan: false },
+      { slotId: 'shot_apps', cat: 'system', title: 'Режим «Геймер» и компоненты', file: 'screenshots/apps-win11.jpg', alt: 'screenshots/apps-win11.jpg', scan: false },
+      { slotId: 'shot_uninstaller', cat: 'system', title: 'Полное удаление программ', file: 'screenshots/uninstaller.jpg', alt: 'screenshots/uninstaller.jpg', scan: false },
+      { slotId: 'shot_updates', cat: 'system', title: 'Обновление программ и драйверов', file: 'screenshots/updates-auto.jpg', alt: 'screenshots/updates-auto.jpg', scan: false },
+      { slotId: 'shot_mod', cat: 'ui', title: 'Оформление Liquid Glass', file: 'screenshots/mod.jpg', alt: 'screenshots/mod.jpg', scan: false },
+      { slotId: 'shot_context', cat: 'ui', title: 'Редактор меню ПКМ', file: 'screenshots/context.jpg', alt: 'screenshots/context.jpg', scan: false },
+      { slotId: 'shot_agent', cat: 'ai', title: 'Stereo Agent без VPN', file: 'screenshots/agent.jpg', alt: 'screenshots/agent.jpg', scan: false },
+      { slotId: 'shot_talk', cat: 'ai', title: 'Голосовой ввод StereoTalk', file: 'screenshots/talk.jpg', alt: 'screenshots/talk.jpg', scan: false },
+      { slotId: 'shot_widget_chat', cat: 'widgets', title: 'Плавающий чат на экране', file: 'screenshots/widget-chat.jpg', alt: 'screenshots/widget-chat.jpg', scan: true },
+      { slotId: 'shot_widget_menu', cat: 'widgets', title: 'Быстрое меню запуска', file: 'screenshots/widget-menu.png', alt: 'screenshots/widget-menu.png', scan: false },
+      { slotId: 'shot_translator_btn', cat: 'widgets', title: 'Кнопка перевода А↔Я', file: 'screenshots/translator-btn.png', alt: 'screenshots/translator-btn.png', scan: false },
+      { slotId: 'shot_translator_card', cat: 'widgets', title: 'Переводчик поверх окон', file: 'screenshots/translator-card.png', alt: 'screenshots/translator-card.png', scan: false }
+    ];
+
+    function renderGallery(gcat = currentGalleryCat) {
+      currentGalleryCat = gcat;
+      document.querySelectorAll('.gal-filter').forEach(btn => {
+        btn.className = btn.dataset.gcat === gcat
+          ? 'gal-filter px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border bg-purple-400/20 border-purple-400/50 text-purple-200'
+          : 'gal-filter px-3 py-1.5 rounded-lg text-xs font-medium transition-all border bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-white';
+      });
+      const items = gcat === 'all' ? ALL_SCREENSHOTS : ALL_SCREENSHOTS.filter(x => x.cat === gcat);
+      const grid = document.getElementById('screenshotGalleryGrid');
+      if (!grid) return;
+
+      grid.innerHTML = items.map(item => {
+        const src = mediaMap[item.slotId] || item.file;
+        const safeTitle = item.title.replace(/'/g, "\\'");
+        return `
+          <div class="shot-frame shot-glare ${item.scan ? 'scan-overlay' : ''} aspect-[16/10] group"
+               onclick="openSlotLightbox('${item.slotId}', '${safeTitle}')">
+            <div class="absolute inset-0">${getMockupHtml(item.slotId)}</div>
+            <img src="${src}" alt="${item.title}" loading="lazy"
+                 onload="this.classList.remove('opacity-0')"
+                 onerror="if(!this.dataset.f){this.dataset.f='1';this.src='${item.alt}';}else{this.style.display='none';}"
+                 class="absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-300 z-[2]" />
+            <div class="absolute inset-x-0 bottom-0 z-[6] p-2 bg-gradient-to-t from-black/90 via-black/45 to-transparent">
+              <div class="text-[10px] sm:text-[11px] font-medium text-slate-100 truncate">${item.title}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    document.querySelectorAll('.gal-filter').forEach(btn => {
+      btn.addEventListener('click', () => renderGallery(btn.dataset.gcat));
+    });
+
+    // =========================================================================
+    // 6. ГОРИЗОНТАЛЬНАЯ ПРОКРУТКА МОДУЛЕЙ И ПОЯВЛЕНИЕ ПРИ СКРОЛЛЕ
+    // =========================================================================
+    const hTrack = document.getElementById('horizontalModulesTrack');
+    const slideCounter = document.getElementById('moduleSlideCounter');
+    const dotButtons = document.querySelectorAll('#moduleDots button');
+
+    function updateSlideIndicators() {
+      if (!hTrack) return;
+      const slides = hTrack.querySelectorAll('.h-slide');
+      const trackCenter = hTrack.scrollLeft + hTrack.clientWidth / 2;
+      let activeIdx = 0;
+      let minDist = Infinity;
+      slides.forEach((slide, i) => {
+        const dist = Math.abs(trackCenter - (slide.offsetLeft + slide.offsetWidth / 2));
+        if (dist < minDist) { minDist = dist; activeIdx = i; }
+      });
+      if (slideCounter) slideCounter.textContent = `${activeIdx + 1} / ${slides.length}`;
+      dotButtons.forEach((dot, i) => {
+        dot.className = i === activeIdx
+          ? 'w-6 h-1.5 rounded-full bg-[#60cdff] transition-all'
+          : 'w-2 h-1.5 rounded-full bg-white/20 transition-all hover:bg-white/40';
+      });
+    }
+
+    function scrollModules(dir) {
+      if (!hTrack) return;
+      const slide = hTrack.querySelector('.h-slide');
+      hTrack.scrollBy({ left: dir * ((slide ? slide.offsetWidth : 400) + 20), behavior: 'smooth' });
+    }
+
+    function goToModule(idx) {
+      const slides = hTrack?.querySelectorAll('.h-slide');
+      if (slides && slides[idx]) slides[idx].scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+
+    if (hTrack) {
+      hTrack.addEventListener('scroll', updateSlideIndicators, { passive: true });
+      hTrack.addEventListener('wheel', (e) => {
+        if (window.innerWidth < 768) return;
+        const atStart = hTrack.scrollLeft <= 2;
+        const atEnd = hTrack.scrollLeft + hTrack.clientWidth >= hTrack.scrollWidth - 2;
+        if ((e.deltaY > 0 && !atEnd) || (e.deltaY < 0 && !atStart)) {
+          e.preventDefault();
+          hTrack.scrollBy({ left: e.deltaY * 1.35, behavior: 'smooth' });
+        }
+      }, { passive: false });
+    }
+
+    const revealObserver = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) entry.target.classList.add('visible');
+      });
+    }, { threshold: 0.08 });
+    document.querySelectorAll('.reveal-up, .reveal-left, .reveal-right').forEach(el => revealObserver.observe(el));
+
+    // =========================================================================
+    // 7. ЛАЙТБОКС И МОДАЛКА ОБНОВЛЕНИЯ
+    // =========================================================================
+    function openSlotLightbox(slotId, caption) {
+      document.getElementById('lightboxCaption').textContent = caption || '';
+      document.getElementById('lightboxMock').innerHTML = getMockupHtml(slotId);
+      const img = document.getElementById('lightboxImg');
+      const customSrc = mediaMap[slotId];
+      const item = ALL_SCREENSHOTS.find(x => x.slotId === slotId);
+      const trySrc = customSrc || (item ? item.file : (slotId === 'qr_cloudtips' ? 'screenshots/cloudtips-qr.png' : ''));
+
+      img.classList.add('hidden');
+      if (trySrc) {
+        img.onload = () => img.classList.remove('hidden');
+        img.onerror = () => img.classList.add('hidden');
+        img.src = trySrc;
+      }
+
+      const lb = document.getElementById('screenshotLightbox');
+      lb.classList.remove('hidden');
+      lb.classList.add('flex');
+    }
+
+    function closeLightbox() {
+      const lb = document.getElementById('screenshotLightbox');
+      lb.classList.add('hidden');
+      lb.classList.remove('flex');
+    }
+
+    function openUpdateModal() {
+      const m = document.getElementById('updateModal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+
+    function closeUpdateModal() {
+      const m = document.getElementById('updateModal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeLightbox();
+        closeUpdateModal();
+        toggleAgentChat(false);
+      }
+    });
+
+    // =========================================================================
+    // 8. ПЛАВАЮЩИЙ STEREO AGENT
+    // =========================================================================
+    let agentOpen = false;
+    let agentNudgeIndex = 0;
+    let agentMessages = [{
+      role: 'agent',
+      text: 'Привет! Я <b>Stereo Agent</b>. Помогу ускорить Windows 11, почистить память или подобрать полезный сервис.',
+      partners: []
+    }];
+
+    const AGENT_NUDGES = [
+      'Привет! Я <span class="text-emerald-300 font-semibold">Stereo Agent</span>. Помочь ускорить Windows 11 или подобрать полезный сервис?',
+      'Хотите освободить память и убрать тормоза за пару кликов? Нажмите на меня — расскажу как.',
+      'Нужен ИИ без VPN или лёгкая защита для компьютера? Подберу лучший вариант.'
+    ];
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function renderAgentMessages() {
+      const box = document.getElementById('agentMessages');
+      if (!box) return;
+      box.innerHTML = agentMessages.map(m => {
+        if (m.role === 'user') {
+          return `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl rounded-br-sm bg-[#60cdff]/20 border border-[#60cdff]/35 text-slate-100 leading-relaxed">${escapeHtml(m.text)}</div></div>`;
+        }
+        const partnerCardsHtml = (m.partners && m.partners.length) ? `
+          <div class="mt-2.5 space-y-1.5">
+            ${m.partners.map(p => {
+              const safeName = p.name.replace(/'/g, "\\'");
+              return `
+                <a href="${p.url}" target="_blank" rel="noopener noreferrer"
+                   onclick="trackPartnerClick('${p.id}', '${safeName}')"
+                   class="flex items-center gap-2.5 p-2 rounded-xl bg-emerald-400/10 hover:bg-emerald-400/20 border border-emerald-400/25 transition-colors group">
+                  <img src="${getAutoIconUrl(p.url, p.img)}" alt="${p.name}" onerror="this.src='https://placehold.co/36x36/141923/34d399?text=AI'"
+                       class="w-7 h-7 rounded-lg object-cover bg-black/30 shrink-0" />
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[11px] font-semibold text-white group-hover:text-emerald-300 truncate">${p.name}</div>
+                    <div class="text-[10px] text-slate-300/80 truncate">${p.desc}</div>
+                  </div>
+                  <span class="text-emerald-300 text-xs shrink-0">↗</span>
+                </a>
+              `;
+            }).join('')}
+          </div>
+        ` : '';
+        return `
+          <div class="flex justify-start">
+            <div class="max-w-[92%] px-3 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.08] text-slate-200 leading-relaxed">
+              <div class="text-[10px] font-mono text-emerald-300 mb-1">Stereo Agent</div>
+              <div>${m.text}</div>
+              ${partnerCardsHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function pickPartners(ids, fallbackCat) {
+      let found = (ids || []).map(id => softwareList.find(s => s.id === id)).filter(Boolean);
+      if (!found.length && fallbackCat) found = softwareList.filter(s => s.cat === fallbackCat).slice(0, 2);
+      return found.slice(0, 2);
+    }
+
+    function buildAgentReply(query) {
+      const q = query.toLowerCase();
+      if (/(ии|нейросет|gpt|чат|агент|сервис|vpn)/.test(q)) {
+        return {
+          text: 'В <b>StereoTweaker</b> встроен помощник, который работает сразу без VPN, плюс голосовой ввод без интернета. Если нужны ещё и облачные нейросети — посмотрите:',
+          partners: pickPartners(['studyai', 'lmstudio'], 'ИИ / Нейросети')
+        };
+      }
+      if (/(защит|вирус|антивирус|безопас|парол)/.test(q)) {
+        return {
+          text: 'Отключите лишний сбор данных во вкладке <b>«Службы»</b>, а для ежедневной защиты компьютера и паролей пригодятся:',
+          partners: pickPartners(['pro32', 'bitwarden'], 'Безопасность')
+        };
+      }
+      if (/(игр|fps|фпс|видеокарт|гейм|лаг)/.test(q)) {
+        return {
+          text: 'Включите режим <b>«Геймер»</b> в разделе «Программы Win 11» и очистите кэш через <b>Stereo Clean</b>. Для игр и контроля температуры советую:',
+          partners: pickPartners(['afterburner', 'steam'], 'Геймер')
+        };
+      }
+      if (/(ускор|озу|памят|мусор|очист|диск|тормоз)/.test(q)) {
+        return {
+          text: 'Запустите <b>Stereo Clean</b> — он безопасно уберёт временные файлы и освободит память за пару секунд. А для мгновенного поиска файлов пригодится:',
+          partners: pickPartners(['everything'], 'Разработчик')
+        };
+      }
+      return {
+        text: 'Я могу подсказать по любому разделу <b>StereoTweaker</b>: ускорение, очистка, красивое оформление, голосовой ввод или выбор программ. Напишите, что хотите улучшить!',
+        partners: softwareList.slice(0, 1)
+      };
+    }
+
+    function toggleAgentChat(forceState) {
+      const win = document.getElementById('agentChatWindow');
+      const dot = document.getElementById('agentUnreadDot');
+      const next = typeof forceState === 'boolean' ? forceState : !agentOpen;
+      if (next && !agentOpen) logGlobalEvent('agent', 'Открыт Stereo Agent');
+      agentOpen = next;
+      win.classList.toggle('hidden', !agentOpen);
+      if (agentOpen) {
+        hideAgentNudge();
+        if (dot) dot.classList.add('hidden');
+        renderAgentMessages();
+        setTimeout(() => document.getElementById('agentInput')?.focus(), 100);
+      }
+    }
+
+    function showAgentNudge() {
+      if (agentOpen) return;
+      const nudge = document.getElementById('agentNudge');
+      const txt = document.getElementById('agentNudgeText');
+      if (!nudge || !txt) return;
+      txt.innerHTML = AGENT_NUDGES[agentNudgeIndex % AGENT_NUDGES.length];
+      agentNudgeIndex++;
+      nudge.classList.remove('hidden');
+    }
+
+    function hideAgentNudge() {
+      document.getElementById('agentNudge')?.classList.add('hidden');
+    }
+
+    function sendAgentPrompt(text) {
+      const clean = text.trim();
+      if (!clean) return;
+      if (!agentOpen) toggleAgentChat(true);
+      agentMessages.push({ role: 'user', text: clean });
+      renderAgentMessages();
+
+      setTimeout(() => {
+        const reply = buildAgentReply(clean);
+        agentMessages.push({ role: 'agent', text: reply.text, partners: reply.partners });
+        renderAgentMessages();
+      }, 320);
+    }
+
+    function handleAgentSubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById('agentInput');
+      const val = input.value.trim();
+      if (!val) return;
+      input.value = '';
+      sendAgentPrompt(val);
+    }
+
+    function searchAgentGoogle() {
+      const val = document.getElementById('agentInput')?.value.trim();
+      window.open(`https://www.google.com/search?q=${encodeURIComponent(val || 'StereoTweaker Windows 11')}`, '_blank', 'noopener,noreferrer');
+    }
+
+    function clearAgentChat() {
+      agentMessages = [{ role: 'agent', text: 'Чат очищен. Чем помочь по Windows 11?', partners: [] }];
+      renderAgentMessages();
+    }
+
+    // =========================================================================
+    // 9. ЗАПУСК САЙТА (МГНОВЕННЫЙ СТАРТ + ЛОКАЛЬНАЯ И ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ)
+    // =========================================================================
+    function loadFromLocalStorage() {
+      try {
+        const savedCfg = JSON.parse(localStorage.getItem(LOCAL_CFG_KEY) || 'null');
+        if (savedCfg) applyConfigObject(savedCfg);
+        const savedMedia = JSON.parse(localStorage.getItem(LOCAL_MEDIA_KEY) || 'null');
+        if (savedMedia && typeof savedMedia === 'object') {
+          mediaMap = { ...mediaMap, ...savedMedia };
+        }
+        const savedEv = JSON.parse(localStorage.getItem(LOCAL_EVENTS_KEY) || '[]');
+        if (Array.isArray(savedEv)) {
+          realDownloadsCount = savedEv.filter(e => e.type === 'download').length;
+          updatePublicDownloadCounter();
+        }
+      } catch {}
+    }
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === LOCAL_CFG_KEY || e.key === LOCAL_MEDIA_KEY || e.key === LOCAL_EVENTS_KEY) {
+        loadFromLocalStorage();
+        applyWallpaperAndMedia();
+      }
+    });
+
+    (async function initSite() {
+      hydrateAllMockups();
+      loadFromLocalStorage();
+      applyLinksAndContacts();
+      updatePublicDownloadCounter();
+      renderSoftware('all');
+      renderPartnerMarquee();
+      renderAdvisor(advisorScenarios[0]?.id || 'ai');
+      setHeroSlide(0, true);
+      renderGallery('all');
+      applyWallpaperAndMedia();
+
+      setTimeout(() => showAgentNudge(), 3800);
+      setInterval(() => { if (!agentOpen && Math.random() < 0.45) showAgentNudge(); }, 36000);
+
+      // Загрузка статического partners.json (если выложен на GitHub Pages)
+      try {
+        const res = await fetch('./partners.json', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          applyConfigObject(data);
+        }
+      } catch {}
+
+      // Фоновое подключение облачной статистики и медиа (не блокирует работу сайта)
+      const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+      if (!firebaseConfig) {
+        logGlobalEvent('visit', 'Новый посетитель');
+        return;
+      }
+
+      try {
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'stereotweaker-win11';
+        const { initializeApp } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js");
+        const { getAuth, signInAnonymously, signInWithCustomToken } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js");
+        const { getFirestore, doc, addDoc, onSnapshot, collection } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js");
+
+        cloudAddDoc = addDoc;
+        cloudCollection = collection;
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        db = getFirestore(app);
+
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          const cred = await signInWithCustomToken(auth, __initial_auth_token);
+          currentUser = cred.user;
+        } else {
+          const cred = await signInAnonymously(auth);
+          currentUser = cred.user;
+        }
+
+        if (!currentUser) return;
+        await logGlobalEvent('visit', 'Новый посетитель');
+
+        onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'site_settings', 'main'), (snap) => {
+          if (snap.exists()) applyConfigObject(snap.data());
+        });
+
+        onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'site_media'), (snap) => {
+          const nextMedia = {};
+          snap.forEach(d => {
+            const data = d.data();
+            if (data && data.dataUrl) nextMedia[d.id] = data.dataUrl;
+          });
+          mediaMap = { ...mediaMap, ...nextMedia };
+          applyWallpaperAndMedia();
+        });
+
+        onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'site_events'), (snap) => {
+          let dl = 0;
+          snap.forEach(d => { if (d.data()?.type === 'download') dl++; });
+          realDownloadsCount = dl;
+          updatePublicDownloadCounter();
+        });
+      } catch (err) {
+        console.warn('Облачная синхронизация недоступна, работаем локально:', err);
+        logGlobalEvent('visit', 'Новый посетитель');
+      }
+    })();
+  </script>
+</body>
+</html>
