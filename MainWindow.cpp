@@ -540,7 +540,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.4", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.5", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -4635,15 +4635,44 @@ QWidget* MainWindow::createModsTab() {
     filterRow->addWidget(resetFiltersBtn);
     layout->addLayout(filterRow);
 
-    auto* splitRow = new QHBoxLayout();
-    splitRow->setSpacing(12);
+    // Регулируемый разделитель (QSplitter): СЛЕВА предпросмотр и настройки, СПРАВА категории над списком модов
+    m_modsMainSplitter = new QSplitter(Qt::Horizontal, page);
+    m_modsMainSplitter->setChildrenCollapsible(false);
+    m_modsMainSplitter->setHandleWidth(7);
+    m_modsMainSplitter->setStyleSheet(
+        "QSplitter::handle { background: rgba(96,205,255,0.16); border-radius: 3px; margin: 4px 2px; }"
+        "QSplitter::handle:hover { background: rgba(96,205,255,0.68); }"
+    );
 
-    // Левая панель категорий Stereo Mod: крупные круглые иконки, раскрывающиеся в пилюлю при наведении
-    auto* modCatRail = new QFrame(page);
+    // 1) ЛЕВАЯ панель — предпросмотр, скриншоты/GIF и все настройки выбранного модуля
+    m_modRightWindowScroll = new QScrollArea(m_modsMainSplitter);
+    m_modRightWindowScroll->setMinimumWidth(340);
+    m_modRightWindowScroll->setWidgetResizable(true);
+    m_modRightWindowScroll->setFrameShape(QFrame::NoFrame);
+    m_modRightWindowScroll->setStyleSheet(
+        "QScrollArea { background-color: rgba(255,255,255,0.05); border: 1px solid rgba(96,205,255,0.28); border-radius: 8px; }"
+    );
+
+    auto* rightContainer = new QWidget(m_modRightWindowScroll);
+    rightContainer->setStyleSheet("background: transparent;");
+    m_modRightWindowLayout = new QVBoxLayout(rightContainer);
+    m_modRightWindowLayout->setContentsMargins(14, 12, 14, 12);
+    m_modRightWindowLayout->setSpacing(8);
+    m_modRightWindowScroll->setWidget(rightContainer);
+    m_modsMainSplitter->addWidget(m_modRightWindowScroll);
+
+    // 2) ПРАВАЯ панель — кнопки категорий над списком + вкладки «Установленные» / «Каталог Windhawk»
+    auto* rightModsPane = new QWidget(m_modsMainSplitter);
+    rightModsPane->setMinimumWidth(360);
+    auto* rightModsL = new QVBoxLayout(rightModsPane);
+    rightModsL->setContentsMargins(0, 0, 0, 0);
+    rightModsL->setSpacing(8);
+
+    auto* modCatRail = new QFrame(rightModsPane);
     modCatRail->setStyleSheet("QFrame{background:rgba(255,255,255,0.035);border:1px solid rgba(96,205,255,0.16);border-radius:12px;}");
-    auto* modCatL = new QVBoxLayout(modCatRail);
-    modCatL->setContentsMargins(8, 10, 8, 10);
-    modCatL->setSpacing(8);
+    auto* modCatL = new QHBoxLayout(modCatRail);
+    modCatL->setContentsMargins(8, 6, 8, 6);
+    modCatL->setSpacing(6);
 
     struct ModCatBtnDef { QString glyph; QString label; QString catMatch; QColor accent; };
     const QVector<ModCatBtnDef> modCatDefs = {
@@ -4656,29 +4685,19 @@ QWidget* MainWindow::createModsTab() {
     };
     for (const auto& def : modCatDefs) {
         auto* cb = new PillExpandButton(makeFluentGlyphIcon(def.glyph, def.accent), def.label, def.accent, modCatRail);
-        cb->setCompactHeight(42);
+        cb->setCompactHeight(38);
         cb->setToolTip(def.label);
         connect(cb, &QAbstractButton::clicked, this, [this, def]() {
             if (!m_modsCategoryCombo) return;
             int idx = m_modsCategoryCombo->findText(def.catMatch);
             if (idx >= 0) m_modsCategoryCombo->setCurrentIndex(idx);
         });
-        modCatL->addWidget(cb, 0, Qt::AlignLeft);
+        modCatL->addWidget(cb, 0, Qt::AlignVCenter);
     }
     modCatL->addStretch();
-    splitRow->addWidget(modCatRail, 0);
+    rightModsL->addWidget(modCatRail, 0);
 
-    // Регулируемый разделитель (QSplitter) между списком/каталогом модов и правой панелью настроек + превью
-    m_modsMainSplitter = new QSplitter(Qt::Horizontal, page);
-    m_modsMainSplitter->setChildrenCollapsible(false);
-    m_modsMainSplitter->setHandleWidth(7);
-    m_modsMainSplitter->setStyleSheet(
-        "QSplitter::handle { background: rgba(96,205,255,0.16); border-radius: 3px; margin: 4px 2px; }"
-        "QSplitter::handle:hover { background: rgba(96,205,255,0.68); }"
-    );
-
-    m_modsTabWidget = new QTabWidget(m_modsMainSplitter);
-    m_modsTabWidget->setMinimumWidth(340);
+    m_modsTabWidget = new QTabWidget(rightModsPane);
     m_modsTabWidget->setStyleSheet(
         "QTabWidget::pane { border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; background: rgba(255,255,255,0.03); top: -1px; }"
         "QTabBar::tab { background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.78); padding: 7px 14px; border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 4px; font-weight: 600; font-size: 12px; }"
@@ -4751,41 +4770,24 @@ QWidget* MainWindow::createModsTab() {
     catTabL->addWidget(m_catalogTable, 1);
 
     m_modsTabWidget->addTab(catalogTab, "🌐 Каталог Windhawk");
-    m_modsMainSplitter->addWidget(m_modsTabWidget);
+    rightModsL->addWidget(m_modsTabWidget, 1);
+    m_modsMainSplitter->addWidget(rightModsPane);
 
-    // Правое окошко со всеми настройками, вариантами и предпросмотром выбранного модуля
-    m_modRightWindowScroll = new QScrollArea(m_modsMainSplitter);
-    m_modRightWindowScroll->setMinimumWidth(320);
-    m_modRightWindowScroll->setWidgetResizable(true);
-    m_modRightWindowScroll->setFrameShape(QFrame::NoFrame);
-    m_modRightWindowScroll->setStyleSheet(
-        "QScrollArea { background-color: rgba(255,255,255,0.05); border: 1px solid rgba(96,205,255,0.28); border-radius: 8px; }"
-    );
-
-    auto* rightContainer = new QWidget(m_modRightWindowScroll);
-    rightContainer->setStyleSheet("background: transparent;");
-    m_modRightWindowLayout = new QVBoxLayout(rightContainer);
-    m_modRightWindowLayout->setContentsMargins(14, 12, 14, 12);
-    m_modRightWindowLayout->setSpacing(8);
-    m_modRightWindowScroll->setWidget(rightContainer);
-
-    m_modsMainSplitter->addWidget(m_modRightWindowScroll);
     m_modsMainSplitter->setStretchFactor(0, 5);
     m_modsMainSplitter->setStretchFactor(1, 6);
     {
         QSettings spSt("StereoTipLab", "StereoTweaker");
-        const QByteArray savedSplit = spSt.value("StereoMod/SplitterState").toByteArray();
+        const QByteArray savedSplit = spSt.value("StereoMod/SplitterStateV2").toByteArray();
         if (!savedSplit.isEmpty()) m_modsMainSplitter->restoreState(savedSplit);
-        else m_modsMainSplitter->setSizes({520, 560});
+        else m_modsMainSplitter->setSizes({540, 560});
     }
     connect(m_modsMainSplitter, &QSplitter::splitterMoved, this, [this](int, int) {
         if (!m_modsMainSplitter) return;
         QSettings spSt("StereoTipLab", "StereoTweaker");
-        spSt.setValue("StereoMod/SplitterState", m_modsMainSplitter->saveState());
+        spSt.setValue("StereoMod/SplitterStateV2", m_modsMainSplitter->saveState());
     });
 
-    splitRow->addWidget(m_modsMainSplitter, 1);
-    layout->addLayout(splitRow, 1);
+    layout->addWidget(m_modsMainSplitter, 1);
 
     connect(m_catalogFilterCombo, &QComboBox::currentIndexChanged, this, [this]() { populateCatalogTable(); });
     connect(m_catalogRefreshBtn, &QPushButton::clicked, this, [this]() { loadWindhawkCatalogAsync(true); });
