@@ -198,17 +198,22 @@ void ContextMenuSandboxWidget::setCustomFile(const QString& extOrFilePath) {
 }
 
 void ContextMenuSandboxWidget::updateSelectionVisuals() {
+    setUpdatesEnabled(false);
     for (int i = 0; i < m_items.size() && i < m_tileFrames.size(); ++i) {
         const auto& it = m_items[i];
         bool selected = (it.target == m_selectedTarget);
         if (selected && m_selectedTarget == ContextTarget::FileExtension) {
             selected = (ContextMenuEditor::normalizeExt(it.extOrFile) == ContextMenuEditor::normalizeExt(m_selectedExt));
         }
-        m_tileFrames[i]->setStyleSheet(selected
-            ? "QFrame { background-color: rgba(96,205,255,0.22); border: 1px solid rgba(96,205,255,0.75); border-radius: 8px; }"
+        const QString targetStyle = selected
+            ? "QFrame { background-color: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.34); border-radius: 8px; }"
             : "QFrame { background-color: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; }"
-              "QFrame:hover { background-color: rgba(255,255,255,0.11); border: 1px solid rgba(255,255,255,0.22); }");
+              "QFrame:hover { background-color: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.20); }";
+        if (m_tileFrames[i]->styleSheet() != targetStyle) {
+            m_tileFrames[i]->setStyleSheet(targetStyle);
+        }
     }
+    setUpdatesEnabled(true);
 
     if (m_selectionBadge) {
         QString layerName = (m_layer == MenuViewLayer::ModernWin11) ? "Новое меню Win 11"

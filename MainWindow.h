@@ -88,6 +88,7 @@ private:
     QWidget* createCleanerBoostTab();
     QWidget* createProcessesTab();
     QWidget* createModsTab();
+    QWidget* createAppSettingsTab();
     QWidget* createAiTab();
 
     void switchTab(int index);

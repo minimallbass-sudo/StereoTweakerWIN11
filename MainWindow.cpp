@@ -492,6 +492,27 @@ void MainWindow::setupUi() {
         "padding: 6px 10px; font-size: 12px; font-weight: 600; }"
         "QPushButton:hover { background-color: rgba(252, 225, 0, 0.22); }"
     );
+    auto* appSettingsSideBtn = new QPushButton("  Настройки программы", m_sidebar);
+    appSettingsSideBtn->setIcon(makeFluentGlyphIcon("\uE713", QColor("#60CDFF")));
+    appSettingsSideBtn->setIconSize(QSize(15, 15));
+    appSettingsSideBtn->setToolTip("Единые настройки программы: автозапуск с Windows, Stereo Agent, переводчик А⇄Я, Hermes");
+    appSettingsSideBtn->setCursor(Qt::PointingHandCursor);
+    appSettingsSideBtn->setStyleSheet(
+        "QPushButton { text-align: left; background-color: rgba(96, 205, 255, 0.14); color: #DFF4FF; "
+        "border: 1px solid rgba(96, 205, 255, 0.34); border-radius: 7px; "
+        "padding: 6px 10px; font-size: 12px; font-weight: 600; }"
+        "QPushButton:hover { background-color: rgba(96, 205, 255, 0.26); color: #FFFFFF; }"
+    );
+    connect(appSettingsSideBtn, &QPushButton::clicked, this, [this, makeTabStyle, tabGlyphs]() {
+        switchTab(13);
+        if (m_pageHeaderTitle) m_pageHeaderTitle->setText("Настройки программы");
+        for (int k = 0; k < m_navButtons.size(); ++k) {
+            m_navButtons[k]->setStyleSheet(makeTabStyle(false));
+            m_navButtons[k]->setIcon(makeFluentGlyphIcon(tabGlyphs[k], QColor("#C8D4E6")));
+        }
+    });
+    sideLayout->addWidget(appSettingsSideBtn);
+
     connect(m_donateSideBtn, &QPushButton::clicked, this, [this]() { openDonateDialog(); });
     sideLayout->addWidget(m_donateSideBtn);
 
@@ -519,7 +540,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.1", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.2", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -821,6 +842,7 @@ void MainWindow::setupUi() {
     m_stack->addWidget(createModsTab());
     m_stack->addWidget(createAiTab());
     m_stack->addWidget(m_stereoTalkWidget);
+    m_stack->addWidget(createAppSettingsTab());
     contentCol->addWidget(m_stack, 1);
 
     shellLayout->addLayout(contentCol, 1);
@@ -950,6 +972,7 @@ QWidget* MainWindow::createSystemSettingsTab() {
 
     m_sysCatTree = new QTreeWidget(page);
     m_sysCatTree->setHeaderHidden(true);
+    m_sysCatTree->setAnimated(true);
     m_sysCatTree->setFixedWidth(210);
     m_sysCatTree->setStyleSheet(
         "QTreeWidget { background-color: rgba(255,255,255,0.045); color: #FFFFFF; "
@@ -1017,33 +1040,72 @@ void MainWindow::reloadSystemTweaksList(const QString& categoryFilter) {
         card->setStyleSheet(
             "QFrame { background-color: rgba(255,255,255,0.055); "
             "border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; }"
+            "QFrame:hover { border-color: rgba(96,205,255,0.28); }"
         );
-        auto* row = new QHBoxLayout(card);
-        row->setContentsMargins(m_compactView ? 10 : 14, m_compactView ? 6 : 12, m_compactView ? 10 : 14, m_compactView ? 6 : 12);
-        row->setSpacing(m_compactView ? 10 : 14);
+        auto* cardCol = new QVBoxLayout(card);
+        cardCol->setContentsMargins(12, 6, 12, 6);
+        cardCol->setSpacing(0);
 
-        auto* textCol = new QVBoxLayout();
-        textCol->setSpacing(3);
+        auto* row = new QHBoxLayout();
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(10);
 
-        auto* titleLbl = new QLabel(QString("<b>%1</b>  <span style='color:#60CDFF; font-size:11px;'>[%2]</span>").arg(t.title, t.category), card);
-        titleLbl->setStyleSheet("color: #FFFFFF; font-size: 13.5px; border: none; background: transparent;");
+        auto* expandBtn = new QPushButton(QString("▸  %1").arg(t.title), card);
+        expandBtn->setCheckable(true);
+        expandBtn->setCursor(Qt::PointingHandCursor);
+        expandBtn->setStyleSheet(
+            "QPushButton { text-align: left; color: #FFFFFF; font-size: 13px; font-weight: 600; "
+            "border: none; background: transparent; padding: 4px 2px; }"
+            "QPushButton:hover { color: #7AD6FF; }"
+        );
 
-        auto* descLbl = new QLabel(t.description, card);
-        descLbl->setWordWrap(true);
-        descLbl->setStyleSheet("color: rgba(255,255,255,0.82); font-size: 12px; border: none; background: transparent;");
-
-        auto* detailLbl = new QLabel(
-            QString("<span style='color:#6CCB5F;'>Зачем нужно:</span> %1<br>"
-                    "<span style='color:#FCE100;'>Последствия отключения:</span> %2").arg(t.whyNeeded, t.consequences), card);
-        detailLbl->setWordWrap(true);
-        detailLbl->setStyleSheet("color: rgba(255,255,255,0.68); font-size: 11.5px; border: none; background: transparent;");
-
-        textCol->addWidget(titleLbl);
-        textCol->addWidget(descLbl);
-        textCol->addWidget(detailLbl);
+        auto* catBadge = new QLabel(t.category, card);
+        catBadge->setStyleSheet(
+            "color: #60CDFF; font-size: 11px; background: rgba(96,205,255,0.12); "
+            "border: 1px solid rgba(96,205,255,0.24); border-radius: 10px; padding: 2px 8px;"
+        );
 
         auto* toggle = new Win11ToggleSwitch(card);
         toggle->setCheckedInstant(t.isEnabled);
+
+        auto* detailsWrap = new QWidget(card);
+        detailsWrap->setStyleSheet("background: transparent; border: none;");
+        auto* detLay = new QVBoxLayout(detailsWrap);
+        detLay->setContentsMargins(20, 6, 8, 6);
+        detLay->setSpacing(3);
+
+        auto* descLbl = new QLabel(t.description, detailsWrap);
+        descLbl->setWordWrap(true);
+        descLbl->setStyleSheet("color: rgba(255,255,255,0.84); font-size: 12px; border: none; background: transparent;");
+
+        auto* detailLbl = new QLabel(
+            QString("<span style='color:#6CCB5F;'>Зачем нужно:</span> %1<br>"
+                    "<span style='color:#FCE100;'>Последствия отключения:</span> %2").arg(t.whyNeeded, t.consequences), detailsWrap);
+        detailLbl->setWordWrap(true);
+        detailLbl->setStyleSheet("color: rgba(255,255,255,0.68); font-size: 11.5px; border: none; background: transparent;");
+        detLay->addWidget(descLbl);
+        detLay->addWidget(detailLbl);
+
+        detailsWrap->setMaximumHeight(0);
+        detailsWrap->setVisible(false);
+
+        const QString titleSnap = t.title;
+        connect(expandBtn, &QPushButton::toggled, this, [expandBtn, detailsWrap, titleSnap](bool open) {
+            expandBtn->setText(QString("%1  %2").arg(open ? "▾" : "▸", titleSnap));
+            int targetH = open ? qMax(54, detailsWrap->sizeHint().height() + 8) : 0;
+            if (open) detailsWrap->setVisible(true);
+            auto* anim = new QPropertyAnimation(detailsWrap, "maximumHeight", detailsWrap);
+            anim->setDuration(200);
+            anim->setEasingCurve(QEasingCurve::OutCubic);
+            anim->setStartValue(detailsWrap->maximumHeight());
+            anim->setEndValue(targetH);
+            if (!open) {
+                QObject::connect(anim, &QPropertyAnimation::finished, detailsWrap, [detailsWrap]() {
+                    if (detailsWrap->maximumHeight() == 0) detailsWrap->setVisible(false);
+                });
+            }
+            anim->start(QAbstractAnimation::DeleteWhenStopped);
+        });
 
         connect(toggle, &QAbstractButton::toggled, this, [this, i, toggle](bool checked) {
             if (i < 0 || i >= m_systemTweaks.size()) return;
@@ -1058,7 +1120,10 @@ void MainWindow::reloadSystemTweaksList(const QString& categoryFilter) {
             m_sysFeedbackLabel->setText(QString("Параметр «%1» %2.").arg(m_systemTweaks[i].title, checked ? "включён" : "отключён"));
         });
 
-        row->addLayout(textCol, 1);
+        row->addWidget(expandBtn, 1);
+        row->addWidget(catBadge);
+        cardCol->addLayout(row);
+        cardCol->addWidget(detailsWrap);
         if (t.isCustom) {
             auto* delTweakBtn = new QPushButton(card);
             delTweakBtn->setIcon(makeFluentGlyphIcon("\uE74D", QColor("#FF99A4")));
@@ -1177,6 +1242,53 @@ QWidget* MainWindow::createContextMenuTab() {
     topBar->addWidget(restartExpBtn);
     topBar->addWidget(rescanBtn);
     root->addLayout(topBar);
+
+    // === 1.5 Быстрые пакетные пресеты Stereo Context ===
+    auto* ctxQuickBar = new QHBoxLayout();
+    ctxQuickBar->setSpacing(6);
+    auto* ctxQuickLbl = new QLabel("Быстрые наборы:", page);
+    ctxQuickLbl->setStyleSheet("color: rgba(255,255,255,0.72); font-size: 11.5px; font-weight: 600;");
+    auto* ctxPresetClassicBtn = new QPushButton("⚡ Классика + Профи", page);
+    ctxPresetClassicBtn->setCursor(Qt::PointingHandCursor);
+    ctxPresetClassicBtn->setStyleSheet(btnStyle);
+    auto* ctxPresetCleanBtn = new QPushButton("✨ Чистое Win 11", page);
+    ctxPresetCleanBtn->setCursor(Qt::PointingHandCursor);
+    ctxPresetCleanBtn->setStyleSheet(btnStyle);
+    auto* ctxPresetDevBtn = new QPushButton("🛠 Всё для разработки", page);
+    ctxPresetDevBtn->setCursor(Qt::PointingHandCursor);
+    ctxPresetDevBtn->setStyleSheet(btnStyle);
+    ctxQuickBar->addWidget(ctxQuickLbl);
+    ctxQuickBar->addWidget(ctxPresetClassicBtn);
+    ctxQuickBar->addWidget(ctxPresetDevBtn);
+    ctxQuickBar->addWidget(ctxPresetCleanBtn);
+    ctxQuickBar->addStretch();
+    root->addLayout(ctxQuickBar);
+
+    connect(ctxPresetClassicBtn, &QPushButton::clicked, this, [this, refreshGlobalModeBtn]() {
+        ContextMenuEditor::setClassicMenuForced(true);
+        refreshGlobalModeBtn();
+        for (int i = 0; i < qMin(3, m_presets.size()); ++i) {
+            ContextMenuPresets::setPresetEnabled(m_presets[i], true, nullptr);
+            if (m_presetsCombo && i < m_presetsCombo->count()) m_presetsCombo->setItemText(i, "✓ " + m_presets[i].title);
+        }
+        scanAndPopulateTree(true);
+    });
+    connect(ctxPresetDevBtn, &QPushButton::clicked, this, [this]() {
+        for (int i = 0; i < m_presets.size(); ++i) {
+            ContextMenuPresets::setPresetEnabled(m_presets[i], true, nullptr);
+            if (m_presetsCombo && i < m_presetsCombo->count()) m_presetsCombo->setItemText(i, "✓ " + m_presets[i].title);
+        }
+        scanAndPopulateTree(true);
+    });
+    connect(ctxPresetCleanBtn, &QPushButton::clicked, this, [this, refreshGlobalModeBtn]() {
+        ContextMenuEditor::setClassicMenuForced(false);
+        refreshGlobalModeBtn();
+        for (int i = 0; i < m_presets.size(); ++i) {
+            ContextMenuPresets::setPresetEnabled(m_presets[i], false, nullptr);
+            if (m_presetsCombo && i < m_presetsCombo->count()) m_presetsCombo->setItemText(i, "+ " + m_presets[i].title);
+        }
+        scanAndPopulateTree(true);
+    });
 
     // === 2. Интерактивная песочница (ПКМ по фейковым файлам / папке / фону!) ===
     m_sandboxWidget = new ContextMenuSandboxWidget(page);
@@ -1898,6 +2010,7 @@ QWidget* MainWindow::createBuiltinAppsTab() {
 
     m_appsCatTree = new QTreeWidget(page);
     m_appsCatTree->setHeaderHidden(true);
+    m_appsCatTree->setAnimated(true);
     m_appsCatTree->setFixedWidth(200);
     m_appsCatTree->setStyleSheet(
         "QTreeWidget { background-color: rgba(255,255,255,0.045); color: #FFFFFF; "
@@ -2728,7 +2841,21 @@ QWidget* MainWindow::createStartupTab() {
 
     m_startupRestoreTimer = new QTimer(this);
     m_startupRestoreTimer->setSingleShot(true);
-    connect(m_startupRestoreTimer, &QTimer::timeout, this, [this]() {
+    auto* startupTrayTick = new QTimer(this);
+    startupTrayTick->setInterval(30000);
+    connect(startupTrayTick, &QTimer::timeout, this, [this, startupTrayTick]() {
+        if (!m_startupRestoreTimer || !m_startupRestoreTimer->isActive()) {
+            startupTrayTick->stop();
+            if (m_translatorTray) m_translatorTray->setToolTip("StereoTweaker Win11");
+            return;
+        }
+        int minsLeft = qMax(1, m_startupRestoreTimer->remainingTime() / 60000);
+        if (m_translatorTray) {
+            m_translatorTray->setToolTip(QString("StereoTweaker — Таймер автозапуска: осталось %1 мин").arg(minsLeft));
+        }
+    });
+    connect(m_startupRestoreTimer, &QTimer::timeout, this, [this, startupTrayTick]() {
+        startupTrayTick->stop();
         QString sum;
         StartupManager::restorePausedEntries(&sum);
         reloadStartupTable();
@@ -2736,9 +2863,13 @@ QWidget* MainWindow::createStartupTab() {
             m_startupFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12px;");
             m_startupFeedbackLabel->setText("⏰ Таймер истёк: " + sum);
         }
+        if (m_translatorTray) {
+            m_translatorTray->setToolTip("StereoTweaker Win11");
+            m_translatorTray->showMessage("StereoTweaker — Автозапуск", "⏰ Таймер истёк: " + sum, QSystemTrayIcon::Information, 5000);
+        }
     });
 
-    auto applySelectedProf = [this](bool unload, int timerHours) {
+    auto applySelectedProf = [this, startupTrayTick](bool unload, int timerHours) {
         if (!m_startupProfileCombo) return;
         QString pid = m_startupProfileCombo->currentData().toString();
         for (const auto& pr : StartupManager::loadProfiles()) {
@@ -2747,7 +2878,14 @@ QWidget* MainWindow::createStartupTab() {
                 StartupManager::applyProfile(pr, unload, &sum);
                 if (timerHours > 0) {
                     m_startupRestoreTimer->start(timerHours * 3600 * 1000);
-                    sum += QString(" (автовозврат через %1 ч)").arg(timerHours);
+                    startupTrayTick->start();
+                    sum += QString(" (автовозврат через %1 ч — отслеживается в трее)").arg(timerHours);
+                    if (m_translatorTray) {
+                        m_translatorTray->setToolTip(QString("StereoTweaker — Таймер автозапуска: %1 ч").arg(timerHours));
+                        m_translatorTray->showMessage("StereoTweaker — Игровой таймер",
+                            QString("Профиль «%1» активен на %2 ч. После окончания автозапуск вернётся автоматически.").arg(pr.titleRu).arg(timerHours),
+                            QSystemTrayIcon::Information, 5000);
+                    }
                 }
                 reloadStartupTable();
                 if (m_startupFeedbackLabel) {
@@ -2906,6 +3044,59 @@ QWidget* MainWindow::createServicesTab() {
     m_svcTotalLoadBar = new FluentAnimatedProgressBar(QColor("#60CDFF"), page);
     m_svcTotalLoadBar->setLabel("Общая нагрузка служб");
     layout->addWidget(m_svcTotalLoadBar);
+
+    // Панель готовых пресетов служб Windows 11
+    auto* svcPresetBar = new QFrame(page);
+    svcPresetBar->setStyleSheet("QFrame{background:rgba(96,205,255,0.06);border:1px solid rgba(96,205,255,0.22);border-radius:8px;}");
+    auto* spl = new QHBoxLayout(svcPresetBar);
+    spl->setContentsMargins(10, 6, 10, 6);
+    spl->setSpacing(6);
+    auto* splLbl = new QLabel("Пресеты служб:", svcPresetBar);
+    splLbl->setStyleSheet("color:#FFFFFF;font-size:12px;font-weight:600;border:none;background:transparent;");
+    auto* svcSafeBtn = new QPushButton("🛡 Безопасная оптимизация", svcPresetBar);
+    auto* svcGameBtn = new QPushButton("🎮 Игровой режим", svcPresetBar);
+    auto* svcPrivBtn = new QPushButton("🔒 Приватность (без телеметрии)", svcPresetBar);
+    auto* svcResetBtn = new QPushButton("↺ Включить все обратно", svcPresetBar);
+    for (auto* b : {svcSafeBtn, svcGameBtn, svcPrivBtn, svcResetBtn}) {
+        b->setCursor(Qt::PointingHandCursor);
+        b->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:5px 10px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.24);border-color:#60CDFF;}");
+    }
+    spl->addWidget(splLbl);
+    spl->addWidget(svcSafeBtn);
+    spl->addWidget(svcGameBtn);
+    spl->addWidget(svcPrivBtn);
+    spl->addWidget(svcResetBtn);
+    spl->addStretch();
+    layout->addWidget(svcPresetBar);
+
+    auto applySvcPreset = [this](const QString& title, const QStringList& disableNames, bool enableAll) {
+        int changed = 0;
+        for (auto& s : m_services) {
+            bool targetEn = enableAll ? true : !disableNames.contains(s.serviceName, Qt::CaseInsensitive);
+            if (!enableAll && targetEn) continue;
+            if (s.isEnabled != targetEn) {
+                QString err;
+                if (ServicesManager::setServiceEnabled(s, targetEn, &err)) ++changed;
+            }
+        }
+        reloadServicesTable();
+        if (m_svcFeedbackLabel) {
+            m_svcFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+            m_svcFeedbackLabel->setText(QString("Пресет «%1» применён (изменено служб: %2).").arg(title).arg(changed));
+        }
+    };
+    connect(svcSafeBtn, &QPushButton::clicked, this, [applySvcPreset]() {
+        applySvcPreset("Безопасная оптимизация", {"DiagTrack", "dmwappushservice", "MapsBroker", "RetailDemo", "Fax", "WerSvc"}, false);
+    });
+    connect(svcGameBtn, &QPushButton::clicked, this, [applySvcPreset]() {
+        applySvcPreset("Игровой режим", {"DiagTrack", "dmwappushservice", "MapsBroker", "RetailDemo", "Fax", "WerSvc", "SysMain", "WSearch"}, false);
+    });
+    connect(svcPrivBtn, &QPushButton::clicked, this, [applySvcPreset]() {
+        applySvcPreset("Приватность", {"DiagTrack", "dmwappushservice", "lfsvc", "MapsBroker", "WerSvc", "PcaSvc"}, false);
+    });
+    connect(svcResetBtn, &QPushButton::clicked, this, [applySvcPreset]() {
+        applySvcPreset("Включить все обратно", {}, true);
+    });
 
     m_servicesTable = new QTableWidget(page);
     m_servicesTable->setColumnCount(6);
@@ -9305,4 +9496,196 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
     QMainWindow::closeEvent(event);
+}
+
+QWidget* MainWindow::createAppSettingsTab() {
+    auto* page = new QWidget(this);
+    page->setStyleSheet("background: transparent;");
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 4, 0, 0);
+    root->setSpacing(10);
+
+    auto* titleLbl = new QLabel("⚙ Настройки программы StereoTweaker Win11", page);
+    titleLbl->setStyleSheet("color: #FFFFFF; font-size: 20px; font-weight: 600;");
+    root->addWidget(titleLbl);
+
+    auto* subLbl = new QLabel("Единый центр настроек: автозапуск с Windows, параметры Stereo Agent, всплывающий переводчик А⇄Я, Hermes Agent и интерфейс.", page);
+    subLbl->setWordWrap(true);
+    subLbl->setStyleSheet("color: rgba(255,255,255,0.68); font-size: 12px;");
+    root->addWidget(subLbl);
+
+    auto* scroll = new QScrollArea(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setStyleSheet("background: transparent;");
+    auto* content = new QWidget(scroll);
+    content->setStyleSheet("background: transparent;");
+    auto* vl = new QVBoxLayout(content);
+    vl->setContentsMargins(0, 0, 8, 12);
+    vl->setSpacing(12);
+
+    auto makeCard = [&](const QString& heading, const QString& borderCol) -> QPair<QFrame*, QVBoxLayout*> {
+        auto* card = new QFrame(content);
+        card->setStyleSheet(QString("QFrame{background:rgba(255,255,255,0.055);border:1px solid %1;border-radius:12px;}QLabel{border:none;background:transparent;}QCheckBox{color:#EAF2FF;font-size:12.5px;spacing:8px;}").arg(borderCol));
+        auto* cl = new QVBoxLayout(card);
+        cl->setContentsMargins(16, 12, 16, 14);
+        cl->setSpacing(8);
+        auto* h = new QLabel(heading, card);
+        h->setStyleSheet("color:#FFFFFF;font-size:14px;font-weight:700;");
+        cl->addWidget(h);
+        vl->addWidget(card);
+        return {card, cl};
+    };
+
+    auto* feedbackLbl = new QLabel(page);
+    feedbackLbl->setStyleSheet("color:#6CCB5F;font-size:12px;");
+
+    // === 1. Автозапуск с Windows и интерфейс ===
+    auto [sysCard, sysL] = makeCard("🚀 Запуск вместе с Windows и интерфейс", "rgba(96,205,255,0.28)");
+    auto isWinStartupEnabled = []() -> bool {
+        QSettings runKey("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", QSettings::NativeFormat);
+        return !runKey.value("StereoTweakerWin11").toString().trimmed().isEmpty();
+    };
+    auto setWinStartupEnabled = [](bool on, bool minimized) {
+        QSettings runKey("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", QSettings::NativeFormat);
+        if (on) {
+            QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+            QString cmd = QString("\"%1\"%2").arg(exe, minimized ? " --minimized" : "");
+            runKey.setValue("StereoTweakerWin11", cmd);
+        } else {
+            runKey.remove("StereoTweakerWin11");
+        }
+        runKey.sync();
+    };
+
+    auto* chkWinStart = new QCheckBox("Запускать StereoTweaker Win11 автоматически при входе в Windows", sysCard);
+    chkWinStart->setChecked(isWinStartupEnabled());
+    auto* chkStartMin = new QCheckBox("Запускать свёрнутым в системный трей (тихий старт)", sysCard);
+    chkStartMin->setChecked(QSettings("StereoTipLab", "StereoTweaker").value("App/StartMinimized", true).toBool());
+    auto* chkCompact = new QCheckBox("Компактный вид таблиц и карточек", sysCard);
+    chkCompact->setChecked(m_compactView);
+
+    sysL->addWidget(chkWinStart);
+    sysL->addWidget(chkStartMin);
+    sysL->addWidget(chkCompact);
+
+    connect(chkWinStart, &QCheckBox::toggled, this, [setWinStartupEnabled, chkStartMin, feedbackLbl](bool on) {
+        setWinStartupEnabled(on, chkStartMin->isChecked());
+        feedbackLbl->setText(on ? "✓ StereoTweaker добавлен в автозапуск Windows." : "StereoTweaker убран из автозапуска Windows.");
+    });
+    connect(chkStartMin, &QCheckBox::toggled, this, [setWinStartupEnabled, chkWinStart, feedbackLbl](bool minOn) {
+        QSettings st("StereoTipLab", "StereoTweaker");
+        st.setValue("App/StartMinimized", minOn);
+        st.sync();
+        if (chkWinStart->isChecked()) setWinStartupEnabled(true, minOn);
+        feedbackLbl->setText(minOn ? "✓ Программа будет стартовать свёрнутой в трей." : "Программа будет открывать главное окно при старте.");
+    });
+    connect(chkCompact, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_compactViewCheck && m_compactViewCheck->isChecked() != on) {
+            m_compactViewCheck->setChecked(on);
+        }
+    });
+
+    // === 2. Настройки Stereo Agent (задержка, автоскрытие, внешний вид) ===
+    auto [agCard, agL] = makeCard("🤖 Stereo Agent (3D-помощник и задержка скрытия)", "rgba(96,205,255,0.28)");
+    StereoAgentSettings agSt = StereoAiWidget::loadSettings();
+
+    auto* chkAgAutoHide = new QCheckBox("Плавно скрывать 3D-шар в покое (автоскрытие)", agCard);
+    chkAgAutoHide->setChecked(agSt.autoHideEnabled);
+    auto* agDelayRow = new QHBoxLayout();
+    auto* agDelayLbl = new QLabel("Задержка перед скрытием (сек):", agCard);
+    agDelayLbl->setStyleSheet("color:#CFE2FA;font-size:12px;");
+    auto* agDelaySpin = new QSpinBox(agCard);
+    agDelaySpin->setRange(3, 300);
+    agDelaySpin->setValue(qBound(3, agSt.autoHideSeconds, 300));
+    agDelaySpin->setStyleSheet("QSpinBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(96,205,255,0.35);border-radius:6px;padding:3px 8px;}");
+    agDelayRow->addWidget(agDelayLbl);
+    agDelayRow->addWidget(agDelaySpin);
+    agDelayRow->addStretch();
+
+    auto* chkAgCorner = new QCheckBox("Показывать 3D-шар при наведении курсора в угол экрана", agCard);
+    chkAgCorner->setChecked(agSt.hotCornerEnabled);
+    auto* chkAgTts = new QCheckBox("Озвучивать ответы Stereo Agent голосом", agCard);
+    chkAgTts->setChecked(agSt.ttsEnabled);
+    auto* chkAgChime = new QCheckBox("Мягкий почасовой сигнал (куранты)", agCard);
+    chkAgChime->setChecked(agSt.hourlyChimeEnabled);
+
+    auto* agThemeRow = new QHBoxLayout();
+    auto* agThemeLbl = new QLabel("Цвет 3D-шара:", agCard);
+    agThemeLbl->setStyleSheet("color:#CFE2FA;font-size:12px;");
+    auto* agThemeCombo = new QComboBox(agCard);
+    agThemeCombo->addItems({"Синий", "Изумрудный", "Фиолетовый", "Янтарный", "Коралловый"});
+    agThemeCombo->setCurrentIndex(qBound(0, agSt.orbColorTheme, 4));
+    agThemeCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(96,205,255,0.35);border-radius:6px;padding:4px 10px;}");
+    auto* agSaveBtn = new QPushButton("Применить настройки агента", agCard);
+    agSaveBtn->setCursor(Qt::PointingHandCursor);
+    agSaveBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#061220;border:none;border-radius:8px;padding:6px 14px;font-weight:700;font-size:12px;}QPushButton:hover{background:#82DAFF;}");
+    agThemeRow->addWidget(agThemeLbl);
+    agThemeRow->addWidget(agThemeCombo);
+    agThemeRow->addSpacing(12);
+    agThemeRow->addWidget(agSaveBtn);
+    agThemeRow->addStretch();
+
+    agL->addWidget(chkAgAutoHide);
+    agL->addLayout(agDelayRow);
+    agL->addWidget(chkAgCorner);
+    agL->addWidget(chkAgTts);
+    agL->addWidget(chkAgChime);
+    agL->addLayout(agThemeRow);
+
+    connect(agSaveBtn, &QPushButton::clicked, this, [chkAgAutoHide, agDelaySpin, chkAgCorner, chkAgTts, chkAgChime, agThemeCombo, feedbackLbl]() {
+        StereoAgentSettings s = StereoAiWidget::loadSettings();
+        s.autoHideEnabled = chkAgAutoHide->isChecked();
+        s.autoHideSeconds = agDelaySpin->value();
+        s.hotCornerEnabled = chkAgCorner->isChecked();
+        s.ttsEnabled = chkAgTts->isChecked();
+        s.hourlyChimeEnabled = chkAgChime->isChecked();
+        s.orbColorTheme = agThemeCombo->currentIndex();
+        StereoAiWidget::saveSettings(s);
+        StereoAiWidget::instance().applySettings(s);
+        feedbackLbl->setText("✓ Настройки Stereo Agent применены (задержка скрытия: " + QString::number(s.autoHideSeconds) + " сек).");
+    });
+
+    // === 3. Настройки переводчика А⇄Я ===
+    auto [trCard, trL] = makeCard("🌐 Переводчик выделенного текста (А⇄Я)", "rgba(52,211,153,0.32)");
+    auto* chkTransOn = new QCheckBox("Показывать всплывающую кнопку перевода А⇄Я при выделении текста в любых программах", trCard);
+    chkTransOn->setChecked(m_selTranslator ? m_selTranslator->isEnabled() : true);
+    trL->addWidget(chkTransOn);
+    connect(chkTransOn, &QCheckBox::toggled, this, [this, feedbackLbl](bool on) {
+        if (m_selTranslator) m_selTranslator->setEnabled(on);
+        QSettings st("StereoTipLab", "StereoTweaker");
+        st.setValue("Translator/Enabled", on);
+        feedbackLbl->setText(on ? "✓ Всплывающий переводчик А⇄Я включён." : "Всплывающий переводчик А⇄Я отключён.");
+    });
+
+    // === 4. Настройки автономного агента Hermes ===
+    auto [hmCard, hmL] = makeCard("⚡ Автономный агент Hermes (Nous Research, MIT)", "rgba(139,92,246,0.35)");
+    auto* hmRow = new QHBoxLayout();
+    auto* hmModeCombo = new QComboBox(hmCard);
+    hmModeCombo->addItems({"🛡 Безопасный режим (по умолчанию, без прав админа)", "⚡ Автономный агент (терминал и файлы, без прав админа)"});
+    hmModeCombo->setCurrentIndex(HermesAgentBridge::safetyMode() == HermesSafetyMode::Autonomous ? 1 : 0);
+    hmModeCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(139,92,246,0.45);border-radius:6px;padding:4px 10px;}");
+    auto* hmSyncBtn = new QPushButton("🔄 Синхронизировать конфиг", hmCard);
+    hmSyncBtn->setCursor(Qt::PointingHandCursor);
+    hmSyncBtn->setStyleSheet("QPushButton{background:rgba(139,92,246,0.28);color:#EFE8FF;border:1px solid rgba(167,139,250,0.55);border-radius:8px;padding:6px 12px;font-weight:600;font-size:12px;}QPushButton:hover{background:#7C3AED;}");
+    hmRow->addWidget(hmModeCombo, 1);
+    hmRow->addWidget(hmSyncBtn);
+    hmL->addLayout(hmRow);
+    connect(hmModeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [feedbackLbl](int idx) {
+        HermesAgentBridge::setSafetyMode(idx == 1 ? HermesSafetyMode::Autonomous : HermesSafetyMode::Safe);
+        QString d;
+        HermesAgentBridge::syncConfigFromStereoAgent(&d);
+        feedbackLbl->setText("✓ Hermes: " + d);
+    });
+    connect(hmSyncBtn, &QPushButton::clicked, this, [feedbackLbl]() {
+        QString d;
+        HermesAgentBridge::syncConfigFromStereoAgent(&d);
+        feedbackLbl->setText("✓ " + d);
+    });
+
+    vl->addStretch();
+    scroll->setWidget(content);
+    root->addWidget(scroll, 1);
+    root->addWidget(feedbackLbl);
+    return page;
 }

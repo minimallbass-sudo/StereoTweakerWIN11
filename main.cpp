@@ -7,12 +7,13 @@
 #include "NativeModEngine.h"
 #include "StereoTalkEngine.h"
 #include <QSystemTrayIcon>
+#include <QSettings>
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("StereoTweaker");
     app.setOrganizationName("StereoTipLab");
-    app.setApplicationVersion("1.2.1");
+    app.setApplicationVersion("1.2.2");
     AppLogger::init();
     app.setFont(QFont("Segoe UI Variable", 10));
     app.setQuitOnLastWindowClosed(false);
@@ -29,7 +30,8 @@ int main(int argc, char* argv[]) {
 
     MainWindow window;
     const bool argMin = app.arguments().contains("--minimized");
-    const bool startMin = argMin || StereoTalkEngine::loadSettings().startMinimized;
+    const bool appMin = QSettings("StereoTipLab", "StereoTweaker").value("App/StartMinimized", false).toBool();
+    const bool startMin = argMin || appMin || StereoTalkEngine::loadSettings().startMinimized;
     if (!startMin || !QSystemTrayIcon::isSystemTrayAvailable()) {
         window.show();
     }
