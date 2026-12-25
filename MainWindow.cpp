@@ -10,6 +10,8 @@
 #include <QStackedWidget>
 #include <QButtonGroup>
 #include <QActionGroup>
+#include <QKeySequenceEdit>
+#include <QInputDialog>
 #include "StereoAiWidget.h"
 #include "HermesAgentBridge.h"
 #include "StereoOptimaizerEngine.h"
@@ -343,8 +345,8 @@ void MainWindow::setupUi() {
         QList<int> indices;
     };
     const QVector<NavGroupDef> navGroups = {
-        {"Персонализация", "\uE790", "#60CDFF", {0, 1, 10}},
-        {"Система",        "\uE9D9", "#6CCB5F", {4, 5, 6, 7, 8, 13}},
+        {"Персонализация", "\uE790", "#60CDFF", {1, 10}},
+        {"Система",        "\uE9D9", "#6CCB5F", {0, 4, 5, 6, 7, 8, 13}},
         {"Программы Win",  "\uE71D", "#B4A0FF", {2, 3, 9}},
         {"ИИ и голос",     "\uE720", "#24D37F", {11, 12}}
     };
@@ -544,7 +546,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.8", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.9", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -860,6 +862,7 @@ void MainWindow::setupUi() {
     m_stack->addWidget(createStereoOptimaizerTab());
     m_stack->addWidget(createAppSettingsTab());
     setupRecycleBinTray();
+    registerContextHotkeys();
     contentCol->addWidget(m_stack, 1);
 
     // Первый запуск: предупреждение о рисках и предложение создать точку восстановления
@@ -964,24 +967,9 @@ QWidget* MainWindow::createSystemSettingsTab() {
     auto* titleLbl = new QLabel("Настройки системы Windows 11", page);
     titleLbl->setStyleSheet("color: #FFFFFF; font-size: 20px; font-weight: 600;");
 
-    auto* addTweakBtn = new PillExpandButton(makeFluentGlyphIcon("\uE710", QColor("#60CDFF")), "Добавить твик", QColor("#60CDFF"), page);
-    addTweakBtn->setCompactHeight(34);
-    connect(addTweakBtn, &PillExpandButton::clicked, this, [this]() { openAddCustomTweakDialog(); });
-
-    auto* rebuildIconsBtn = new PillExpandButton(makeFluentGlyphIcon("\uE72C", QColor("#FCE100")), "Сбросить кэш иконок", QColor("#FCE100"), page);
-    rebuildIconsBtn->setCompactHeight(34);
-    rebuildIconsBtn->setToolTip("Удаляет iconcache_*.db и перезапускает Проводник (убирает чёрные квадраты на ярлыках)");
-    connect(rebuildIconsBtn, &PillExpandButton::clicked, this, [this]() {
-        SystemTweaks::rebuildIconCacheAndRestartExplorer();
-        m_sysFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12px;");
-        m_sysFeedbackLabel->setText("Кэш иконок очищен, Проводник перезапущен.");
-    });
-
     auto* restartBtn = new PillExpandButton(makeFluentGlyphIcon("\uE777", QColor("#E2E8F0")), "Перезапустить Проводник", QColor("#94A3B8"), page);
     restartBtn->setCompactHeight(34);
     headerRow->addWidget(titleLbl, 1);
-    headerRow->addWidget(addTweakBtn);
-    headerRow->addWidget(rebuildIconsBtn);
     headerRow->addWidget(restartBtn);
     root->addLayout(headerRow);
 
@@ -1002,7 +990,7 @@ QWidget* MainWindow::createSystemSettingsTab() {
     );
 
     auto* allRoot = new QTreeWidgetItem(m_sysCatTree, {"Все категории"});
-    QStringList cats = {"Панель задач", "Проводник", "Оформление", "Игры", "Производительность", "Питание", "Рабочий стол", "Виджеты", "Контекстное меню", "Файловая система", "Ярлыки", "Конфиденциальность", "Реклама", "Буфер обмена"};
+    QStringList cats = {"UAC и безопасность", "Защитник Windows", "Панель задач", "Проводник", "Оформление", "Игры", "Производительность", "Питание", "Рабочий стол", "Виджеты", "Контекстное меню", "Файловая система", "Ярлыки", "Конфиденциальность", "Реклама", "Буфер обмена"};
     for (const QString& c : cats) new QTreeWidgetItem(allRoot, {c});
     allRoot->setExpanded(true);
     m_sysCatTree->setCurrentItem(allRoot);
@@ -1210,27 +1198,29 @@ QWidget* MainWindow::createContextMenuTab() {
         "QPushButton:hover { background-color: #7AD6FF; }"
         "QPushButton:disabled { color: rgba(0,31,42,0.45); background-color: rgba(96,205,255,0.32); }";
 
-    // === 1. Верхняя панель управления слоями и глобальным режимом ===
+    // === 1. Верхняя панель управления видом меню и целью ===
     auto* topBar = new QHBoxLayout();
     topBar->setSpacing(6);
 
-    auto* layerLbl = new QLabel("Слой:", page);
-    layerLbl->setStyleSheet("color: rgba(255,255,255,0.75); font-size: 12px; font-weight: 600;");
+    auto* layerLbl = new QLabel("Вид:", page);
+    layerLbl->setStyleSheet("color: rgba(255,255,255,0.78); font-size: 12px; font-weight: 600;");
     m_viewModeCombo = new QComboBox(page);
-    m_viewModeCombo->addItem("Новое меню Win 11 (1-й экран)", static_cast<int>(MenuViewLayer::ModernWin11));
-    m_viewModeCombo->addItem("Классическое / Доп. параметры (Shift+F10)", static_cast<int>(MenuViewLayer::ClassicFull));
-    m_viewModeCombo->addItem("Все пункты (включая скрытые и Shift)", static_cast<int>(MenuViewLayer::AllEntries));
+    m_viewModeCombo->addItem("Меню Windows 11 (основное)", static_cast<int>(MenuViewLayer::ModernWin11));
+    m_viewModeCombo->addItem("Классическое меню (полное)", static_cast<int>(MenuViewLayer::ClassicFull));
+    m_viewModeCombo->addItem("Все пункты (включая скрытые)", static_cast<int>(MenuViewLayer::AllEntries));
     m_viewModeCombo->setCurrentIndex(ContextMenuEditor::isClassicMenuForced() ? 1 : 0);
     m_viewModeCombo->setStyleSheet(ctrlStyle);
 
+    auto* targetLbl = new QLabel("Где показывать:", page);
+    targetLbl->setStyleSheet("color: rgba(255,255,255,0.72); font-size: 11.5px; font-weight: 600;");
     m_targetCombo = new QComboBox(page);
-    m_targetCombo->addItem("Рабочий стол (фон)", static_cast<int>(ContextTarget::DesktopBackground));
-    m_targetCombo->addItem("Фон внутри папки", static_cast<int>(ContextTarget::FolderBackground));
-    m_targetCombo->addItem("Папка (Directory)", static_cast<int>(ContextTarget::Folders));
-    m_targetCombo->addItem("Все файлы (*)", static_cast<int>(ContextTarget::AllFiles));
-    m_targetCombo->addItem("Формат файла (.ext)", static_cast<int>(ContextTarget::FileExtension));
+    m_targetCombo->addItem("Фон рабочего стола", static_cast<int>(ContextTarget::DesktopBackground));
+    m_targetCombo->addItem("Пустое место в папке", static_cast<int>(ContextTarget::FolderBackground));
+    m_targetCombo->addItem("При клике на папку", static_cast<int>(ContextTarget::Folders));
+    m_targetCombo->addItem("При клике на любой файл", static_cast<int>(ContextTarget::AllFiles));
+    m_targetCombo->addItem("Конкретный тип файла (.ext)", static_cast<int>(ContextTarget::FileExtension));
     m_targetCombo->setStyleSheet(ctrlStyle);
-    m_targetCombo->setFixedWidth(160);
+    m_targetCombo->setFixedWidth(185);
 
     m_quickExtCombo = new QComboBox(page);
     m_quickExtCombo->addItems({".txt", ".png", ".jpg", ".mp4", ".zip", ".rar", ".exe", ".pdf", ".py", ".psd"});
@@ -1246,9 +1236,9 @@ QWidget* MainWindow::createContextMenuTab() {
     m_globalClassicToggleBtn = new QPushButton(page);
     auto refreshGlobalModeBtn = [this, btnStyle, primaryBtnStyle]() {
         bool forced = ContextMenuEditor::isClassicMenuForced();
-        m_globalClassicToggleBtn->setText(forced ? "✓ Классика активна (вернуть Win 11)" : "Вкл. классическое меню навсегда");
+        m_globalClassicToggleBtn->setText(forced ? "✓ Классическое меню (вернуть Win 11)" : "Включить классическое меню");
         m_globalClassicToggleBtn->setStyleSheet(forced ? primaryBtnStyle : btnStyle);
-        m_globalClassicToggleBtn->setToolTip("Глобально переключает меню Проводника Windows 11 через ключ CLSID {86ca1aa0-...}");
+        m_globalClassicToggleBtn->setToolTip("Глобально переключает меню Проводника Windows 11 между современным и классическим");
     };
     refreshGlobalModeBtn();
 
@@ -1259,6 +1249,7 @@ QWidget* MainWindow::createContextMenuTab() {
 
     topBar->addWidget(layerLbl);
     topBar->addWidget(m_viewModeCombo, 1);
+    topBar->addWidget(targetLbl);
     topBar->addWidget(m_targetCombo);
     topBar->addWidget(m_quickExtCombo);
     topBar->addWidget(m_filePathEdit);
@@ -1267,10 +1258,10 @@ QWidget* MainWindow::createContextMenuTab() {
     topBar->addWidget(rescanBtn);
     root->addLayout(topBar);
 
-    // === 1.5 Быстрые пакетные пресеты Stereo Context ===
+    // === 1.5 Быстрые пакетные пресеты + Сохранение/Загрузка своих конфигураций ===
     auto* ctxQuickBar = new QHBoxLayout();
     ctxQuickBar->setSpacing(6);
-    auto* ctxQuickLbl = new QLabel("Быстрые наборы:", page);
+    auto* ctxQuickLbl = new QLabel("Готовые наборы:", page);
     ctxQuickLbl->setStyleSheet("color: rgba(255,255,255,0.72); font-size: 11.5px; font-weight: 600;");
     auto* ctxPresetClassicBtn = new QPushButton("⚡ Классика + Профи", page);
     ctxPresetClassicBtn->setCursor(Qt::PointingHandCursor);
@@ -1281,12 +1272,42 @@ QWidget* MainWindow::createContextMenuTab() {
     auto* ctxPresetDevBtn = new QPushButton("🛠 Всё для разработки", page);
     ctxPresetDevBtn->setCursor(Qt::PointingHandCursor);
     ctxPresetDevBtn->setStyleSheet(btnStyle);
+
+    auto* cfgLbl = new QLabel("Конфигурации:", page);
+    cfgLbl->setStyleSheet("color: #9FD8FF; font-size: 11.5px; font-weight: 600; margin-left: 8px;");
+    m_ctxConfigCombo = new QComboBox(page);
+    m_ctxConfigCombo->setStyleSheet(ctrlStyle);
+    m_ctxConfigCombo->setMinimumWidth(140);
+    auto* cfgSaveBtn = new QPushButton("💾 Сохранить", page);
+    cfgSaveBtn->setCursor(Qt::PointingHandCursor);
+    cfgSaveBtn->setStyleSheet(primaryBtnStyle);
+    auto* cfgLoadBtn = new QPushButton("📂 Загрузить", page);
+    cfgLoadBtn->setCursor(Qt::PointingHandCursor);
+    cfgLoadBtn->setStyleSheet(btnStyle);
+    auto* cfgDelBtn = new QPushButton("🗑", page);
+    cfgDelBtn->setToolTip("Удалить выбранную конфигурацию");
+    cfgDelBtn->setCursor(Qt::PointingHandCursor);
+    cfgDelBtn->setStyleSheet(dangerBtnStyle);
+
     ctxQuickBar->addWidget(ctxQuickLbl);
     ctxQuickBar->addWidget(ctxPresetClassicBtn);
     ctxQuickBar->addWidget(ctxPresetDevBtn);
     ctxQuickBar->addWidget(ctxPresetCleanBtn);
     ctxQuickBar->addStretch();
+    ctxQuickBar->addWidget(cfgLbl);
+    ctxQuickBar->addWidget(m_ctxConfigCombo);
+    ctxQuickBar->addWidget(cfgSaveBtn);
+    ctxQuickBar->addWidget(cfgLoadBtn);
+    ctxQuickBar->addWidget(cfgDelBtn);
     root->addLayout(ctxQuickBar);
+
+    reloadContextConfigsCombo();
+    connect(cfgSaveBtn, &QPushButton::clicked, this, &MainWindow::saveContextConfigDialog);
+    connect(cfgLoadBtn, &QPushButton::clicked, this, [this, refreshGlobalModeBtn]() {
+        loadSelectedContextConfig();
+        refreshGlobalModeBtn();
+    });
+    connect(cfgDelBtn, &QPushButton::clicked, this, &MainWindow::deleteSelectedContextConfig);
 
     connect(ctxPresetClassicBtn, &QPushButton::clicked, this, [this, refreshGlobalModeBtn]() {
         ContextMenuEditor::setClassicMenuForced(true);
@@ -1329,13 +1350,13 @@ QWidget* MainWindow::createContextMenuTab() {
 
     m_entriesTree = new QTreeWidget(page);
     m_entriesTree->setColumnCount(4);
-    m_entriesTree->setHeaderLabels({"Пункт меню", "Слой / Тип", "Порядок / Флаги", "Источник"});
+    m_entriesTree->setHeaderLabels({"Пункт меню", "Вид / Тип", "Порядок и разделители", "Клавиша / Источник"});
     m_entriesTree->header()->setSectionResizeMode(QHeaderView::Interactive);
     m_entriesTree->header()->setStretchLastSection(true);
     m_entriesTree->setColumnWidth(0, 235);
-    m_entriesTree->setColumnWidth(1, 120);
-    m_entriesTree->setColumnWidth(2, 118);
-    m_entriesTree->setColumnWidth(3, 100);
+    m_entriesTree->setColumnWidth(1, 118);
+    m_entriesTree->setColumnWidth(2, 130);
+    m_entriesTree->setColumnWidth(3, 115);
     m_entriesTree->setIconSize(QSize(16, 16));
     m_entriesTree->setStyleSheet(
         "QTreeWidget { background-color: rgba(255,255,255,0.045); color: #FFFFFF; "
@@ -1348,14 +1369,17 @@ QWidget* MainWindow::createContextMenuTab() {
 
     auto* listActions = new QHBoxLayout();
     listActions->setSpacing(5);
-    auto* moveUpBtn = new QPushButton("↑ Вверх", page); moveUpBtn->setStyleSheet(btnStyle);
-    auto* moveDownBtn = new QPushButton("↓ Вниз", page); moveDownBtn->setStyleSheet(btnStyle);
-    auto* sepToggleBtn = new QPushButton("— Разделитель", page); sepToggleBtn->setStyleSheet(btnStyle);
-    auto* dupBtn = new QPushButton("Дубл. в HKCU", page); dupBtn->setStyleSheet(btnStyle);
-    auto* regeditBtn = new QPushButton("Regedit", page); regeditBtn->setStyleSheet(btnStyle);
+    auto* moveUpBtn = new QPushButton("↑ Выше", page); moveUpBtn->setStyleSheet(btnStyle);
+    auto* moveDownBtn = new QPushButton("↓ Ниже", page); moveDownBtn->setStyleSheet(btnStyle);
+    auto* renameBtn = new QPushButton("✏ Переименовать", page); renameBtn->setStyleSheet(btnStyle);
+    auto* sepToggleBtn = new QPushButton("— Разделители ▾", page); sepToggleBtn->setStyleSheet(btnStyle);
+    auto* dupBtn = new QPushButton("Копия", page); dupBtn->setStyleSheet(btnStyle);
+    dupBtn->setToolTip("Создать редактируемую копию пункта в пользовательском реестре");
+    auto* regeditBtn = new QPushButton("Реестр", page); regeditBtn->setStyleSheet(btnStyle);
     auto* delBtn = new QPushButton("Удалить", page); delBtn->setStyleSheet(dangerBtnStyle);
     listActions->addWidget(moveUpBtn);
     listActions->addWidget(moveDownBtn);
+    listActions->addWidget(renameBtn);
     listActions->addWidget(sepToggleBtn);
     listActions->addWidget(dupBtn);
     listActions->addWidget(regeditBtn);
@@ -1438,12 +1462,29 @@ QWidget* MainWindow::createContextMenuTab() {
     m_inspAppliesToEdit->setPlaceholderText("напр.: System.FileExtension:=.txt (необяз.)");
     m_inspAppliesToEdit->setStyleSheet(ctrlStyle);
 
+    auto* hotkeyRow = new QHBoxLayout();
+    hotkeyRow->setSpacing(4);
+    m_inspHotkeyEdit = new QKeySequenceEdit(inspPage);
+    m_inspHotkeyEdit->setMaximumSequenceLength(1);
+    m_inspHotkeyEdit->setStyleSheet(ctrlStyle);
+    m_inspHotkeyEdit->setToolTip("Нажмите сочетание клавиш, например Alt+C или Alt+V");
+    auto* bindHotkeyBtn = new QPushButton("✓ Назначить", inspPage);
+    bindHotkeyBtn->setStyleSheet(primaryBtnStyle);
+    auto* clearHotkeyBtn = new QPushButton("×", inspPage);
+    clearHotkeyBtn->setFixedWidth(28);
+    clearHotkeyBtn->setToolTip("Убрать горячую клавишу");
+    clearHotkeyBtn->setStyleSheet(dangerBtnStyle);
+    hotkeyRow->addWidget(m_inspHotkeyEdit, 1);
+    hotkeyRow->addWidget(bindHotkeyBtn);
+    hotkeyRow->addWidget(clearHotkeyBtn);
+
     form->addRow("Название:", m_inspTitleEdit);
     form->addRow("Команда:", m_inspCmdEdit);
     form->addRow("", cmdVarsRow);
     form->addRow("Иконка:", iconRow);
     form->addRow("Позиция:", m_inspPosCombo);
-    form->addRow("AppliesTo:", m_inspAppliesToEdit);
+    form->addRow("Горячая клавиша:", hotkeyRow);
+    form->addRow("Условие показа:", m_inspAppliesToEdit);
     inspOuter->addLayout(form);
 
     auto* chkGrid = new QGridLayout();
@@ -1475,8 +1516,8 @@ QWidget* MainWindow::createContextMenuTab() {
     m_inspSaveBtn = new QPushButton("Сохранить", inspPage); m_inspSaveBtn->setStyleSheet(primaryBtnStyle);
     m_inspUpBtn = new QPushButton("↑", inspPage); m_inspUpBtn->setStyleSheet(btnStyle); m_inspUpBtn->setFixedWidth(30);
     m_inspDownBtn = new QPushButton("↓", inspPage); m_inspDownBtn->setStyleSheet(btnStyle); m_inspDownBtn->setFixedWidth(30);
-    m_inspDupBtn = new QPushButton("Копия HKCU", inspPage); m_inspDupBtn->setStyleSheet(btnStyle);
-    m_inspRegeditBtn = new QPushButton("Regedit", inspPage); m_inspRegeditBtn->setStyleSheet(btnStyle);
+    m_inspDupBtn = new QPushButton("Копия", inspPage); m_inspDupBtn->setStyleSheet(btnStyle);
+    m_inspRegeditBtn = new QPushButton("Реестр", inspPage); m_inspRegeditBtn->setStyleSheet(btnStyle);
     m_inspDelBtn = new QPushButton("×", inspPage); m_inspDelBtn->setStyleSheet(dangerBtnStyle); m_inspDelBtn->setFixedWidth(30);
     inspBtnRow->addWidget(m_inspSaveBtn);
     inspBtnRow->addWidget(m_inspUpBtn);
@@ -1740,29 +1781,167 @@ QWidget* MainWindow::createContextMenuTab() {
         });
     });
 
-    // Вспомогательные действия (Up / Down / Separator / Duplicate / Regedit / Delete)
-    auto doMove = [this, setFeedback, scheduleCtxRefresh](int delta) {
+    // Вспомогательные действия (Перемещение / Переименование / Разделители / Горячие клавиши / Копия / Реестр / Удалить)
+    auto entryStableKey = [](const ScannedMenuEntry& e) -> QString {
+        return e.hiveName + "|" + (e.regKeyPath.isEmpty() ? e.title : e.regKeyPath);
+    };
+
+    auto doMove = [this, setFeedback, scheduleCtxRefresh, entryStableKey](int delta) {
         int idx = m_selectedCtxIdx;
         if (idx < 0 || idx >= m_scannedEntries.size()) return;
+        int targetIdx = idx + (delta < 0 ? -1 : 1);
+        if (targetIdx < 0 || targetIdx >= m_scannedEntries.size()) return;
+
+        // 1. Сначала пробуем реальное перемещение в реестре Windows
         QString msg, err;
-        bool ok = ContextMenuEditor::moveEntryRelative(m_scannedEntries, idx, delta, &msg, &err);
-        setFeedback(ok, ok ? msg : err);
-        if (ok) scheduleCtxRefresh(qBound(0, idx + delta, m_scannedEntries.size() - 1));
+        bool regOk = ContextMenuEditor::moveEntryRelative(m_scannedEntries, idx, delta, &msg, &err);
+
+        // 2. Всегда сохраняем пользовательский порядок для данного раздела, чтобы ВСЕ пункты можно было менять местами!
+        QStringList orderKeys;
+        for (const auto& e : m_scannedEntries) orderKeys << entryStableKey(e);
+        std::swap(orderKeys[idx], orderKeys[targetIdx]);
+        QSettings st("StereoTipLab", "StereoTweaker");
+        st.setValue(QString("ContextCustomOrder/%1").arg(static_cast<int>(currentTarget())), orderKeys);
+        st.sync();
+
+        setFeedback(true, regOk
+            ? msg
+            : QString("Порядок пункта «%1» обновлён в списке (для системных пунктов порядок в Windows управляется ОС).").arg(m_scannedEntries[idx].title));
+        scheduleCtxRefresh(targetIdx);
     };
     connect(moveUpBtn, &QPushButton::clicked, this, [doMove]() { doMove(-1); });
     connect(moveDownBtn, &QPushButton::clicked, this, [doMove]() { doMove(+1); });
     connect(m_inspUpBtn, &QPushButton::clicked, this, [doMove]() { doMove(-1); });
     connect(m_inspDownBtn, &QPushButton::clicked, this, [doMove]() { doMove(+1); });
 
-    connect(sepToggleBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh]() {
+    auto doRename = [this, setFeedback, scheduleCtxRefresh, entryStableKey]() {
         int idx = m_selectedCtxIdx;
         if (idx < 0 || idx >= m_scannedEntries.size()) return;
         const ScannedMenuEntry entry = m_scannedEntries[idx];
-        bool newSep = !entry.separatorBefore;
+        bool okInp = false;
+        QString newName = QInputDialog::getText(this, "Переименовать пункт меню",
+            QString("Новое название для «%1»:").arg(entry.title), QLineEdit::Normal, entry.title, &okInp).trimmed();
+        if (!okInp || newName.isEmpty() || newName == entry.title) return;
+
+        bool regSaved = false;
         QString err;
-        bool ok = ContextMenuPresets::setEntrySeparator(entry, newSep, entry.separatorAfter, &err);
-        setFeedback(ok, ok ? QString(newSep ? "Добавлен разделитель перед «%1»." : "Разделитель перед «%1» убран.").arg(entry.title) : err);
-        if (ok) scheduleCtxRefresh(idx);
+        if (entry.canEdit) {
+            MenuEntryEditData d;
+            d.title = newName;
+            d.command = entry.command;
+            d.iconPath = entry.iconPath;
+            d.position = entry.position;
+            d.appliesTo = entry.appliesTo;
+            d.separatorBefore = entry.separatorBefore;
+            d.separatorAfter = entry.separatorAfter;
+            d.isExtended = entry.isExtended;
+            d.hasUacShield = entry.hasUacShield;
+            d.noWorkingDirectory = entry.noWorkingDirectory;
+            regSaved = ContextMenuEditor::updateEntry(entry, d, &err);
+        } else if (!entry.regKeyPath.isEmpty() && entry.hiveName != "SYS") {
+            HKEY root = (entry.hiveName == "HKLM") ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
+            HKEY hk = nullptr;
+            if (RegOpenKeyExW(root, entry.regKeyPath.toStdWString().c_str(), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &hk) == ERROR_SUCCESS) {
+                std::wstring wn = newName.toStdWString();
+                regSaved = (RegSetValueExW(hk, L"MUIVerb", 0, REG_SZ, reinterpret_cast<const BYTE*>(wn.c_str()),
+                                           static_cast<DWORD>((wn.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS);
+                RegCloseKey(hk);
+            }
+        }
+        QSettings st("StereoTipLab", "StereoTweaker");
+        st.setValue("ContextCustomTitles/" + entryStableKey(entry), newName);
+        st.sync();
+        setFeedback(true, regSaved
+            ? QString("Пункт переименован в реестре: «%1».").arg(newName)
+            : QString("Название «%1» сохранено в конфигурации (для системных пунктов можно сделать редактируемую копию).").arg(newName));
+        scheduleCtxRefresh(idx);
+    };
+    connect(renameBtn, &QPushButton::clicked, this, doRename);
+    connect(m_entriesTree, &QTreeWidget::itemDoubleClicked, this, [doRename](QTreeWidgetItem*, int) { doRename(); });
+
+    // Меню управления разделителями: добавить сверху / снизу / убрать все
+    auto* sepMenu = new QMenu(sepToggleBtn);
+    sepMenu->setStyleSheet("QMenu{background:#1B212E;color:#FFFFFF;border:1px solid rgba(96,205,255,0.40);border-radius:8px;padding:4px;}QMenu::item{padding:6px 14px;border-radius:5px;font-size:12px;}QMenu::item:selected{background:rgba(96,205,255,0.24);}");
+    auto applySepChange = [this, setFeedback, scheduleCtxRefresh, entryStableKey](int mode) {
+        // mode: 1=toggleBefore, 2=toggleAfter, 3=addBefore, 4=addAfter, 0=clearAll
+        int idx = m_selectedCtxIdx;
+        if (idx < 0 || idx >= m_scannedEntries.size()) return;
+        const ScannedMenuEntry entry = m_scannedEntries[idx];
+        bool newBefore = entry.separatorBefore;
+        bool newAfter = entry.separatorAfter;
+        if (mode == 0) { newBefore = false; newAfter = false; }
+        else if (mode == 1) newBefore = !newBefore;
+        else if (mode == 2) newAfter = !newAfter;
+        else if (mode == 3) newBefore = true;
+        else if (mode == 4) newAfter = true;
+
+        QString err;
+        bool ok = ContextMenuPresets::setEntrySeparator(entry, newBefore, newAfter, &err);
+        QSettings st("StereoTipLab", "StereoTweaker");
+        st.setValue("ContextCustomSepBefore/" + entryStableKey(entry), newBefore);
+        st.setValue("ContextCustomSepAfter/" + entryStableKey(entry), newAfter);
+        st.sync();
+        setFeedback(true, ok
+            ? QString("Разделители у «%1» обновлены (%2).").arg(entry.title,
+                  (newBefore && newAfter) ? "сверху и снизу" : (newBefore ? "сверху" : (newAfter ? "снизу" : "убраны")))
+            : QString("Разделитель у «%1» сохранён в конфигурации (%2).").arg(entry.title, err));
+        scheduleCtxRefresh(idx);
+    };
+    connect(sepMenu->addAction("➕ Добавить разделитель сверху"), &QAction::triggered, this, [applySepChange]() { applySepChange(3); });
+    connect(sepMenu->addAction("➕ Добавить разделитель снизу"), &QAction::triggered, this, [applySepChange]() { applySepChange(4); });
+    connect(sepMenu->addAction("🔄 Переключить разделитель сверху"), &QAction::triggered, this, [applySepChange]() { applySepChange(1); });
+    connect(sepMenu->addAction("🔄 Переключить разделитель снизу"), &QAction::triggered, this, [applySepChange]() { applySepChange(2); });
+    sepMenu->addSeparator();
+    connect(sepMenu->addAction("✖ Убрать все разделители"), &QAction::triggered, this, [applySepChange]() { applySepChange(0); });
+    sepToggleBtn->setMenu(sepMenu);
+
+    // Привязка глобальной горячей клавиши к выбранному пункту
+    auto saveHotkeysToSettings = [this]() {
+        QJsonArray arr;
+        for (const auto& hk : m_ctxHotkeys) {
+            QJsonObject o;
+            o["entryKey"] = hk.entryKey;
+            o["title"] = hk.title;
+            o["command"] = hk.command;
+            o["sequence"] = hk.sequence;
+            arr.append(o);
+        }
+        QSettings st("StereoTipLab", "StereoTweaker");
+        st.setValue("ContextHotkeys/BindingsJson", QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+        st.sync();
+    };
+    connect(bindHotkeyBtn, &QPushButton::clicked, this, [this, entryStableKey, saveHotkeysToSettings, setFeedback, scheduleCtxRefresh]() {
+        int idx = m_selectedCtxIdx;
+        if (idx < 0 || idx >= m_scannedEntries.size() || !m_inspHotkeyEdit) return;
+        const ScannedMenuEntry& e = m_scannedEntries[idx];
+        const QString seq = m_inspHotkeyEdit->keySequence().toString(QKeySequence::PortableText).trimmed();
+        if (seq.isEmpty()) {
+            setFeedback(false, "Нажмите сочетание клавиш (например Alt+C) в поле «Горячая клавиша».");
+            return;
+        }
+        const QString key = entryStableKey(e);
+        // Убираем предыдущую привязку этого пункта или эту же клавишу
+        m_ctxHotkeys.erase(std::remove_if(m_ctxHotkeys.begin(), m_ctxHotkeys.end(), [&](const ContextHotkeyBinding& b) {
+            return b.entryKey == key || b.sequence.compare(seq, Qt::CaseInsensitive) == 0;
+        }), m_ctxHotkeys.end());
+        m_ctxHotkeys.append({key, e.title, e.command, seq});
+        saveHotkeysToSettings();
+        registerContextHotkeys();
+        setFeedback(true, QString("✓ Горячая клавиша %1 назначена на «%2» (работает глобально в Проводнике!).").arg(seq, e.title));
+        scheduleCtxRefresh(idx);
+    });
+    connect(clearHotkeyBtn, &QPushButton::clicked, this, [this, entryStableKey, saveHotkeysToSettings, setFeedback, scheduleCtxRefresh]() {
+        int idx = m_selectedCtxIdx;
+        if (idx < 0 || idx >= m_scannedEntries.size()) return;
+        const QString key = entryStableKey(m_scannedEntries[idx]);
+        m_ctxHotkeys.erase(std::remove_if(m_ctxHotkeys.begin(), m_ctxHotkeys.end(), [&](const ContextHotkeyBinding& b) {
+            return b.entryKey == key;
+        }), m_ctxHotkeys.end());
+        if (m_inspHotkeyEdit) m_inspHotkeyEdit->clear();
+        saveHotkeysToSettings();
+        registerContextHotkeys();
+        setFeedback(true, "Горячая клавиша сброшена.");
+        scheduleCtxRefresh(idx);
     });
 
     auto doDuplicate = [this, setFeedback, scheduleCtxRefresh]() {
@@ -1849,6 +2028,17 @@ QWidget* MainWindow::createContextMenuTab() {
             d.hasUacShield = m_inspUacChk->isChecked();
             d.noWorkingDirectory = m_inspNoWorkDirChk->isChecked();
             ok = ContextMenuEditor::updateEntry(entry, d, &err);
+        } else if (ok) {
+            const QString ek = entry.hiveName + "|" + (entry.regKeyPath.isEmpty() ? entry.title : entry.regKeyPath);
+            QSettings st("StereoTipLab", "StereoTweaker");
+            const QString newTitle = m_inspTitleEdit->text().trimmed();
+            if (!newTitle.isEmpty() && newTitle != entry.title) {
+                st.setValue("ContextCustomTitles/" + ek, newTitle);
+            }
+            st.setValue("ContextCustomSepBefore/" + ek, m_inspSepBeforeChk->isChecked());
+            st.setValue("ContextCustomSepAfter/" + ek, m_inspSepAfterChk->isChecked());
+            st.sync();
+            ContextMenuPresets::setEntrySeparator(entry, m_inspSepBeforeChk->isChecked(), m_inspSepAfterChk->isChecked(), nullptr);
         }
 
         setFeedback(ok, ok
@@ -6594,6 +6784,34 @@ void MainWindow::scanAndPopulateTree(bool) {
     const bool modernView = (layer == MenuViewLayer::ModernWin11);
     m_scannedEntries = ContextMenuEditor::scanEntriesForTarget(target, fileOrExt, layer);
 
+    auto entryStableKey = [](const ScannedMenuEntry& e) -> QString {
+        return e.hiveName + "|" + (e.regKeyPath.isEmpty() ? e.title : e.regKeyPath);
+    };
+
+    // Применяем сохранённые пользовательские переименования, разделители и порядок для всех пунктов
+    QSettings st("StereoTipLab", "StereoTweaker");
+    for (auto& e : m_scannedEntries) {
+        const QString k = entryStableKey(e);
+        const QString customTitle = st.value("ContextCustomTitles/" + k).toString().trimmed();
+        if (!customTitle.isEmpty()) e.title = customTitle;
+        if (st.contains("ContextCustomSepBefore/" + k)) e.separatorBefore = st.value("ContextCustomSepBefore/" + k).toBool();
+        if (st.contains("ContextCustomSepAfter/" + k)) e.separatorAfter = st.value("ContextCustomSepAfter/" + k).toBool();
+    }
+    const QStringList customOrder = st.value(QString("ContextCustomOrder/%1").arg(static_cast<int>(target))).toStringList();
+    if (!customOrder.isEmpty()) {
+        QHash<QString, int> orderMap;
+        for (int idx = 0; idx < customOrder.size(); ++idx) orderMap[customOrder[idx]] = idx;
+        std::stable_sort(m_scannedEntries.begin(), m_scannedEntries.end(), [&](const ScannedMenuEntry& a, const ScannedMenuEntry& b) {
+            const int ia = orderMap.value(entryStableKey(a), 1000000);
+            const int ib = orderMap.value(entryStableKey(b), 1000000);
+            return ia < ib;
+        });
+    }
+
+    // Карта горячих клавиш для отображения в таблице
+    QHash<QString, QString> hkMap;
+    for (const auto& hk : m_ctxHotkeys) hkMap[hk.entryKey] = hk.sequence;
+
     m_entriesTree->blockSignals(true);
     m_entriesTree->clear();
     for (int i = 0; i < m_scannedEntries.size(); ++i) {
@@ -6602,22 +6820,24 @@ void MainWindow::scanAndPopulateTree(bool) {
         auto* parentItem = new QTreeWidgetItem(m_entriesTree);
         parentItem->setText(0, e.hasSubmenu ? (e.title + "  ›") : e.title);
 
-        QString layerTag = e.category == MenuEntryCategory::ModernPackage ? "Win 11 (пакет)"
+        QString layerTag = e.category == MenuEntryCategory::ModernPackage ? "Win 11"
                          : (e.worksInModernMenu ? "Системный"
-                         : (e.isHandler ? "Классика (COM)" : (e.hiveName + " shell")));
+                         : (e.isHandler ? "Классика (COM)" : (e.hiveName == "HKCU" ? "Пользовательский" : "Системный")));
         parentItem->setText(1, layerTag);
 
         QStringList flags;
-        if (e.position.compare("Top", Qt::CaseInsensitive) == 0) flags << "Вверх";
-        else if (e.position.compare("Bottom", Qt::CaseInsensitive) == 0) flags << "Вниз";
-        if (e.separatorBefore) flags << "Сеп. ↑";
-        if (e.separatorAfter) flags << "Сеп. ↓";
+        if (e.position.compare("Top", Qt::CaseInsensitive) == 0) flags << "Сверху";
+        else if (e.position.compare("Bottom", Qt::CaseInsensitive) == 0) flags << "Снизу";
+        if (e.separatorBefore) flags << "Раздел. ↑";
+        if (e.separatorAfter) flags << "Раздел. ↓";
         if (e.isExtended) flags << "Shift";
         if (e.hasUacShield) flags << "UAC";
         if (e.isHiddenByVelocity) flags << "Скрыт Win";
         if (e.isShowMoreOptions) flags << "Shift+F10";
         parentItem->setText(2, flags.isEmpty() ? "—" : flags.join(", "));
-        parentItem->setText(3, e.appName);
+        const QString hkSeq = hkMap.value(entryStableKey(e));
+        parentItem->setText(3, hkSeq.isEmpty() ? e.appName : ("⌨ " + hkSeq));
+        if (!hkSeq.isEmpty()) parentItem->setForeground(3, QColor("#FCE100"));
 
         QPixmap pm = ContextMenuPreviewWidget::loadMenuIcon(e.iconPath, 16);
         if (!pm.isNull()) parentItem->setIcon(0, QIcon(pm));
@@ -6723,21 +6943,30 @@ void MainWindow::selectEntryInInspector(int idx) {
     m_inspUacChk->setChecked(e.hasUacShield);
     m_inspNoWorkDirChk->setChecked(e.noWorkingDirectory);
 
-    m_inspTitleEdit->setEnabled(e.canEdit);
+    m_inspTitleEdit->setEnabled(true);
     m_inspCmdEdit->setEnabled(e.canEdit);
     m_inspIconEdit->setEnabled(e.canEdit);
     m_inspAppliesToEdit->setEnabled(e.canEdit);
     m_inspPosCombo->setEnabled(e.canReorder);
     m_inspVisibleChk->setEnabled(e.canToggle);
-    m_inspSepBeforeChk->setEnabled(e.canEdit);
-    m_inspSepAfterChk->setEnabled(e.canEdit);
+    m_inspSepBeforeChk->setEnabled(true);
+    m_inspSepAfterChk->setEnabled(true);
     m_inspExtendedChk->setEnabled(e.canEdit);
     m_inspUacChk->setEnabled(e.canEdit);
     m_inspNoWorkDirChk->setEnabled(e.canEdit);
 
-    m_inspSaveBtn->setEnabled(e.canEdit || e.canToggle);
-    m_inspUpBtn->setEnabled(e.canReorder);
-    m_inspDownBtn->setEnabled(e.canReorder);
+    if (m_inspHotkeyEdit) {
+        const QString ek = e.hiveName + "|" + (e.regKeyPath.isEmpty() ? e.title : e.regKeyPath);
+        QString foundSeq;
+        for (const auto& hk : m_ctxHotkeys) {
+            if (hk.entryKey == ek) { foundSeq = hk.sequence; break; }
+        }
+        m_inspHotkeyEdit->setKeySequence(foundSeq.isEmpty() ? QKeySequence() : QKeySequence(foundSeq));
+    }
+
+    m_inspSaveBtn->setEnabled(true);
+    m_inspUpBtn->setEnabled(true);
+    m_inspDownBtn->setEnabled(true);
     m_inspDupBtn->setEnabled(e.canEdit && !e.isHandler);
     m_inspRegeditBtn->setEnabled(e.hiveName != "SYS" && !e.regKeyPath.isEmpty());
     m_inspDelBtn->setEnabled(e.canDeletePermanently);
@@ -11131,4 +11360,332 @@ void MainWindow::openSystemRestoreDialog() {
 
     reloadPoints();
     dlg.exec();
+}
+
+static bool parseQtKeySequenceToWin32(const QString& seqStr, UINT& modsOut, UINT& vkOut) {
+    modsOut = 0;
+    vkOut = 0;
+    QKeySequence ks(seqStr);
+    if (ks.isEmpty()) return false;
+    const QKeyCombination kc = ks[0];
+    const Qt::KeyboardModifiers m = kc.keyboardModifiers();
+    if (m & Qt::AltModifier) modsOut |= MOD_ALT;
+    if (m & Qt::ControlModifier) modsOut |= MOD_CONTROL;
+    if (m & Qt::ShiftModifier) modsOut |= MOD_SHIFT;
+    if (m & Qt::MetaModifier) modsOut |= MOD_WIN;
+    const int k = kc.key();
+    if (k >= Qt::Key_A && k <= Qt::Key_Z) {
+        vkOut = static_cast<UINT>('A' + (k - Qt::Key_A));
+    } else if (k >= Qt::Key_0 && k <= Qt::Key_9) {
+        vkOut = static_cast<UINT>('0' + (k - Qt::Key_0));
+    } else if (k >= Qt::Key_F1 && k <= Qt::Key_F12) {
+        vkOut = static_cast<UINT>(VK_F1 + (k - Qt::Key_F1));
+    } else {
+        switch (k) {
+        case Qt::Key_Space: vkOut = VK_SPACE; break;
+        case Qt::Key_Insert: vkOut = VK_INSERT; break;
+        case Qt::Key_Delete: vkOut = VK_DELETE; break;
+        case Qt::Key_Home: vkOut = VK_HOME; break;
+        case Qt::Key_End: vkOut = VK_END; break;
+        case Qt::Key_PageUp: vkOut = VK_PRIOR; break;
+        case Qt::Key_PageDown: vkOut = VK_NEXT; break;
+        default: return false;
+        }
+    }
+    return modsOut != 0 && vkOut != 0;
+}
+
+void MainWindow::registerContextHotkeys() {
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    for (int id = 0x7100; id < 0x7180; ++id) {
+        UnregisterHotKey(hwnd, id);
+    }
+
+    QSettings st("StereoTipLab", "StereoTweaker");
+    const QString rawJson = st.value("ContextHotkeys/BindingsJson").toString();
+    m_ctxHotkeys.clear();
+    if (!rawJson.isEmpty()) {
+        QJsonDocument doc = QJsonDocument::fromJson(rawJson.toUtf8());
+        if (doc.isArray()) {
+            for (const QJsonValue& v : doc.array()) {
+                QJsonObject o = v.toObject();
+                ContextHotkeyBinding b;
+                b.entryKey = o["entryKey"].toString();
+                b.title = o["title"].toString();
+                b.command = o["command"].toString();
+                b.sequence = o["sequence"].toString();
+                if (!b.sequence.isEmpty()) m_ctxHotkeys.append(b);
+            }
+        }
+    }
+
+    for (int i = 0; i < m_ctxHotkeys.size() && i < 120; ++i) {
+        UINT mods = 0, vk = 0;
+        if (parseQtKeySequenceToWin32(m_ctxHotkeys[i].sequence, mods, vk)) {
+            RegisterHotKey(hwnd, 0x7100 + i, mods | MOD_NOREPEAT, vk);
+        }
+    }
+}
+
+bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr* result) {
+    if (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG") {
+        MSG* msg = static_cast<MSG*>(message);
+        if (msg && msg->message == WM_HOTKEY) {
+            const int id = static_cast<int>(msg->wParam);
+            if (id >= 0x7100 && id < 0x7180) {
+                executeContextHotkey(id - 0x7100);
+                if (result) *result = 0;
+                return true;
+            }
+        }
+    }
+    return QMainWindow::nativeEvent(eventType, message, result);
+}
+
+void MainWindow::executeContextHotkey(int hotkeyIndex) {
+    if (hotkeyIndex < 0 || hotkeyIndex >= m_ctxHotkeys.size()) return;
+    const ContextHotkeyBinding hk = m_ctxHotkeys[hotkeyIndex];
+
+    // Получаем путь выделенного файла/папки из активного окна Проводника (фоново, без мелькания)
+    const HWND fg = GetForegroundWindow();
+    const qulonglong fgVal = reinterpret_cast<qulonglong>(fg);
+    std::thread([this, hk, fgVal]() {
+        QString selectedPath;
+        {
+            QProcess p;
+            const QString ps = QString(
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+                "$sh=New-Object -ComObject Shell.Application;"
+                "$out='';"
+                "foreach($w in $sh.Windows()){"
+                "  if([uint64]$w.HWND -eq %1){"
+                "    $sel=$w.Document.SelectedItems();"
+                "    if($sel -and $sel.Count -gt 0){ $out=$sel.Item(0).Path; break }"
+                "    if($w.Document.Folder){ $out=$w.Document.Folder.Self.Path; break }"
+                "  }"
+                "}"
+                "if(-not $out){"
+                "  foreach($w in $sh.Windows()){"
+                "    $sel=$w.Document.SelectedItems();"
+                "    if($sel -and $sel.Count -gt 0){ $out=$sel.Item(0).Path; break }"
+                "  }"
+                "}"
+                "Write-Output $out"
+            ).arg(fgVal);
+            p.start("powershell.exe", {"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps});
+            if (p.waitForFinished(3500)) {
+                selectedPath = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+            }
+        }
+
+        const QString cmdLower = hk.command.toLower();
+        if (cmdLower.contains("--clear-clipboard")) {
+            QMetaObject::invokeMethod(qApp, [this, hk]() {
+                QApplication::clipboard()->clear();
+                if (m_translatorTray && m_translatorTray->isVisible())
+                    m_translatorTray->showMessage("Stereo Context", "Буфер обмена очищен (" + hk.sequence + ")", QSystemTrayIcon::Information, 1800);
+            }, Qt::QueuedConnection);
+            return;
+        }
+        if (cmdLower.contains("--copy-name") || hk.title.contains("Копировать имя", Qt::CaseInsensitive)) {
+            if (!selectedPath.isEmpty()) {
+                QString name = QFileInfo(selectedPath).fileName();
+                if (name.isEmpty()) name = selectedPath;
+                QMetaObject::invokeMethod(qApp, [this, name, hk]() {
+                    QApplication::clipboard()->setText(name);
+                    if (m_translatorTray && m_translatorTray->isVisible())
+                        m_translatorTray->showMessage("Скопировано (" + hk.sequence + ")", name, QSystemTrayIcon::Information, 2000);
+                }, Qt::QueuedConnection);
+            }
+            return;
+        }
+        if (cmdLower.contains("--copy-path") || hk.title.contains("Копировать путь", Qt::CaseInsensitive)) {
+            if (!selectedPath.isEmpty()) {
+                QMetaObject::invokeMethod(qApp, [this, selectedPath, hk]() {
+                    QApplication::clipboard()->setText(selectedPath);
+                    if (m_translatorTray && m_translatorTray->isVisible())
+                        m_translatorTray->showMessage("Путь скопирован (" + hk.sequence + ")", selectedPath, QSystemTrayIcon::Information, 2000);
+                }, Qt::QueuedConnection);
+            }
+            return;
+        }
+        if (cmdLower.contains("--copy-content") && !selectedPath.isEmpty()) {
+            QFile f(selectedPath);
+            if (f.open(QIODevice::ReadOnly)) {
+                QString txt = QString::fromUtf8(f.read(4 * 1024 * 1024));
+                QMetaObject::invokeMethod(qApp, [this, txt, hk]() {
+                    QApplication::clipboard()->setText(txt);
+                    if (m_translatorTray && m_translatorTray->isVisible())
+                        m_translatorTray->showMessage("Содержимое скопировано (" + hk.sequence + ")", hk.title, QSystemTrayIcon::Information, 2000);
+                }, Qt::QueuedConnection);
+            }
+            return;
+        }
+
+        // Общий запуск любой команды пункта меню с подстановкой %1 и %V
+        if (!hk.command.trimmed().isEmpty()) {
+            QString finalCmd = hk.command;
+            if (!selectedPath.isEmpty()) {
+                finalCmd.replace("%1", selectedPath);
+                finalCmd.replace("%V", selectedPath);
+            }
+            QProcess::startDetached("cmd.exe", {"/c", finalCmd});
+        }
+    }).detach();
+}
+
+static QString contextConfigsDir() {
+    QString dir = qEnvironmentVariable("ProgramData", "C:/ProgramData") + "/StereoTweaker/context_configs";
+    QDir().mkpath(dir);
+    return dir;
+}
+
+void MainWindow::reloadContextConfigsCombo() {
+    if (!m_ctxConfigCombo) return;
+    const QString prev = m_ctxConfigCombo->currentText();
+    m_ctxConfigCombo->clear();
+    QDir d(contextConfigsDir());
+    const QStringList files = d.entryList({"*.json"}, QDir::Files, QDir::Name);
+    if (files.isEmpty()) {
+        m_ctxConfigCombo->addItem("(нет сохранённых)", "");
+    } else {
+        for (const QString& f : files) {
+            m_ctxConfigCombo->addItem(QFileInfo(f).completeBaseName(), d.absoluteFilePath(f));
+        }
+        int idx = m_ctxConfigCombo->findText(prev);
+        if (idx >= 0) m_ctxConfigCombo->setCurrentIndex(idx);
+    }
+}
+
+void MainWindow::saveContextConfigDialog() {
+    bool ok = false;
+    QString name = QInputDialog::getText(this, "Сохранить конфигурацию меню",
+        "Введите название конфигурации (сохранит режим, пресеты, горячие клавиши, порядок и названия):",
+        QLineEdit::Normal, "Моя конфигурация", &ok).trimmed();
+    if (!ok || name.isEmpty()) return;
+    name.replace(QRegularExpression("[\\\\/:*?\"<>|]"), "_");
+
+    QJsonObject root;
+    root["name"] = name;
+    root["savedAt"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+    root["classicMenuForced"] = ContextMenuEditor::isClassicMenuForced();
+    root["topBarLabels"] = ContextMenuPresets::isTopBarLabelsEnabled();
+
+    QJsonObject presetsObj;
+    for (const auto& p : ContextMenuPresets::loadPresets()) {
+        presetsObj[p.id] = p.isEnabled;
+    }
+    root["presets"] = presetsObj;
+
+    QJsonArray qfArr;
+    for (const QString& f : ContextMenuPresets::loadQuickFolders()) qfArr.append(f);
+    root["quickFolders"] = qfArr;
+
+    QJsonArray hkArr;
+    for (const auto& hk : m_ctxHotkeys) {
+        QJsonObject o;
+        o["entryKey"] = hk.entryKey;
+        o["title"] = hk.title;
+        o["command"] = hk.command;
+        o["sequence"] = hk.sequence;
+        hkArr.append(o);
+    }
+    root["hotkeys"] = hkArr;
+
+    QSettings st("StereoTipLab", "StereoTweaker");
+    QJsonObject customTitles;
+    st.beginGroup("ContextCustomTitles");
+    for (const QString& k : st.allKeys()) customTitles[k] = st.value(k).toString();
+    st.endGroup();
+    root["customTitles"] = customTitles;
+
+    QJsonObject customOrders;
+    st.beginGroup("ContextCustomOrder");
+    for (const QString& k : st.allKeys()) {
+        QJsonArray arr;
+        for (const QString& item : st.value(k).toStringList()) arr.append(item);
+        customOrders[k] = arr;
+    }
+    st.endGroup();
+    root["customOrders"] = customOrders;
+
+    const QString outPath = contextConfigsDir() + "/" + name + ".json";
+    QFile f(outPath);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        f.close();
+        reloadContextConfigsCombo();
+        int idx = m_ctxConfigCombo ? m_ctxConfigCombo->findText(name) : -1;
+        if (idx >= 0) m_ctxConfigCombo->setCurrentIndex(idx);
+        if (m_ctxFeedbackLabel) {
+            m_ctxFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 11.5px;");
+            m_ctxFeedbackLabel->setText(QString("✓ Конфигурация «%1» сохранена.").arg(name));
+        }
+    }
+}
+
+void MainWindow::loadSelectedContextConfig() {
+    if (!m_ctxConfigCombo) return;
+    const QString path = m_ctxConfigCombo->currentData().toString();
+    if (path.isEmpty() || !QFileInfo::exists(path)) return;
+
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return;
+    QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) return;
+    QJsonObject root = doc.object();
+
+    ContextMenuEditor::setClassicMenuForced(root["classicMenuForced"].toBool(false));
+    ContextMenuPresets::setTopBarLabelsEnabled(root["topBarLabels"].toBool(true));
+
+    const QJsonObject presetsObj = root["presets"].toObject();
+    m_presets = ContextMenuPresets::loadPresets();
+    for (int i = 0; i < m_presets.size(); ++i) {
+        if (presetsObj.contains(m_presets[i].id)) {
+            bool want = presetsObj[m_presets[i].id].toBool();
+            ContextMenuPresets::setPresetEnabled(m_presets[i], want, nullptr);
+            if (m_presetsCombo && i < m_presetsCombo->count()) {
+                m_presetsCombo->setItemText(i, (want ? "✓ " : "+ ") + m_presets[i].title);
+            }
+        }
+    }
+
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("ContextHotkeys/BindingsJson", QString::fromUtf8(QJsonDocument(root["hotkeys"].toArray()).toJson(QJsonDocument::Compact)));
+
+    st.remove("ContextCustomTitles");
+    const QJsonObject titlesObj = root["customTitles"].toObject();
+    for (auto it = titlesObj.begin(); it != titlesObj.end(); ++it) {
+        st.setValue("ContextCustomTitles/" + it.key(), it.value().toString());
+    }
+    st.remove("ContextCustomOrder");
+    const QJsonObject ordersObj = root["customOrders"].toObject();
+    for (auto it = ordersObj.begin(); it != ordersObj.end(); ++it) {
+        QStringList lst;
+        for (const QJsonValue& v : it.value().toArray()) lst << v.toString();
+        st.setValue("ContextCustomOrder/" + it.key(), lst);
+    }
+    st.sync();
+
+    registerContextHotkeys();
+    scanAndPopulateTree(true);
+    if (m_ctxFeedbackLabel) {
+        m_ctxFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 11.5px;");
+        m_ctxFeedbackLabel->setText(QString("✓ Конфигурация «%1» загружена и применена!").arg(root["name"].toString()));
+    }
+}
+
+void MainWindow::deleteSelectedContextConfig() {
+    if (!m_ctxConfigCombo) return;
+    const QString path = m_ctxConfigCombo->currentData().toString();
+    const QString name = m_ctxConfigCombo->currentText();
+    if (path.isEmpty() || !QFileInfo::exists(path)) return;
+    if (QMessageBox::question(this, "Удалить конфигурацию",
+            QString("Удалить сохранённую конфигурацию «%1»?").arg(name)) != QMessageBox::Yes) return;
+    QFile::remove(path);
+    reloadContextConfigsCombo();
+    if (m_ctxFeedbackLabel) {
+        m_ctxFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 11.5px;");
+        m_ctxFeedbackLabel->setText(QString("Конфигурация «%1» удалена.").arg(name));
+    }
 }

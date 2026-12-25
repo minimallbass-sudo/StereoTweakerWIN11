@@ -394,7 +394,114 @@ QVector<SystemTweakItem> SystemTweaks::loadAllTweaks() {
         verboseBoot
     });
 
-    // 5. Контекстное меню по умолчанию
+    // 5. UAC (Контроль учётных записей) и безопасность
+    const QString uacKey = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+    bool uacLua = (readDword(HKEY_LOCAL_MACHINE, uacKey, L"EnableLUA", 1) == 1);
+    list.append({
+        "uac_enable_lua", "UAC и безопасность",
+        "UAC — Контроль учётных записей Windows",
+        "Главный переключатель UAC (EnableLUA). При отключении все программы запускаются с правами администратора без запросов.",
+        "Защищает систему от скрытого запуска программ с правами администратора.",
+        "При отключении полностью убирает запросы UAC (требуется перезагрузка; некоторые UWP-приложения могут требовать UAC).",
+        uacLua
+    });
+
+    bool uacSecureDesktop = (readDword(HKEY_LOCAL_MACHINE, uacKey, L"PromptOnSecureDesktop", 1) == 1);
+    list.append({
+        "uac_secure_desktop", "UAC и безопасность",
+        "Затемнение экрана при запросе UAC (Secure Desktop)",
+        "Переводит экран в защищённый затемнённый режим при появлении окна подтверждения UAC.",
+        "Не позволяет сторонним программам нажимать кнопки в окне UAC.",
+        "При отключении окно UAC появляется мгновенно без затемнения и подвисания экрана.",
+        uacSecureDesktop
+    });
+
+    bool uacAdminPrompt = (readDword(HKEY_LOCAL_MACHINE, uacKey, L"ConsentPromptBehaviorAdmin", 5) != 0);
+    list.append({
+        "uac_admin_prompt", "UAC и безопасность",
+        "Запрос подтверждения UAC для администратора",
+        "Показывать окно «Разрешить этому приложению вносить изменения?» при запуске от администратора.",
+        "Предупреждает перед каждым изменением системы.",
+        "При отключении администратор получает права мгновенно без всплывающего окна UAC (при этом UWP-приложения продолжают работать!).",
+        uacAdminPrompt
+    });
+
+    bool uacInstDetect = (readDword(HKEY_LOCAL_MACHINE, uacKey, L"EnableInstallerDetection", 1) == 1);
+    list.append({
+        "uac_installer_detect", "UAC и безопасность",
+        "Автоопределение установщиков UAC (Installer Detection)",
+        "Автоматически запрашивает повышение прав для файлов с именами setup, install, update и т.д.",
+        "Помогает старым установщикам корректно получать права администратора.",
+        "При отключении Windows перестаёт навязчиво запрашивать права на обычные файлы со словом setup/update в названии.",
+        uacInstDetect
+    });
+
+    // 5.5 Защитник Windows (Microsoft Defender)
+    const QString defRoot = "SOFTWARE\\Policies\\Microsoft\\Windows Defender";
+    const QString defRt = defRoot + "\\Real-Time Protection";
+    const QString defSpy = defRoot + "\\Spynet";
+
+    bool defRtOn = (readDword(HKEY_LOCAL_MACHINE, defRt, L"DisableRealtimeMonitoring", 0) == 0);
+    list.append({
+        "defender_realtime", "Защитник Windows",
+        "Защита в реальном времени (Real-Time Protection)",
+        "Постоянное фоновое сканирование запускаемых файлов и скачиваний антивирусом Microsoft Defender.",
+        "Базовая защита от вирусов в реальном времени.",
+        "При отключении снижается нагрузка на диск и ЦП (для полного срабатывания отключите «Защиту от подделки / Tamper Protection» в Безопасности Windows).",
+        defRtOn
+    });
+
+    bool defAntiSpyOn = (readDword(HKEY_LOCAL_MACHINE, defRoot, L"DisableAntiSpyware", 0) == 0);
+    list.append({
+        "defender_antispyware", "Защитник Windows",
+        "Политика антивируса Microsoft Defender",
+        "Глобальный политический переключатель Microsoft Defender (DisableAntiSpyware).",
+        "Держит встроенный антивирус Windows активным.",
+        "При отключении деактивирует политику Defender (требуется отключённый Tamper Protection и перезагрузка).",
+        defAntiSpyOn
+    });
+
+    bool defCloudOn = (readDword(HKEY_LOCAL_MACHINE, defSpy, L"SpynetReporting", 2) != 0);
+    list.append({
+        "defender_cloud", "Защитник Windows",
+        "Облачная защита Microsoft Defender (MAPS)",
+        "Отправляет метаданные неизвестных файлов в облако Microsoft для быстрой проверки.",
+        "Ускоряет обнаружение новых угроз.",
+        "При отключении Defender работает локально без постоянной отправки данных о файлах в облако.",
+        defCloudOn
+    });
+
+    bool defSamplesOn = (readDword(HKEY_LOCAL_MACHINE, defSpy, L"SubmitSamplesConsent", 1) != 2);
+    list.append({
+        "defender_samples", "Защитник Windows",
+        "Автоматическая отправка образцов файлов в Microsoft",
+        "Разрешает Защитнику Windows отправлять подозрительные файлы на серверы Microsoft.",
+        "Помогает Microsoft анализировать неизвестные программы.",
+        "При отключении запрещает автоматическую отправку ваших файлов в Microsoft (SubmitSamplesConsent = 2).",
+        defSamplesOn
+    });
+
+    bool smartScreenOn = (readDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\System", L"EnableSmartScreen", 1) != 0);
+    list.append({
+        "defender_smartscreen", "Защитник Windows",
+        "Фильтр SmartScreen для приложений и файлов",
+        "Показывает синее окно «Система Windows защитила ваш компьютер» при запуске неподписанных .exe.",
+        "Предупреждает о неизвестных файлах из интернета.",
+        "При отключении убирает блокировку SmartScreen при запуске своих и сторонних утилит.",
+        smartScreenOn
+    });
+
+    bool defPuaOn = (readDword(HKEY_LOCAL_MACHINE, defRoot, L"PUAProtection", 1) != 0);
+    list.append({
+        "defender_pua", "Защитник Windows",
+        "Блокировка потенциально нежелательных программ (PUA)",
+        "Блокирует утилиты, активаторы, твикеры и рекламные установщики как PUA.",
+        "Защищает от случайной установки рекламного ПО.",
+        "При отключении уменьшает количество ложных срабатываний на системные утилиты и твикеры.",
+        defPuaOn
+    });
+
+    // 6. Контекстное меню по умолчанию
     bool isClassic = hasValue(HKEY_CURRENT_USER, "Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32", nullptr);
     list.append({
         "default_context_menu", "Контекстное меню",
@@ -688,6 +795,38 @@ bool SystemTweaks::setTweakEnabled(SystemTweakItem& item, bool enabled, QString*
     } else if (item.id == "security_verbose_status") {
         ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
                         L"VerboseStatus", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "uac_enable_lua") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                        L"EnableLUA", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "uac_secure_desktop") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                        L"PromptOnSecureDesktop", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "uac_admin_prompt") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                        L"ConsentPromptBehaviorAdmin", enabled ? 5 : 0, errorOut);
+    } else if (item.id == "uac_installer_detect") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                        L"EnableInstallerDetection", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "defender_realtime") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection",
+                        L"DisableRealtimeMonitoring", enabled ? 0 : 1, errorOut);
+        writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection",
+                   L"DisableBehaviorMonitoring", enabled ? 0 : 1);
+    } else if (item.id == "defender_antispyware") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows Defender",
+                        L"DisableAntiSpyware", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "defender_cloud") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Spynet",
+                        L"SpynetReporting", enabled ? 2 : 0, errorOut);
+    } else if (item.id == "defender_samples") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Spynet",
+                        L"SubmitSamplesConsent", enabled ? 1 : 2, errorOut);
+    } else if (item.id == "defender_smartscreen") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+                        L"EnableSmartScreen", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "defender_pua") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows Defender",
+                        L"PUAProtection", enabled ? 1 : 0, errorOut);
     } else if (item.id == "default_context_menu") {
         if (enabled) {
             ok = writeStr(HKEY_CURRENT_USER, "Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32",

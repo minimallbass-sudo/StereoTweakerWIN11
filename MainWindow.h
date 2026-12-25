@@ -74,6 +74,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
 
 private:
     void setupUi();
@@ -103,6 +104,12 @@ private:
     void selectEntryInInspector(int idx);
     void openEditContextMenuEntryDialog(int idx);
     void refreshInstalledCandidatesCombo();
+    void registerContextHotkeys();
+    void executeContextHotkey(int hotkeyIndex);
+    void reloadContextConfigsCombo();
+    void saveContextConfigDialog();
+    void loadSelectedContextConfig();
+    void deleteSelectedContextConfig();
 
     void reloadBuiltinAppsTable(const QString& categoryFilter = QString());
     void reloadUpdatesStatus();
@@ -185,6 +192,15 @@ private:
     QLineEdit* m_inspIconEdit = nullptr;
     QLineEdit* m_inspAppliesToEdit = nullptr;
     QComboBox* m_inspPosCombo = nullptr;
+    class QKeySequenceEdit* m_inspHotkeyEdit = nullptr;
+    QComboBox* m_ctxConfigCombo = nullptr;
+    struct ContextHotkeyBinding {
+        QString entryKey;
+        QString title;
+        QString command;
+        QString sequence;
+    };
+    QVector<ContextHotkeyBinding> m_ctxHotkeys;
     QCheckBox* m_inspVisibleChk = nullptr;
     QCheckBox* m_inspSepBeforeChk = nullptr;
     QCheckBox* m_inspSepAfterChk = nullptr;
