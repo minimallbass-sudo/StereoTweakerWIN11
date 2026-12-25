@@ -781,7 +781,7 @@ bool RecommendedSoftware::installViaWinget(const RecommendedAppItem& item, QStri
     QProcess p;
     const QString modeFlag = interactive ? "--interactive" : "--silent";
     p.start("powershell.exe", {
-        "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+        "-NoProfile", "-NonInteractive", "-Command",
         QString("winget install --id %1 --exact --accept-source-agreements --accept-package-agreements %2").arg(item.wingetId, modeFlag)
     });
     if (!p.waitForFinished(600000)) {

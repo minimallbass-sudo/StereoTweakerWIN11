@@ -14,7 +14,7 @@ namespace {
     QString runHiddenPowerShell(const QString& script, int timeoutMs, int* exitCodeOut = nullptr, QString* stderrOut = nullptr) {
         QProcess p;
         p.setProgram("powershell.exe");
-        p.setArguments({"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command",
+        p.setArguments({"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
                         "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " + script});
         p.start();
         if (!p.waitForFinished(timeoutMs)) {

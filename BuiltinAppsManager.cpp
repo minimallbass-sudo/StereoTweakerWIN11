@@ -16,7 +16,6 @@ namespace {
         QStringList args = {
             "-NoProfile",
             "-NonInteractive",
-            "-ExecutionPolicy", "Bypass",
             "-Command", script
         };
         proc.start("powershell.exe", args);

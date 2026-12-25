@@ -536,17 +536,21 @@ void MainWindow::setupUi() {
     connect(m_avExclSideBtn, &QPushButton::clicked, this, [this]() { openDefenderExclusionsDialog(); });
     sideLayout->addWidget(m_avExclSideBtn);
 
-    m_statusBadge = new QLabel(SystemTweaks::isRunningAsAdmin() ? "● Администратор" : "▲ Ограничено", m_sidebar);
-    m_statusBadge->setAlignment(Qt::AlignCenter);
-    m_statusBadge->setToolTip(SystemTweaks::isRunningAsAdmin()
-        ? "Запущено с правами администратора — доступны все твики и реестр Windhawk"
-        : "Запущено без прав администратора — часть системных твиков и запись в Windhawk могут быть ограничены");
-    m_statusBadge->setStyleSheet(SystemTweaks::isRunningAsAdmin()
-        ? "background-color: rgba(108, 203, 95, 0.14); color: #6CCB5F; border: 1px solid rgba(108, 203, 95, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;"
-        : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
+    const bool isAdminNow = SystemTweaks::isRunningAsAdmin();
+    m_statusBadge = new QPushButton(isAdminNow ? "● Администратор" : "▲ Ограничено (вкл. Админ)", m_sidebar);
+    m_statusBadge->setCursor(isAdminNow ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    m_statusBadge->setToolTip(isAdminNow
+        ? "Запущено с правами администратора — доступны все твики, службы, точки восстановления и реестр"
+        : "Нажмите, чтобы в 1 клик перезапустить StereoTweaker от имени администратора");
+    m_statusBadge->setStyleSheet(isAdminNow
+        ? "QPushButton { background-color: rgba(108, 203, 95, 0.14); color: #6CCB5F; border: 1px solid rgba(108, 203, 95, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600; }"
+        : "QPushButton { background-color: rgba(252, 225, 0, 0.16); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.42); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 700; } QPushButton:hover { background-color: rgba(252, 225, 0, 0.28); color: #FFFFFF; }");
+    if (!isAdminNow) {
+        connect(m_statusBadge, &QPushButton::clicked, this, &MainWindow::restartAsAdministrator);
+    }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.9", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.10", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -621,6 +625,18 @@ void MainWindow::setupUi() {
         "padding: 3px 9px; font-size: 11px; font-weight: 600;"
     );
     hb->addWidget(m_osVersionBadge);
+
+    if (!SystemTweaks::isRunningAsAdmin()) {
+        m_headerAdminBtn = new QPushButton("🛡 Права админа (1 клик)", headerBar);
+        m_headerAdminBtn->setCursor(Qt::PointingHandCursor);
+        m_headerAdminBtn->setToolTip("Перезапустить StereoTweaker Win11 от имени администратора в один клик");
+        m_headerAdminBtn->setStyleSheet(
+            "QPushButton { color: #001F2A; background-color: #FCE100; border: none; border-radius: 7px; padding: 3px 10px; font-size: 11px; font-weight: 700; }"
+            "QPushButton:hover { background-color: #FFF066; }"
+        );
+        connect(m_headerAdminBtn, &QPushButton::clicked, this, &MainWindow::restartAsAdministrator);
+        hb->addWidget(m_headerAdminBtn);
+    }
 
     m_headerRestoreBtn = new QPushButton("🛡 Восстановление", headerBar);
     m_headerRestoreBtn->setCursor(Qt::PointingHandCursor);
@@ -7016,9 +7032,17 @@ void MainWindow::openDefenderExclusionsDialog() {
     QPushButton* addExeBtn = box.addButton("Добавить .exe в исключения", QMessageBox::AcceptRole);
     QPushButton* addDirBtn = box.addButton("Добавить папку программы", QMessageBox::ActionRole);
     QPushButton* pickCustomBtn = box.addButton("Выбрать путь/папку...", QMessageBox::ActionRole);
+    QPushButton* adminBtn = !SystemTweaks::isRunningAsAdmin()
+        ? box.addButton("🛡 Перезапустить от админа", QMessageBox::ActionRole)
+        : nullptr;
     box.addButton("Закрыть", QMessageBox::RejectRole);
 
     box.exec();
+
+    if (adminBtn && box.clickedButton() == adminBtn) {
+        restartAsAdministrator();
+        return;
+    }
 
     QString chosenPath;
     if (box.clickedButton() == addExeBtn) {
@@ -11007,9 +11031,59 @@ QWidget* MainWindow::createStereoOptimaizerTab() {
     return page;
 }
 
+void MainWindow::restartAsAdministrator() {
+    const QString exePath = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    const QString workDir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
+    HINSTANCE res = ShellExecuteW(
+        reinterpret_cast<HWND>(winId()),
+        L"runas",
+        exePath.toStdWString().c_str(),
+        L"",
+        workDir.toStdWString().c_str(),
+        SW_SHOWNORMAL
+    );
+    if (reinterpret_cast<INT_PTR>(res) > 32) {
+        qApp->quit();
+    } else {
+        QMessageBox::information(this, "Права администратора",
+            "Запрос прав администратора был отменён пользователем.");
+    }
+}
+
 void MainWindow::showFirstRunDisclaimerAndRestorePrompt() {
     QSettings st("StereoTipLab", "StereoTweaker");
-    if (st.value("App/DisclaimerAcceptedV1", false).toBool()) return;
+    const bool discAccepted = st.value("App/DisclaimerAcceptedV1", false).toBool();
+    const bool exclOffered = st.value("App/DefenderExclOfferedV1", false).toBool();
+    if (discAccepted && exclOffered) return;
+
+    if (discAccepted && !exclOffered) {
+        st.setValue("App/DefenderExclOfferedV1", true);
+        st.sync();
+        QMessageBox box(this);
+        box.setWindowTitle("🛡 Защита StereoTweaker от ложных срабатываний антивируса");
+        box.setIcon(QMessageBox::Information);
+        box.setText("<b>Добавить папку StereoTweaker Win11 в исключения Защитника Windows?</b>");
+        box.setInformativeText(
+            "Программы для тонкой настройки реестра и служб иногда ошибочно помечаются антивирусом.\n"
+            "Вы можете добавить папку программы в исключения прямо сейчас:\n" +
+            QDir::toNativeSeparators(QCoreApplication::applicationDirPath()));
+        QPushButton* addBtn = box.addButton("🛡 Добавить папку в исключения", QMessageBox::AcceptRole);
+        QPushButton* adminBtn = !SystemTweaks::isRunningAsAdmin()
+            ? box.addButton("Перезапустить от админа", QMessageBox::ActionRole)
+            : nullptr;
+        box.addButton("Позже", QMessageBox::RejectRole);
+        box.exec();
+        if (adminBtn && box.clickedButton() == adminBtn) {
+            st.setValue("App/DefenderExclOfferedV1", false);
+            st.sync();
+            restartAsAdministrator();
+        } else if (box.clickedButton() == addBtn) {
+            QString msg;
+            WindhawkBridge::addDefenderExclusionPath(QDir::toNativeSeparators(QCoreApplication::applicationDirPath()), &msg);
+            QMessageBox::information(this, "Исключения Защитника Windows", msg);
+        }
+        return;
+    }
 
     QDialog dlg(this);
     dlg.setWindowTitle("StereoTweaker Win11 — Предупреждение и защита системы");
@@ -11048,16 +11122,34 @@ void MainWindow::showFirstRunDisclaimerAndRestorePrompt() {
     }
     vl->addWidget(chkCreate);
 
+    auto* chkExcl = new QCheckBox("🛡 Добавить папку программы в исключения Защитника Windows (чтобы антивирус не удалял программу)", &dlg);
+    chkExcl->setChecked(SystemRestoreManager::isRunningAsAdmin());
+    chkExcl->setStyleSheet("color:#9BF08E;font-size:12.5px;font-weight:600;spacing:8px;");
+    vl->addWidget(chkExcl);
+
     auto* btnRow = new QHBoxLayout();
     auto* exitBtn = new QPushButton("Выйти из программы", &dlg);
     exitBtn->setCursor(Qt::PointingHandCursor);
     exitBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFD9E6;border:1px solid rgba(255,255,255,0.18);}QPushButton:hover{background:rgba(255,95,109,0.25);color:#FFFFFF;}");
+
+    auto* adminFirstBtn = !SystemRestoreManager::isRunningAsAdmin()
+        ? new QPushButton("🛡 Перезапустить от админа", &dlg)
+        : nullptr;
+    if (adminFirstBtn) {
+        adminFirstBtn->setCursor(Qt::PointingHandCursor);
+        adminFirstBtn->setStyleSheet("QPushButton{background:#FCE100;color:#001F2A;border:none;}QPushButton:hover{background:#FFF066;}");
+        connect(adminFirstBtn, &QPushButton::clicked, &dlg, [this, &dlg]() {
+            dlg.reject();
+            restartAsAdministrator();
+        });
+    }
 
     auto* acceptBtn = new QPushButton("✓ Понимаю и принимаю риски", &dlg);
     acceptBtn->setCursor(Qt::PointingHandCursor);
     acceptBtn->setStyleSheet("QPushButton{background:#6CCB5F;color:#002107;border:none;}QPushButton:hover{background:#82DB76;}");
 
     btnRow->addWidget(exitBtn);
+    if (adminFirstBtn) btnRow->addWidget(adminFirstBtn);
     btnRow->addStretch();
     btnRow->addWidget(acceptBtn);
     vl->addLayout(btnRow);
@@ -11066,12 +11158,19 @@ void MainWindow::showFirstRunDisclaimerAndRestorePrompt() {
     connect(acceptBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
 
     if (dlg.exec() != QDialog::Accepted) {
+        if (adminFirstBtn && !isVisible()) return;
         qApp->quit();
         return;
     }
 
     st.setValue("App/DisclaimerAcceptedV1", true);
+    st.setValue("App/DefenderExclOfferedV1", true);
     st.sync();
+
+    if (chkExcl->isChecked()) {
+        QString exclMsg;
+        WindhawkBridge::addDefenderExclusionPath(QDir::toNativeSeparators(QCoreApplication::applicationDirPath()), &exclMsg);
+    }
 
     if (chkCreate->isChecked()) {
         if (!SystemRestoreManager::isRunningAsAdmin()) {
@@ -11263,6 +11362,13 @@ void MainWindow::openSystemRestoreDialog() {
     actionsRow->addWidget(refreshBtn);
     actionsRow->addWidget(restoreBtn);
     actionsRow->addWidget(wizardBtn);
+    if (!SystemRestoreManager::isRunningAsAdmin()) {
+        auto* adminRpBtn = new QPushButton("🛡 От админа", &dlg);
+        adminRpBtn->setCursor(Qt::PointingHandCursor);
+        adminRpBtn->setStyleSheet("QPushButton{background:#FCE100;color:#001F2A;border:none;font-weight:700;}");
+        connect(adminRpBtn, &QPushButton::clicked, &dlg, [this, &dlg]() { dlg.reject(); restartAsAdministrator(); });
+        actionsRow->addWidget(adminRpBtn);
+    }
     actionsRow->addStretch();
     actionsRow->addWidget(closeBtn);
     vl->addLayout(actionsRow);

@@ -276,7 +276,7 @@ QVector<AvailableUpdateItem> UpdatesManager::checkAllUpdates(ProgressFn onProgre
         int rc = 0;
         bool timedOut = false;
         QString wuOut = stripSpinners(runExeUtf8("powershell.exe",
-            {"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", psWu},
+            {"-NoProfile", "-NonInteractive", "-Command", psWu},
             35000, &rc, &timedOut));
         if (timedOut) {
             notes << "Windows Update не ответил за 35 сек (проверьте интернет или службу wuauserv).";
@@ -386,7 +386,7 @@ UpdateInstallReport UpdatesManager::upgradeAllAutomatically(ProgressFn onProgres
         int rc = 0;
         bool timedOut = false;
         QString out = stripSpinners(runExeUtf8("powershell.exe",
-            {"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", psInstallWu},
+            {"-NoProfile", "-NonInteractive", "-Command", psInstallWu},
             240000, &rc, &timedOut));
         if (timedOut) {
             details << "Установка обновлений Windows превысила таймаут 4 мин.";

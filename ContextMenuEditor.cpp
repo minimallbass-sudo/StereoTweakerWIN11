@@ -1,4 +1,5 @@
 #include "ContextMenuEditor.h"
+#include <QSettings>
 #include <windows.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -638,8 +639,8 @@ namespace {
 
             DWORD cmdFlags = 0;
             readRegDword(hRoot, fullItemPath, L"CommandFlags", cmdFlags);
-            bool sepBefore = (cmdFlags & kCmdFlagSepBefore) != 0;
-            bool sepAfter  = (cmdFlags & kCmdFlagSepAfter) != 0;
+            bool sepBefore = ((cmdFlags & kCmdFlagSepBefore) != 0) || hasRegValue(hRoot, fullItemPath, L"SeparatorBefore");
+            bool sepAfter  = ((cmdFlags & kCmdFlagSepAfter) != 0)  || hasRegValue(hRoot, fullItemPath, L"SeparatorAfter");
 
             bool isExtended = hasRegValue(hRoot, fullItemPath, L"Extended");
             bool hasUac     = hasRegValue(hRoot, fullItemPath, L"HasLUAShield");
@@ -987,6 +988,30 @@ QVector<ScannedMenuEntry> ContextMenuEditor::scanEntriesForTarget(ContextTarget 
         entries.append(more);
     }
 
+    // Применяем сохранённые пользовательские названия, разделители и порядок для ВСЕХ потребителей (список + песочница)
+    auto entryStableKey = [](const ScannedMenuEntry& e) -> QString {
+        return e.hiveName + "|" + (e.regKeyPath.isEmpty() ? e.title : e.regKeyPath);
+    };
+    QSettings st("StereoTipLab", "StereoTweaker");
+    for (auto& e : entries) {
+        const QString k = entryStableKey(e);
+        const QString customTitle = st.value("ContextCustomTitles/" + k).toString().trimmed();
+        if (!customTitle.isEmpty()) e.title = customTitle;
+        if (st.contains("ContextCustomSepBefore/" + k)) e.separatorBefore = st.value("ContextCustomSepBefore/" + k).toBool();
+        if (st.contains("ContextCustomSepAfter/" + k)) e.separatorAfter = st.value("ContextCustomSepAfter/" + k).toBool();
+    }
+    const QStringList customOrder = st.value(QString("ContextCustomOrder/%1").arg(static_cast<int>(target))).toStringList();
+    if (!customOrder.isEmpty()) {
+        QHash<QString, int> orderMap;
+        for (int idx = 0; idx < customOrder.size(); ++idx) orderMap[customOrder[idx]] = idx;
+        std::stable_sort(entries.begin(), entries.end(), [&](const ScannedMenuEntry& a, const ScannedMenuEntry& b) {
+            if (a.isShowMoreOptions != b.isShowMoreOptions) return !a.isShowMoreOptions;
+            const int ia = orderMap.value(entryStableKey(a), 1000000);
+            const int ib = orderMap.value(entryStableKey(b), 1000000);
+            return ia < ib;
+        });
+    }
+
     return entries;
 }
 
@@ -1295,9 +1320,18 @@ bool ContextMenuEditor::updateEntry(const ScannedMenuEntry& entry, const MenuEnt
     HKEY hKey = nullptr;
     LONG openRes = RegOpenKeyExW(root, entry.regKeyPath.toStdWString().c_str(),
                                  0, KEY_READ | KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_WOW64_64KEY, &hKey);
+    if (openRes != ERROR_SUCCESS && root == HKEY_LOCAL_MACHINE) {
+        // Автоматически создаём редактируемое перекрытие в HKCU (Windows объединяет HKCU поверх HKLM)
+        LONG cpErr = 0;
+        if (copyRegTree(HKEY_LOCAL_MACHINE, entry.regKeyPath, HKEY_CURRENT_USER, entry.regKeyPath, &cpErr)) {
+            root = HKEY_CURRENT_USER;
+            openRes = RegOpenKeyExW(root, entry.regKeyPath.toStdWString().c_str(),
+                                    0, KEY_READ | KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_WOW64_64KEY, &hKey);
+        }
+    }
     if (openRes != ERROR_SUCCESS) {
         if (errorOut) {
-            *errorOut = QString("Нет прав на изменение ключа %1 (код %2). Запустите программу от имени администратора или нажмите «Дублировать в HKCU».")
+            *errorOut = QString("Нет прав на изменение ключа %1 (код %2). Перезапустите программу от имени администратора.")
                             .arg(entry.hiveName).arg(openRes);
         }
         return false;
@@ -1340,6 +1374,12 @@ bool ContextMenuEditor::updateEntry(const ScannedMenuEntry& entry, const MenuEnt
     } else {
         ok = writeRegDword(hKey, L"CommandFlags", flags) && ok;
     }
+
+    // Дополнительно пишем/удаляем строковые SeparatorBefore / SeparatorAfter для классического меню Explorer
+    if (data.separatorBefore) writeRegStr(hKey, L"SeparatorBefore", "");
+    else RegDeleteValueW(hKey, L"SeparatorBefore");
+    if (data.separatorAfter) writeRegStr(hKey, L"SeparatorAfter", "");
+    else RegDeleteValueW(hKey, L"SeparatorAfter");
 
     auto setOrDeleteFlag = [&](const wchar_t* name, bool enabled) {
         if (enabled) ok = writeRegStr(hKey, name, "") && ok;
@@ -1609,6 +1649,7 @@ bool ContextMenuEditor::addCustomEntry(ContextTarget target, const QString& extO
     }
     if (addSeparator) {
         writeRegDword(hItem, L"CommandFlags", kCmdFlagSepBefore);
+        writeRegStr(hItem, L"SeparatorBefore", "");
     }
 
     if (!subItemsRaw.isEmpty()) {

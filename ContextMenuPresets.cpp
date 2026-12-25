@@ -337,7 +337,7 @@ bool ContextMenuPresets::addQuickCommand(ContextTarget target,
 
 bool ContextMenuPresets::setEntrySeparator(const ScannedMenuEntry& entry, bool sepBefore, bool sepAfter, QString* errorOut) {
     if (entry.hiveName == "SYS" || entry.isHandler || entry.regKeyPath.isEmpty()) {
-        if (errorOut) *errorOut = "Сепаратор можно добавить только к обычным shell-пунктам меню.";
+        if (errorOut) *errorOut = "Сепаратор в реестре поддерживается для обычных shell-пунктов меню.";
         return false;
     }
 
@@ -345,12 +345,18 @@ bool ContextMenuPresets::setEntrySeparator(const ScannedMenuEntry& entry, bool s
     HKEY hKey = nullptr;
     LONG openRes = RegOpenKeyExW(root, entry.regKeyPath.toStdWString().c_str(),
                                  0, KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY, &hKey);
+    if (openRes != ERROR_SUCCESS && root == HKEY_LOCAL_MACHINE) {
+        // Создаём пользовательское перекрытие в HKCU, чтобы разделитель применился даже без прав записи в HKLM
+        openRes = RegCreateKeyExW(HKEY_CURRENT_USER, entry.regKeyPath.toStdWString().c_str(),
+                                  0, nullptr, REG_OPTION_NON_VOLATILE,
+                                  KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &hKey, nullptr);
+    }
     if (openRes != ERROR_SUCCESS) {
-        if (errorOut) *errorOut = QString("Нет прав для изменения сепаратора у этого пункта (код %1). Запустите от имени администратора.").arg(openRes);
+        if (errorOut) *errorOut = QString("Нет прав для изменения разделителя у этого пункта (код %1). Перезапустите от имени администратора.").arg(openRes);
         return false;
     }
 
-    // Сохраняем остальные биты CommandFlags и переключаем только 0x20 / 0x40
+    // Сохраняем остальные биты CommandFlags и переключаем 0x20 / 0x40
     DWORD flags = 0;
     DWORD type = 0, sz = sizeof(DWORD);
     if (RegQueryValueExW(hKey, L"CommandFlags", nullptr, &type, reinterpret_cast<LPBYTE>(&flags), &sz) != ERROR_SUCCESS || type != REG_DWORD) {
@@ -368,9 +374,17 @@ bool ContextMenuPresets::setEntrySeparator(const ScannedMenuEntry& entry, bool s
         res = RegSetValueExW(hKey, L"CommandFlags", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&flags), sizeof(flags));
     }
 
+    // Обязательно пишем/удаляем строковые SeparatorBefore и SeparatorAfter (именно их читает классический Explorer!)
+    const wchar_t emptyStr[] = L"";
+    if (sepBefore) RegSetValueExW(hKey, L"SeparatorBefore", 0, REG_SZ, reinterpret_cast<const BYTE*>(emptyStr), sizeof(emptyStr));
+    else RegDeleteValueW(hKey, L"SeparatorBefore");
+
+    if (sepAfter) RegSetValueExW(hKey, L"SeparatorAfter", 0, REG_SZ, reinterpret_cast<const BYTE*>(emptyStr), sizeof(emptyStr));
+    else RegDeleteValueW(hKey, L"SeparatorAfter");
+
     RegCloseKey(hKey);
     if (res != ERROR_SUCCESS) {
-        if (errorOut) *errorOut = QString("Ошибка записи CommandFlags (код %1).").arg(res);
+        if (errorOut) *errorOut = QString("Ошибка записи разделителя (код %1).").arg(res);
         return false;
     }
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);

@@ -139,6 +139,7 @@ private:
     void rebuildModInspectorWindow(int modIndex);
     void openDonateDialog();
     void openDefenderExclusionsDialog();
+    void restartAsAdministrator();
     void openSystemRestoreDialog();
     void showFirstRunDisclaimerAndRestorePrompt();
     bool promptRestoreBeforeCriticalChange(const QString& actionTitle);
@@ -149,6 +150,7 @@ private:
     QLabel* m_brandSubLbl = nullptr;
     QLabel* m_pageHeaderTitle = nullptr;
     QLabel* m_osVersionBadge = nullptr;
+    QPushButton* m_headerAdminBtn = nullptr;
     QPushButton* m_headerRestoreBtn = nullptr;
     QPushButton* m_headerTranslatorBtn = nullptr;
     bool m_sessionRestoreCreated = false;
@@ -166,7 +168,7 @@ private:
     QVector<QPushButton*> m_navButtons;
     QPushButton* m_donateSideBtn = nullptr;
     QPushButton* m_avExclSideBtn = nullptr;
-    QLabel* m_statusBadge = nullptr;
+    QPushButton* m_statusBadge = nullptr;
 
     // Вкладка "Настройки системы"
     QTreeWidget* m_sysCatTree = nullptr;
