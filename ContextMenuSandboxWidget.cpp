@@ -67,36 +67,116 @@ namespace {
         return QDir::toNativeSeparators(filePath);
     }
 
+    void enableDarkWin32Menus() {
+        static bool done = false;
+        if (done) return;
+        done = true;
+        HMODULE hUx = LoadLibraryW(L"uxtheme.dll");
+        if (!hUx) return;
+        using SetPreferredAppModeFn = int(WINAPI*)(int);
+        using FlushMenuThemesFn = void(WINAPI*)();
+        auto setMode = reinterpret_cast<SetPreferredAppModeFn>(GetProcAddress(hUx, MAKEINTRESOURCEA(135)));
+        auto flush = reinterpret_cast<FlushMenuThemesFn>(GetProcAddress(hUx, MAKEINTRESOURCEA(136)));
+        if (setMode) setMode(2); // ForceDark — совпадает с тёмной темой Windows 11
+        if (flush) flush();
+    }
+
+    bool menuContainsSubstring(HMENU hMenu, const QString& needle) {
+        const int cnt = GetMenuItemCount(hMenu);
+        wchar_t buf[256];
+        for (int i = 0; i < cnt; ++i) {
+            MENUITEMINFOW mii{};
+            mii.cbSize = sizeof(mii);
+            mii.fMask = MIIM_STRING;
+            mii.dwTypeData = buf;
+            mii.cch = 255;
+            if (GetMenuItemInfoW(hMenu, i, TRUE, &mii) && mii.cch > 0) {
+                QString txt = QString::fromWCharArray(buf).remove('&');
+                if (txt.contains(needle, Qt::CaseInsensitive)) return true;
+            }
+        }
+        return false;
+    }
+
     bool showRealNativeShellContextMenu(HWND ownerHwnd, ContextTarget target, const QString& extOrFile, bool extendedShift) {
+        enableDarkWin32Menus();
+
         IShellFolder* pDesktop = nullptr;
         if (FAILED(SHGetDesktopFolder(&pDesktop)) || !pDesktop) return false;
 
         IContextMenu* pMenu = nullptr;
-        if (target == ContextTarget::DesktopBackground) {
-            pDesktop->CreateViewObject(ownerHwnd, IID_IContextMenu, reinterpret_cast<void**>(&pMenu));
+        HKEY assocKeys[3] = {nullptr, nullptr, nullptr};
+        UINT assocCount = 0;
+
+        if (target == ContextTarget::DesktopBackground || target == ContextTarget::FolderBackground) {
+            QString folderPath;
+            if (target == ContextTarget::DesktopBackground) {
+                PWSTR deskPath = nullptr;
+                if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &deskPath)) && deskPath) {
+                    folderPath = QString::fromWCharArray(deskPath);
+                    CoTaskMemFree(deskPath);
+                }
+            }
+            if (folderPath.isEmpty()) {
+                folderPath = ensureRealSandboxPath(ContextTarget::FolderBackground, extOrFile);
+            }
+
+            PIDLIST_ABSOLUTE pidl = nullptr;
+            IShellFolder* pFolder = nullptr;
+            if (SUCCEEDED(SHParseDisplayName(folderPath.toStdWString().c_str(), nullptr, &pidl, 0, nullptr)) && pidl) {
+                SHBindToObject(nullptr, pidl, nullptr, IID_IShellFolder, reinterpret_cast<void**>(&pFolder));
+            }
+
+            // Объединяем реальные ветки ассоциаций Windows Explorer: Directory\Background + DesktopBackground
+            if (target == ContextTarget::DesktopBackground) {
+                if (RegOpenKeyExW(HKEY_CLASSES_ROOT, L"DesktopBackground", 0, KEY_READ, &assocKeys[assocCount]) == ERROR_SUCCESS) assocCount++;
+            }
+            if (RegOpenKeyExW(HKEY_CLASSES_ROOT, L"Directory\\Background", 0, KEY_READ, &assocKeys[assocCount]) == ERROR_SUCCESS) assocCount++;
+
+            if (pFolder && assocCount > 0) {
+                DEFCONTEXTMENU dcm{};
+                dcm.hwnd = ownerHwnd;
+                dcm.pidlFolder = pidl;
+                dcm.psf = pFolder;
+                dcm.cidl = 0;
+                dcm.apidl = nullptr;
+                dcm.cKeys = assocCount;
+                dcm.aKeys = assocKeys;
+                SHCreateDefaultContextMenu(&dcm, IID_IContextMenu, reinterpret_cast<void**>(&pMenu));
+            }
+            if (!pMenu && pFolder) {
+                pFolder->CreateViewObject(ownerHwnd, IID_IContextMenu, reinterpret_cast<void**>(&pMenu));
+            }
+            if (!pMenu && target == ContextTarget::DesktopBackground) {
+                pDesktop->CreateViewObject(ownerHwnd, IID_IContextMenu, reinterpret_cast<void**>(&pMenu));
+            }
+            if (pFolder) pFolder->Release();
+            if (pidl) CoTaskMemFree(pidl);
         } else {
             const QString realPath = ensureRealSandboxPath(target, extOrFile);
             PIDLIST_ABSOLUTE pidl = nullptr;
             if (SUCCEEDED(SHParseDisplayName(realPath.toStdWString().c_str(), nullptr, &pidl, 0, nullptr)) && pidl) {
-                if (target == ContextTarget::FolderBackground) {
-                    IShellFolder* pFolder = nullptr;
-                    if (SUCCEEDED(SHBindToObject(nullptr, pidl, nullptr, IID_IShellFolder, reinterpret_cast<void**>(&pFolder))) && pFolder) {
-                        pFolder->CreateViewObject(ownerHwnd, IID_IContextMenu, reinterpret_cast<void**>(&pMenu));
-                        pFolder->Release();
-                    }
-                } else {
-                    IShellFolder* pParent = nullptr;
-                    PCUITEMID_CHILD childPidl = nullptr;
-                    if (SUCCEEDED(SHBindToParent(pidl, IID_IShellFolder, reinterpret_cast<void**>(&pParent), &childPidl)) && pParent) {
-                        pParent->GetUIObjectOf(ownerHwnd, 1, &childPidl, IID_IContextMenu, nullptr, reinterpret_cast<void**>(&pMenu));
-                        pParent->Release();
-                    }
+                IShellFolder* pParent = nullptr;
+                PCUITEMID_CHILD childPidl = nullptr;
+                if (SUCCEEDED(SHBindToParent(pidl, IID_IShellFolder, reinterpret_cast<void**>(&pParent), &childPidl)) && pParent) {
+                    pParent->GetUIObjectOf(ownerHwnd, 1, &childPidl, IID_IContextMenu, nullptr, reinterpret_cast<void**>(&pMenu));
+                    pParent->Release();
                 }
                 CoTaskMemFree(pidl);
             }
         }
         pDesktop->Release();
-        if (!pMenu) return false;
+
+        auto closeAssocKeys = [&]() {
+            for (UINT i = 0; i < assocCount; ++i) {
+                if (assocKeys[i]) RegCloseKey(assocKeys[i]);
+            }
+        };
+
+        if (!pMenu) {
+            closeAssocKeys();
+            return false;
+        }
 
         // Регистрируем легковесное вспомогательное окно для маршрутизации подменю IContextMenu2/3
         static bool clsReg = false;
@@ -115,6 +195,7 @@ namespace {
         if (!hMenu) {
             if (hostWnd) DestroyWindow(hostWnd);
             pMenu->Release();
+            closeAssocKeys();
             return false;
         }
 
@@ -124,7 +205,20 @@ namespace {
             DestroyMenu(hMenu);
             if (hostWnd) DestroyWindow(hostWnd);
             pMenu->Release();
+            closeAssocKeys();
             return false;
+        }
+
+        // Для фона рабочего стола и папки добавляем верхние пункты представления Explorer (Вид, Сортировка, Обновить),
+        // которые в самом Проводнике добавляет IShellView поверх IContextMenu
+        if (target == ContextTarget::DesktopBackground || target == ContextTarget::FolderBackground) {
+            if (!menuContainsSubstring(hMenu, "Обновить") && !menuContainsSubstring(hMenu, "Refresh")) {
+                int pos = 0;
+                InsertMenuW(hMenu, pos++, MF_BYPOSITION | MF_STRING | MF_GRAYED, 0x8101, L"Вид");
+                InsertMenuW(hMenu, pos++, MF_BYPOSITION | MF_STRING | MF_GRAYED, 0x8102, L"Сортировка");
+                InsertMenuW(hMenu, pos++, MF_BYPOSITION | MF_STRING, 0x8103, L"Обновить");
+                InsertMenuW(hMenu, pos++, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
+            }
         }
 
         pMenu->QueryInterface(IID_IContextMenu2, reinterpret_cast<void**>(&g_activeIcm2));
@@ -135,7 +229,7 @@ namespace {
         SetForegroundWindow(menuHwnd);
         UINT cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN, pt.x, pt.y, menuHwnd, nullptr);
 
-        if (cmd > 0) {
+        if (cmd > 0 && cmd < 0x8000) {
             CMINVOKECOMMANDINFOEX ici{};
             ici.cbSize = sizeof(ici);
             ici.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
@@ -152,6 +246,7 @@ namespace {
         DestroyMenu(hMenu);
         if (hostWnd) DestroyWindow(hostWnd);
         pMenu->Release();
+        closeAssocKeys();
         return true;
     }
     class ClickableMockTile : public QFrame {
