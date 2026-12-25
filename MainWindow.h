@@ -94,6 +94,8 @@ private:
     QWidget* createAiTab();
 
     void switchTab(int index);
+    void showTabLoadingOverlay(int tabIndex, const QString& text);
+    void hideTabLoadingOverlay(int tabIndex);
     void reloadSystemTweaksList(const QString& categoryFilter = QString());
 
     ContextTarget currentTarget() const;
@@ -146,6 +148,12 @@ private:
     bool promptRestoreBeforeCriticalChange(const QString& actionTitle);
 
     QStackedWidget* m_stack = nullptr;
+    class CircularLoadingOverlay* m_tabLoadingOverlay = nullptr;
+    int m_loadingTabIndex = -1;
+    bool m_builtinAppsLoading = false;
+    bool m_uninstLoading = false;
+    bool m_startupLoading = false;
+    bool m_servicesLoading = false;
     QFrame* m_sidebar = nullptr;
     QLabel* m_brandTitleLbl = nullptr;
     QLabel* m_brandSubLbl = nullptr;

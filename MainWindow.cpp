@@ -25,6 +25,88 @@
 #include "WindhawkSourceParser.h"
 #include "WindhawkModSandboxWidget.h"
 
+#include <QPainter>
+// Плавный круговой индикатор загрузки поверх активной вкладки (60 FPS, не блокирует интерфейс)
+class CircularLoadingOverlay : public QWidget {
+public:
+    explicit CircularLoadingOverlay(QWidget* parent = nullptr) : QWidget(parent) {
+        setAttribute(Qt::WA_TransparentForMouseEvents, false);
+        setStyleSheet("background: transparent;");
+        hide();
+        m_timer = new QTimer(this);
+        m_timer->setInterval(16);
+        connect(m_timer, &QTimer::timeout, this, [this]() {
+            m_angle = (m_angle + 6) % 360;
+            update();
+        });
+    }
+
+    void start(const QString& text) {
+        m_text = text;
+        if (parentWidget()) setGeometry(parentWidget()->rect());
+        raise();
+        show();
+        if (!m_timer->isActive()) m_timer->start();
+        update();
+    }
+
+    void stop() {
+        if (m_timer->isActive()) m_timer->stop();
+        hide();
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == parentWidget() && event->type() == QEvent::Resize) {
+            setGeometry(parentWidget()->rect());
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        // Полупрозрачная затемняющая подложка внутри окна вкладки
+        p.fillRect(rect(), QColor(10, 15, 26, 178));
+
+        const QPointF c = rect().center();
+        const QRectF card(c.x() - 155, c.y() - 78, 310, 156);
+        p.setBrush(QColor(18, 26, 44, 240));
+        p.setPen(QPen(QColor(96, 205, 255, 85), 1.4));
+        p.drawRoundedRect(card, 16, 16);
+
+        // Круговой прогресс-индикатор
+        const QRectF ring(c.x() - 26, c.y() - 50, 52, 52);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(255, 255, 255, 32), 4.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawEllipse(ring);
+
+        // Внешнее мягкое свечение дуги
+        p.setPen(QPen(QColor(96, 205, 255, 70), 8.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(ring, -m_angle * 16, 110 * 16);
+
+        // Основная яркая дуга загрузки
+        p.setPen(QPen(QColor("#60CDFF"), 4.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(ring, -m_angle * 16, 110 * 16);
+
+        // Текст статуса загрузки
+        QFont f = p.font();
+        f.setPixelSize(13);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(QColor("#EAF4FF"));
+        p.drawText(QRectF(card.left() + 14, c.y() + 14, card.width() - 28, 44),
+                   Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
+                   m_text.isEmpty() ? "Загрузка…" : m_text);
+    }
+
+private:
+    QTimer* m_timer = nullptr;
+    int m_angle = 0;
+    QString m_text;
+};
+
 // Запрет случайного изменения значений модов колёсиком мыши — только кликом / стрелкой
 class NoWheelFilter : public QObject {
 public:
@@ -551,7 +633,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.15", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.16", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -878,6 +960,8 @@ void MainWindow::setupUi() {
     m_stack->addWidget(m_stereoTalkWidget);
     m_stack->addWidget(createStereoOptimaizerTab());
     m_stack->addWidget(createAppSettingsTab());
+    m_tabLoadingOverlay = new CircularLoadingOverlay(m_stack);
+    m_stack->installEventFilter(m_tabLoadingOverlay);
     setupRecycleBinTray();
     registerContextHotkeys();
     contentCol->addWidget(m_stack, 1);
@@ -933,23 +1017,41 @@ void MainWindow::setupUi() {
                 if (i == 7) m_procTimer->start();
                 else m_procTimer->stop();
             }
-            if (i == 0) reloadSystemTweaksList();
-            else if (i == 1) scanAndPopulateTree(true);
-            else if (i == 2) reloadBuiltinAppsTable();
-            else if (i == 3) reloadUninstallerTable(m_uninstSearchEdit ? m_uninstSearchEdit->text() : QString());
-            else if (i == 4) reloadStartupTable();
-            else if (i == 5) reloadServicesTable();
-            else if (i == 6) refreshCleanerAndRam(false);
-            else if (i == 7) refreshProcessesTable();
-            else if (i == 8) reloadUpdatesStatus();
-            else if (i == 9) reloadRecommendedSoftTable();
-            else if (i == 10) reloadModsTable();
-            else if (i == 11) { refreshAiStatus(); StereoAiWidget::instance().showWidget(); }
-            else if (i == 12 && m_stereoTalkWidget) m_stereoTalkWidget->refreshAll();
+            // Отложенный запуск обновления после мгновенной отрисовки переключения вкладки
+            QTimer::singleShot(0, this, [this, i]() {
+                if (m_stack && m_stack->currentIndex() != i) return;
+                if (i == 0) reloadSystemTweaksList();
+                else if (i == 1) scanAndPopulateTree(true);
+                else if (i == 2) reloadBuiltinAppsTable();
+                else if (i == 3) reloadUninstallerTable(m_uninstSearchEdit ? m_uninstSearchEdit->text() : QString());
+                else if (i == 4) reloadStartupTable();
+                else if (i == 5) reloadServicesTable();
+                else if (i == 6) refreshCleanerAndRam(false);
+                else if (i == 7) refreshProcessesTable();
+                else if (i == 8) reloadUpdatesStatus();
+                else if (i == 9) reloadRecommendedSoftTable();
+                else if (i == 10) reloadModsTable();
+                else if (i == 11) { refreshAiStatus(); StereoAiWidget::instance().showWidget(); }
+                else if (i == 12 && m_stereoTalkWidget) m_stereoTalkWidget->refreshAll();
+            });
         });
     }
 
     applyCompactViewState();
+}
+
+void MainWindow::showTabLoadingOverlay(int tabIndex, const QString& text) {
+    m_loadingTabIndex = tabIndex;
+    if (m_tabLoadingOverlay && m_stack && m_stack->currentIndex() == tabIndex) {
+        m_tabLoadingOverlay->start(text);
+    }
+}
+
+void MainWindow::hideTabLoadingOverlay(int tabIndex) {
+    if (m_loadingTabIndex == tabIndex || tabIndex < 0) {
+        m_loadingTabIndex = -1;
+        if (m_tabLoadingOverlay) m_tabLoadingOverlay->stop();
+    }
 }
 
 void MainWindow::switchTab(int index) {
@@ -957,6 +1059,14 @@ void MainWindow::switchTab(int index) {
     if (m_stack->currentIndex() == index) return;
 
     m_stack->setCurrentIndex(index);
+    if (m_tabLoadingOverlay) {
+        if (m_loadingTabIndex == index) {
+            m_tabLoadingOverlay->raise();
+            m_tabLoadingOverlay->show();
+        } else {
+            m_tabLoadingOverlay->hide();
+        }
+    }
     if (QWidget* next = m_stack->currentWidget()) {
         auto* eff = qobject_cast<QGraphicsOpacityEffect*>(next->graphicsEffect());
         if (!eff) {
@@ -2215,6 +2325,7 @@ QWidget* MainWindow::createBuiltinAppsTab() {
                 if (m_appsProgressBar) m_appsProgressBar->setVisible(false);
                 m_appsFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12px;");
                 m_appsFeedbackLabel->setText(summary);
+                m_builtinApps.clear();
                 reloadBuiltinAppsTable();
             }, Qt::QueuedConnection);
         }).detach();
@@ -2297,7 +2408,7 @@ QWidget* MainWindow::createBuiltinAppsTab() {
     m_appsFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 12px;");
     layout->addWidget(m_appsFeedbackLabel);
 
-    connect(refreshBtn, &QPushButton::clicked, this, [this]() { reloadBuiltinAppsTable(); });
+    connect(refreshBtn, &QPushButton::clicked, this, [this]() { m_builtinApps.clear(); reloadBuiltinAppsTable(); });
     connect(m_appsCatTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* cur, QTreeWidgetItem*) {
         if (!cur) return;
         QString c = cur->text(0);
@@ -2326,7 +2437,21 @@ QWidget* MainWindow::createBuiltinAppsTab() {
 
 void MainWindow::reloadBuiltinAppsTable(const QString& categoryFilter) {
     if (!m_builtinAppsTable) return;
-    if (m_builtinApps.isEmpty() || categoryFilter.isEmpty()) m_builtinApps = BuiltinAppsManager::loadApps();
+    if (m_builtinApps.isEmpty()) {
+        if (m_builtinAppsLoading) return;
+        m_builtinAppsLoading = true;
+        showTabLoadingOverlay(2, "Загрузка встроенных программ Windows 11…");
+        std::thread([this, categoryFilter]() {
+            auto loaded = BuiltinAppsManager::loadApps();
+            QMetaObject::invokeMethod(this, [this, loaded, categoryFilter]() {
+                m_builtinApps = loaded;
+                m_builtinAppsLoading = false;
+                hideTabLoadingOverlay(2);
+                reloadBuiltinAppsTable(categoryFilter);
+            }, Qt::QueuedConnection);
+        }).detach();
+        return;
+    }
 
     m_builtinAppsTable->setSortingEnabled(false);
     m_builtinAppsTable->blockSignals(true);
@@ -2919,7 +3044,21 @@ connect(m_addToQueueBtn, &QPushButton::clicked, this, [this]() {
 
 void MainWindow::reloadUninstallerTable(const QString& filter) {
     if (!m_uninstTable) return;
-    if (m_installedPrograms.isEmpty()) m_installedPrograms = AppUninstaller::loadInstalledPrograms();
+    if (m_installedPrograms.isEmpty()) {
+        if (m_uninstLoading) return;
+        m_uninstLoading = true;
+        showTabLoadingOverlay(3, "Сканирование установленных программ…");
+        std::thread([this, filter]() {
+            auto loaded = AppUninstaller::loadInstalledPrograms();
+            QMetaObject::invokeMethod(this, [this, loaded, filter]() {
+                m_installedPrograms = loaded;
+                m_uninstLoading = false;
+                hideTabLoadingOverlay(3);
+                reloadUninstallerTable(filter);
+            }, Qt::QueuedConnection);
+        }).detach();
+        return;
+    }
     QString selectedDrive = m_uninstDriveCombo ? m_uninstDriveCombo->currentData().toString() : QString();
     int safetyFilter = m_uninstSafetyCombo ? m_uninstSafetyCombo->currentIndex() : 0;
     int viewIdx = m_uninstViewCombo ? m_uninstViewCombo->currentIndex() : 0;
@@ -3207,7 +3346,7 @@ QWidget* MainWindow::createStartupTab() {
     bottomRow->addWidget(m_startupFeedbackLabel, 1);
     layout->addLayout(bottomRow);
 
-    connect(refreshBtn, &QPushButton::clicked, this, [this]() { reloadStartupTable(); });
+    connect(refreshBtn, &QPushButton::clicked, this, [this]() { m_startupEntries.clear(); reloadStartupTable(); });
     connect(m_startupTable, &QTableWidget::cellChanged, this, [this](int row, int col) {
         if (col != 0 || row < 0) return;
         QTableWidgetItem* it = m_startupTable->item(row, 0);
@@ -3226,7 +3365,7 @@ QWidget* MainWindow::createStartupTab() {
         if (row < 0) return;
         QTableWidgetItem* it = m_startupTable->item(row, 0);
         int idx = it ? it->data(Qt::UserRole).toInt() : row;
-        if (idx >= 0 && idx < m_startupEntries.size() && StartupManager::deleteEntry(m_startupEntries[idx], nullptr)) reloadStartupTable();
+        if (idx >= 0 && idx < m_startupEntries.size() && StartupManager::deleteEntry(m_startupEntries[idx], nullptr)) { m_startupEntries.clear(); reloadStartupTable(); }
     });
 
     return page;
@@ -3234,7 +3373,21 @@ QWidget* MainWindow::createStartupTab() {
 
 void MainWindow::reloadStartupTable() {
     if (!m_startupTable) return;
-    m_startupEntries = StartupManager::loadEntries();
+    if (m_startupEntries.isEmpty()) {
+        if (m_startupLoading) return;
+        m_startupLoading = true;
+        showTabLoadingOverlay(4, "Загрузка автозапуска Windows…");
+        std::thread([this]() {
+            auto loaded = StartupManager::loadEntries();
+            QMetaObject::invokeMethod(this, [this, loaded]() {
+                m_startupEntries = loaded;
+                m_startupLoading = false;
+                hideTabLoadingOverlay(4);
+                reloadStartupTable();
+            }, Qt::QueuedConnection);
+        }).detach();
+        return;
+    }
     m_startupTable->setSortingEnabled(false);
     m_startupTable->blockSignals(true);
     m_startupTable->setRowCount(m_startupEntries.size());
@@ -3361,7 +3514,7 @@ QWidget* MainWindow::createServicesTab() {
     m_svcFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 12px;");
     layout->addWidget(m_svcFeedbackLabel);
 
-    connect(refreshBtn, &QAbstractButton::clicked, this, [this]() { reloadServicesTable(); });
+    connect(refreshBtn, &QAbstractButton::clicked, this, [this]() { m_services.clear(); reloadServicesTable(); });
     connect(m_servicesTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
         if (row < 0) return;
         QTableWidgetItem* it = m_servicesTable->item(row, 0);
@@ -3404,7 +3557,21 @@ QWidget* MainWindow::createServicesTab() {
 
 void MainWindow::reloadServicesTable() {
     if (!m_servicesTable) return;
-    m_services = ServicesManager::loadServices();
+    if (m_services.isEmpty()) {
+        if (m_servicesLoading) return;
+        m_servicesLoading = true;
+        showTabLoadingOverlay(5, "Загрузка служб Windows…");
+        std::thread([this]() {
+            auto loaded = ServicesManager::loadServices();
+            QMetaObject::invokeMethod(this, [this, loaded]() {
+                m_services = loaded;
+                m_servicesLoading = false;
+                hideTabLoadingOverlay(5);
+                reloadServicesTable();
+            }, Qt::QueuedConnection);
+        }).detach();
+        return;
+    }
     m_servicesTable->setSortingEnabled(false);
     m_servicesTable->blockSignals(true);
     m_servicesTable->setRowCount(m_services.size());
