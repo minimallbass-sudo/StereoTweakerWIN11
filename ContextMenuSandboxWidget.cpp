@@ -1,17 +1,159 @@
 #include "ContextMenuSandboxWidget.h"
 #include "ContextMenuPreviewWidget.h"
 #include "ContextMenuPresets.h"
+#include <windows.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QPushButton>
+#include <QCheckBox>
 #include <QMenu>
 #include <QWidgetAction>
 #include <QTimer>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <functional>
 
 namespace {
+    IContextMenu2* g_activeIcm2 = nullptr;
+    IContextMenu3* g_activeIcm3 = nullptr;
+
+    LRESULT CALLBACK sandboxMenuWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        if (g_activeIcm3) {
+            LRESULT lr = 0;
+            if (msg == WM_MENUCHAR && SUCCEEDED(g_activeIcm3->HandleMenuMsg2(msg, wp, lp, &lr))) return lr;
+            if ((msg == WM_INITMENUPOPUP || msg == WM_DRAWITEM || msg == WM_MEASUREITEM) &&
+                SUCCEEDED(g_activeIcm3->HandleMenuMsg2(msg, wp, lp, &lr))) return lr;
+        } else if (g_activeIcm2) {
+            if (msg == WM_INITMENUPOPUP || msg == WM_DRAWITEM || msg == WM_MEASUREITEM) {
+                if (SUCCEEDED(g_activeIcm2->HandleMenuMsg(msg, wp, lp))) return 0;
+            }
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
+    QString ensureRealSandboxPath(ContextTarget target, const QString& extOrFile) {
+        const QString base = qEnvironmentVariable("ProgramData", "C:/ProgramData") + "/StereoTweaker/sandbox";
+        QDir().mkpath(base);
+        const QString testFolder = base + "/Тестовая папка";
+        QDir().mkpath(testFolder);
+
+        if (target == ContextTarget::Folders || target == ContextTarget::FolderBackground) {
+            return QDir::toNativeSeparators(testFolder);
+        }
+        if (target == ContextTarget::FileExtension && QFileInfo::exists(extOrFile)) {
+            return QDir::toNativeSeparators(extOrFile);
+        }
+        QString ext = (target == ContextTarget::AllFiles) ? ".txt" : ContextMenuEditor::normalizeExt(extOrFile);
+        if (ext.isEmpty() || ext == ".") ext = ".txt";
+        const QString filePath = base + "/Пример" + ext;
+        if (!QFileInfo::exists(filePath)) {
+            QFile f(filePath);
+            if (f.open(QIODevice::WriteOnly)) {
+                if (ext.compare(".zip", Qt::CaseInsensitive) == 0) {
+                    // Валидный пустой ZIP (End of Central Directory Record, 22 байта)
+                    const char emptyZip[22] = {0x50,0x4B,0x05,0x06,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+                    f.write(emptyZip, sizeof(emptyZip));
+                } else {
+                    f.write("StereoTweaker Win11 Sandbox Test File\n");
+                }
+                f.close();
+            }
+        }
+        return QDir::toNativeSeparators(filePath);
+    }
+
+    bool showRealNativeShellContextMenu(HWND ownerHwnd, ContextTarget target, const QString& extOrFile, bool extendedShift) {
+        IShellFolder* pDesktop = nullptr;
+        if (FAILED(SHGetDesktopFolder(&pDesktop)) || !pDesktop) return false;
+
+        IContextMenu* pMenu = nullptr;
+        if (target == ContextTarget::DesktopBackground) {
+            pDesktop->CreateViewObject(ownerHwnd, IID_IContextMenu, reinterpret_cast<void**>(&pMenu));
+        } else {
+            const QString realPath = ensureRealSandboxPath(target, extOrFile);
+            PIDLIST_ABSOLUTE pidl = nullptr;
+            if (SUCCEEDED(SHParseDisplayName(realPath.toStdWString().c_str(), nullptr, &pidl, 0, nullptr)) && pidl) {
+                if (target == ContextTarget::FolderBackground) {
+                    IShellFolder* pFolder = nullptr;
+                    if (SUCCEEDED(SHBindToObject(nullptr, pidl, nullptr, IID_IShellFolder, reinterpret_cast<void**>(&pFolder))) && pFolder) {
+                        pFolder->CreateViewObject(ownerHwnd, IID_IContextMenu, reinterpret_cast<void**>(&pMenu));
+                        pFolder->Release();
+                    }
+                } else {
+                    IShellFolder* pParent = nullptr;
+                    PCUITEMID_CHILD childPidl = nullptr;
+                    if (SUCCEEDED(SHBindToParent(pidl, IID_IShellFolder, reinterpret_cast<void**>(&pParent), &childPidl)) && pParent) {
+                        pParent->GetUIObjectOf(ownerHwnd, 1, &childPidl, IID_IContextMenu, nullptr, reinterpret_cast<void**>(&pMenu));
+                        pParent->Release();
+                    }
+                }
+                CoTaskMemFree(pidl);
+            }
+        }
+        pDesktop->Release();
+        if (!pMenu) return false;
+
+        // Регистрируем легковесное вспомогательное окно для маршрутизации подменю IContextMenu2/3
+        static bool clsReg = false;
+        if (!clsReg) {
+            WNDCLASSW wc{};
+            wc.lpfnWndProc = sandboxMenuWndProc;
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpszClassName = L"StereoSandboxNativeMenuHost";
+            RegisterClassW(&wc);
+            clsReg = true;
+        }
+        HWND hostWnd = CreateWindowExW(0, L"StereoSandboxNativeMenuHost", L"", 0, 0, 0, 0, 0, ownerHwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+        HWND menuHwnd = hostWnd ? hostWnd : ownerHwnd;
+
+        HMENU hMenu = CreatePopupMenu();
+        if (!hMenu) {
+            if (hostWnd) DestroyWindow(hostWnd);
+            pMenu->Release();
+            return false;
+        }
+
+        UINT qFlags = CMF_NORMAL | CMF_EXPLORE;
+        if (extendedShift) qFlags |= CMF_EXTENDEDVERBS;
+        if (FAILED(pMenu->QueryContextMenu(hMenu, 0, 1, 0x7FFF, qFlags))) {
+            DestroyMenu(hMenu);
+            if (hostWnd) DestroyWindow(hostWnd);
+            pMenu->Release();
+            return false;
+        }
+
+        pMenu->QueryInterface(IID_IContextMenu2, reinterpret_cast<void**>(&g_activeIcm2));
+        pMenu->QueryInterface(IID_IContextMenu3, reinterpret_cast<void**>(&g_activeIcm3));
+
+        POINT pt{};
+        GetCursorPos(&pt);
+        SetForegroundWindow(menuHwnd);
+        UINT cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN, pt.x, pt.y, menuHwnd, nullptr);
+
+        if (cmd > 0) {
+            CMINVOKECOMMANDINFOEX ici{};
+            ici.cbSize = sizeof(ici);
+            ici.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
+            ici.hwnd = ownerHwnd;
+            ici.lpVerb = MAKEINTRESOURCEA(cmd - 1);
+            ici.lpVerbW = MAKEINTRESOURCEW(cmd - 1);
+            ici.nShow = SW_SHOWNORMAL;
+            ici.ptInvoke = pt;
+            pMenu->InvokeCommand(reinterpret_cast<LPCMINVOKECOMMANDINFO>(&ici));
+        }
+
+        if (g_activeIcm3) { g_activeIcm3->Release(); g_activeIcm3 = nullptr; }
+        if (g_activeIcm2) { g_activeIcm2->Release(); g_activeIcm2 = nullptr; }
+        DestroyMenu(hMenu);
+        if (hostWnd) DestroyWindow(hostWnd);
+        pMenu->Release();
+        return true;
+    }
     class ClickableMockTile : public QFrame {
     public:
         std::function<void()> onLeftClick;
@@ -71,9 +213,15 @@ void ContextMenuSandboxWidget::buildUi() {
     root->setSpacing(8);
 
     auto* topRow = new QHBoxLayout();
-    auto* titleLbl = new QLabel("Интерактивная песочница — нажмите ПКМ по любому файлу, папке или пустому фону", this);
+    auto* titleLbl = new QLabel("Интерактивная песочница — нажмите ПКМ по объекту, чтобы открыть настоящее меню Windows", this);
     titleLbl->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: 600; background: transparent; border: none;");
     topRow->addWidget(titleLbl, 1);
+
+    m_nativeMenuChk = new QCheckBox("Настоящее системное меню Windows", this);
+    m_nativeMenuChk->setChecked(true);
+    m_nativeMenuChk->setToolTip("При ПКМ открывает реальное контекстное меню Windows Explorer для реального тестового файла/папки");
+    m_nativeMenuChk->setStyleSheet("color: #9BF08E; font-size: 11px; font-weight: 600; background: transparent; border: none;");
+    topRow->addWidget(m_nativeMenuChk);
 
     auto* pickBtn = new QPushButton("+ Свой файл / формат...", this);
     pickBtn->setCursor(Qt::PointingHandCursor);
@@ -232,6 +380,15 @@ void ContextMenuSandboxWidget::showContextMenuAt(const QPoint& globalPos,
                                                  ContextTarget target,
                                                  const QString& extOrFile,
                                                  MenuViewLayer layer) {
+    // По умолчанию открываем настоящее системное контекстное меню Windows Explorer (IContextMenu)
+    if (!m_nativeMenuChk || m_nativeMenuChk->isChecked()) {
+        const bool shiftHeld = (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier) != 0 || (layer == MenuViewLayer::AllEntries);
+        HWND owner = reinterpret_cast<HWND>(window()->winId());
+        if (showRealNativeShellContextMenu(owner, target, extOrFile, shiftHeld)) {
+            return;
+        }
+    }
+
     QVector<ScannedMenuEntry> entries = ContextMenuEditor::scanEntriesForTarget(target, extOrFile, layer);
     const bool isModern = (layer == MenuViewLayer::ModernWin11);
     const bool isBg = (target == ContextTarget::DesktopBackground || target == ContextTarget::FolderBackground);

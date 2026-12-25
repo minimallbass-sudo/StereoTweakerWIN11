@@ -551,7 +551,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.11", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.12", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -1386,14 +1386,19 @@ QWidget* MainWindow::createContextMenuTab() {
 
     auto* listActions = new QHBoxLayout();
     listActions->setSpacing(5);
-    auto* moveUpBtn = new QPushButton("↑ Выше", page); moveUpBtn->setStyleSheet(btnStyle);
-    auto* moveDownBtn = new QPushButton("↓ Ниже", page); moveDownBtn->setStyleSheet(btnStyle);
-    auto* renameBtn = new QPushButton("✏ Переименовать", page); renameBtn->setStyleSheet(btnStyle);
-    auto* sepToggleBtn = new QPushButton("— Разделители ▾", page); sepToggleBtn->setStyleSheet(btnStyle);
+    m_ctxMoveUpBtn = new QPushButton("↑ Выше", page); m_ctxMoveUpBtn->setStyleSheet(btnStyle);
+    m_ctxMoveDownBtn = new QPushButton("↓ Ниже", page); m_ctxMoveDownBtn->setStyleSheet(btnStyle);
+    m_ctxRenameBtn = new QPushButton("✏ Переименовать", page); m_ctxRenameBtn->setStyleSheet(btnStyle);
+    m_ctxSepBtn = new QPushButton("— Разделители ▾", page); m_ctxSepBtn->setStyleSheet(btnStyle);
     auto* dupBtn = new QPushButton("Копия", page); dupBtn->setStyleSheet(btnStyle);
     dupBtn->setToolTip("Создать редактируемую копию пункта в пользовательском реестре");
     auto* regeditBtn = new QPushButton("Реестр", page); regeditBtn->setStyleSheet(btnStyle);
-    auto* delBtn = new QPushButton("Удалить", page); delBtn->setStyleSheet(dangerBtnStyle);
+    m_ctxDelBtn = new QPushButton("Удалить", page); m_ctxDelBtn->setStyleSheet(dangerBtnStyle);
+    auto* moveUpBtn = m_ctxMoveUpBtn;
+    auto* moveDownBtn = m_ctxMoveDownBtn;
+    auto* renameBtn = m_ctxRenameBtn;
+    auto* sepToggleBtn = m_ctxSepBtn;
+    auto* delBtn = m_ctxDelBtn;
     listActions->addWidget(moveUpBtn);
     listActions->addWidget(moveDownBtn);
     listActions->addWidget(renameBtn);
@@ -1547,7 +1552,7 @@ QWidget* MainWindow::createContextMenuTab() {
 
     m_ctxSideTabs->addTab(inspPage, "✎ Редактор пункта");
 
-    // Вкладка 2: Добавление своих пунктов, пресеты и быстрые папки
+    // Вкладка 2: Простые пресеты, добавление своего пункта (в окне) и папки Переместить/Копировать в…
     auto* addTab = new QWidget(m_ctxSideTabs);
     addTab->setStyleSheet("background: transparent;");
     auto* addScroll = new QScrollArea(addTab);
@@ -1562,68 +1567,77 @@ QWidget* MainWindow::createContextMenuTab() {
     addContent->setStyleSheet("background: transparent;");
     auto* addCol = new QVBoxLayout(addContent);
     addCol->setContentsMargins(10, 8, 10, 8);
-    addCol->setSpacing(7);
+    addCol->setSpacing(9);
 
-    auto* noteAdd = new QLabel("Новые пункты пишутся в HKCU и в Windows 11 отображаются в классическом меню / «Показать дополнительные параметры» (Shift+F10).", addContent);
-    noteAdd->setWordWrap(true);
-    noteAdd->setStyleSheet("color: rgba(255,210,100,0.85); font-size: 10.5px;");
-    addCol->addWidget(noteAdd);
+    // 1. Готовые пресеты (команды подставляются автоматически!)
+    auto* presetHdr = new QLabel("⚡ Готовые пресеты (все команды подставляются сами)", addContent);
+    presetHdr->setStyleSheet("color: #60CDFF; font-size: 12px; font-weight: 700;");
+    addCol->addWidget(presetHdr);
 
-    auto* foundRow = new QHBoxLayout();
-    m_installedAppsCombo = new QComboBox(addContent); m_installedAppsCombo->setStyleSheet(ctrlStyle);
-    auto* addFromScanBtn = new QPushButton("+ Добавить", addContent); addFromScanBtn->setStyleSheet(primaryBtnStyle);
-    foundRow->addWidget(m_installedAppsCombo, 1);
-    foundRow->addWidget(addFromScanBtn);
-    addCol->addLayout(foundRow);
-
-    m_customTitleEdit = new QLineEdit(addContent); m_customTitleEdit->setPlaceholderText("Название своего пункта"); m_customTitleEdit->setStyleSheet(ctrlStyle);
-    m_customCmdEdit = new QLineEdit(addContent); m_customCmdEdit->setPlaceholderText("Команда или путь к .exe"); m_customCmdEdit->setStyleSheet(ctrlStyle);
-    m_customSubEdit = new QLineEdit(addContent); m_customSubEdit->setPlaceholderText("Подпункты через ; (для каскадного меню)"); m_customSubEdit->setStyleSheet(ctrlStyle);
-    auto* customRow = new QHBoxLayout();
-    auto* pickExeBtn = new QPushButton(".exe...", addContent); pickExeBtn->setStyleSheet(btnStyle);
-    m_customSepCheck = new QCheckBox("Сепаратор", addContent); m_customSepCheck->setStyleSheet("color: #FFFFFF; font-size: 11px;");
-    auto* addCustomBtn = new QPushButton("Добавить пункт", addContent); addCustomBtn->setStyleSheet(primaryBtnStyle);
-    customRow->addWidget(pickExeBtn);
-    customRow->addWidget(m_customSepCheck);
-    customRow->addStretch();
-    customRow->addWidget(addCustomBtn);
-    addCol->addWidget(m_customTitleEdit);
-    addCol->addWidget(m_customCmdEdit);
-    addCol->addWidget(m_customSubEdit);
-    addCol->addLayout(customRow);
-
-    auto* presetSep = new QFrame(addContent); presetSep->setFixedHeight(1); presetSep->setStyleSheet("background: rgba(255,255,255,0.10);");
-    addCol->addWidget(presetSep);
-
-    auto* presetRow = new QHBoxLayout();
-    m_presetsCombo = new QComboBox(addContent); m_presetsCombo->setStyleSheet(ctrlStyle);
+    m_presetsCombo = new QComboBox(addContent);
+    m_presetsCombo->setStyleSheet(ctrlStyle);
     m_presets = ContextMenuPresets::loadPresets();
     for (const auto& p : m_presets) m_presetsCombo->addItem((p.isEnabled ? "✓ " : "+ ") + p.title);
-    auto* togglePresetBtn = new QPushButton("Вкл / Выкл", addContent); togglePresetBtn->setStyleSheet(btnStyle);
-    presetRow->addWidget(m_presetsCombo, 1);
-    presetRow->addWidget(togglePresetBtn);
-    addCol->addLayout(presetRow);
+    addCol->addWidget(m_presetsCombo);
 
-    m_quickTitleEdit = new QLineEdit(addContent); m_quickTitleEdit->setPlaceholderText("Название быстрой команды"); m_quickTitleEdit->setStyleSheet(ctrlStyle);
-    m_quickCmdEdit = new QLineEdit(addContent); m_quickCmdEdit->setPlaceholderText("Команда (напр.: cmd.exe /k ipconfig)"); m_quickCmdEdit->setStyleSheet(ctrlStyle);
-    auto* quickRow = new QHBoxLayout();
-    m_quickAdminCheck = new QCheckBox("Админ", addContent); m_quickAdminCheck->setStyleSheet("color: #FFFFFF; font-size: 11px;");
-    auto* addQuickBtn = new QPushButton("+ Команда", addContent); addQuickBtn->setStyleSheet(btnStyle);
-    quickRow->addWidget(m_quickAdminCheck);
-    quickRow->addStretch();
-    quickRow->addWidget(addQuickBtn);
-    addCol->addWidget(m_quickTitleEdit);
-    addCol->addWidget(m_quickCmdEdit);
-    addCol->addLayout(quickRow);
+    auto* presetDescLbl = new QLabel(addContent);
+    presetDescLbl->setWordWrap(true);
+    presetDescLbl->setStyleSheet("color: rgba(255,255,255,0.78); font-size: 11px;");
+    addCol->addWidget(presetDescLbl);
+
+    auto* presetCmdPreview = new QLineEdit(addContent);
+    presetCmdPreview->setReadOnly(true);
+    presetCmdPreview->setStyleSheet("QLineEdit{background:rgba(0,0,0,0.22);color:#9FD8FF;border:1px solid rgba(96,205,255,0.20);border-radius:6px;padding:4px 7px;font-family:Consolas,monospace;font-size:10.5px;}");
+    addCol->addWidget(presetCmdPreview);
+
+    auto* togglePresetBtn = new QPushButton("✓ Включить пресет", addContent);
+    togglePresetBtn->setCursor(Qt::PointingHandCursor);
+    togglePresetBtn->setStyleSheet(primaryBtnStyle);
+    addCol->addWidget(togglePresetBtn);
+
+    auto refreshPresetPreview = [this, presetDescLbl, presetCmdPreview, togglePresetBtn, primaryBtnStyle, dangerBtnStyle]() {
+        int idx = m_presetsCombo ? m_presetsCombo->currentIndex() : -1;
+        if (idx < 0 || idx >= m_presets.size()) return;
+        const auto& p = m_presets[idx];
+        presetDescLbl->setText(p.description);
+        presetCmdPreview->setText(p.command);
+        togglePresetBtn->setText(p.isEnabled ? "✖ Отключить пресет" : "✓ Включить пресет");
+        togglePresetBtn->setStyleSheet(p.isEnabled ? dangerBtnStyle : primaryBtnStyle);
+    };
+    refreshPresetPreview();
+    connect(m_presetsCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [refreshPresetPreview](int) { refreshPresetPreview(); });
+
+    // 2. Добавить свой пункт / команду (открывает чистое диалоговое окно!)
+    auto* sep1 = new QFrame(addContent); sep1->setFixedHeight(1); sep1->setStyleSheet("background: rgba(255,255,255,0.10);");
+    addCol->addWidget(sep1);
+
+    auto* openAddCustomDlgBtn = new QPushButton("➕ Добавить свой пункт / команду…", addContent);
+    openAddCustomDlgBtn->setCursor(Qt::PointingHandCursor);
+    openAddCustomDlgBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.20);color:#9BF08E;border:1px solid rgba(108,203,95,0.45);border-radius:7px;padding:8px 12px;font-size:12px;font-weight:700;}QPushButton:hover{background:rgba(108,203,95,0.32);color:#FFFFFF;}");
+    connect(openAddCustomDlgBtn, &QPushButton::clicked, this, &MainWindow::openAddCustomContextItemDialog);
+    addCol->addWidget(openAddCustomDlgBtn);
+
+    // 3. Папки для «Переместить в…» и «Копировать в…»
+    auto* sep2 = new QFrame(addContent); sep2->setFixedHeight(1); sep2->setStyleSheet("background: rgba(255,255,255,0.10);");
+    addCol->addWidget(sep2);
+
+    auto* foldersHdr = new QLabel("📁 Папки для «Переместить в…» и «Копировать в…»", addContent);
+    foldersHdr->setStyleSheet("color: #FCE100; font-size: 12px; font-weight: 700;");
+    addCol->addWidget(foldersHdr);
+
+    m_quickFoldersList = new QListWidget(addContent);
+    m_quickFoldersList->setMaximumHeight(115);
+    m_quickFoldersList->setStyleSheet("QListWidget{background:rgba(255,255,255,0.04);color:#EAF4FF;border:1px solid rgba(255,255,255,0.14);border-radius:7px;font-size:11.5px;padding:3px;}QListWidget::item{padding:4px 6px;border-radius:4px;}QListWidget::item:selected{background:rgba(96,205,255,0.24);}");
+    m_quickFoldersList->addItems(ContextMenuPresets::loadQuickFolders());
+    addCol->addWidget(m_quickFoldersList);
 
     auto* mcRow = new QHBoxLayout();
-    m_quickFoldersCombo = new QComboBox(addContent); m_quickFoldersCombo->setStyleSheet(ctrlStyle);
-    m_quickFoldersCombo->addItems(ContextMenuPresets::loadQuickFolders());
-    auto* addFolderBtn = new QPushButton("+ Папка", addContent); addFolderBtn->setStyleSheet(btnStyle);
-    auto* delFolderBtn = new QPushButton("Удалить", addContent); delFolderBtn->setStyleSheet(dangerBtnStyle);
-    mcRow->addWidget(m_quickFoldersCombo, 1);
+    auto* addFolderBtn = new QPushButton("➕ Добавить папку…", addContent); addFolderBtn->setStyleSheet(primaryBtnStyle);
+    auto* delFolderBtn = new QPushButton("➖ Убрать", addContent); delFolderBtn->setStyleSheet(dangerBtnStyle);
+    auto* syncFoldersBtn = new QPushButton("↻ Обновить", addContent); syncFoldersBtn->setStyleSheet(btnStyle);
     mcRow->addWidget(addFolderBtn);
     mcRow->addWidget(delFolderBtn);
+    mcRow->addWidget(syncFoldersBtn);
     addCol->addLayout(mcRow);
 
     m_topLabelsCheck = new QCheckBox("Подписи верхних кнопок в макете Win 11", addContent);
@@ -1632,8 +1646,19 @@ QWidget* MainWindow::createContextMenuTab() {
     addCol->addWidget(m_topLabelsCheck);
     addCol->addStretch();
 
+    // Сохраняем null-указатели для старых скрытых полей
+    m_installedAppsCombo = nullptr;
+    m_customTitleEdit = nullptr;
+    m_customCmdEdit = nullptr;
+    m_customSubEdit = nullptr;
+    m_customSepCheck = nullptr;
+    m_quickTitleEdit = nullptr;
+    m_quickCmdEdit = nullptr;
+    m_quickAdminCheck = nullptr;
+    m_quickFoldersCombo = nullptr;
+
     addScroll->setWidget(addContent);
-    m_ctxSideTabs->addTab(addTab, "+ Добавить / пресеты");
+    m_ctxSideTabs->addTab(addTab, "⚡ Пресеты и папки");
 
     workspace->addWidget(m_ctxSideTabs, 2);
     root->addLayout(workspace, 1);
@@ -1820,6 +1845,10 @@ QWidget* MainWindow::createContextMenuTab() {
         int idx = m_selectedCtxIdx;
         if (idx < 0 || idx >= m_scannedEntries.size()) return;
         const ScannedMenuEntry entry = m_scannedEntries[idx];
+        if (!entry.canEdit) {
+            setFeedback(false, "🔒 Этот системный пункт недоступен для переименования.");
+            return;
+        }
         bool okInp = false;
         QString newName = QInputDialog::getText(this, "Переименовать пункт меню",
             QString("Новое название для «%1»:").arg(entry.title), QLineEdit::Normal, entry.title, &okInp).trimmed();
@@ -2054,85 +2083,61 @@ QWidget* MainWindow::createContextMenuTab() {
         if (ok) scheduleCtxRefresh(idx);
     });
 
-    // Добавление / пресеты
-    connect(addFromScanBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh]() {
-        int idx = m_installedAppsCombo->currentIndex();
-        if (idx < 0 || idx >= m_installedCandidates.size()) return;
-        const auto& c = m_installedCandidates[idx];
-        ContextTarget t = currentTarget();
-        QString cmd = (t == ContextTarget::Folders) ? c.folderCommand
-                    : ((t == ContextTarget::FolderBackground || t == ContextTarget::DesktopBackground) ? c.backgroundCommand : c.fileCommand);
-        QString err;
-        if (ContextMenuEditor::addCustomEntry(t, currentFileOrExt(), c.displayTitle, cmd, c.iconPath, false, c.defaultSubItems, &err)) {
-            setFeedback(true, QString("Добавлен пункт «%1» (классическое меню / Shift+F10).").arg(c.displayTitle));
-            scheduleCtxRefresh(-1);
-        } else setFeedback(false, err);
-    });
-
-    connect(pickExeBtn, &QPushButton::clicked, this, [this]() {
-        QString exe = QFileDialog::getOpenFileName(this, "Выберите программу", QString(), "Программы (*.exe)");
-        if (!exe.isEmpty()) {
-            m_customCmdEdit->setText(QString("\"%1\" \"%2\"").arg(QDir::toNativeSeparators(exe), "%1"));
-            if (m_customTitleEdit->text().isEmpty()) m_customTitleEdit->setText("Открыть в " + QFileInfo(exe).completeBaseName());
-        }
-    });
-
-    connect(addCustomBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh]() {
-        QStringList subs;
-        for (QString p : m_customSubEdit->text().split(';', Qt::SkipEmptyParts)) {
-            subs.append(p.trimmed() + "|" + m_customCmdEdit->text().trimmed());
-        }
-        QString err;
-        if (ContextMenuEditor::addCustomEntry(currentTarget(), currentFileOrExt(), m_customTitleEdit->text(), m_customCmdEdit->text(), QString(), m_customSepCheck->isChecked(), subs, &err)) {
-            setFeedback(true, QString("Создан свой пункт «%1».").arg(m_customTitleEdit->text().trimmed()));
-            m_customTitleEdit->clear(); m_customCmdEdit->clear(); m_customSubEdit->clear();
-            scheduleCtxRefresh(-1);
-        } else setFeedback(false, err);
-    });
-
+    // Пресеты и папки «Переместить / Копировать в…»
     connect(m_topLabelsCheck, &QCheckBox::toggled, this, [this, setFeedback](bool checked) {
         QString info;
         ContextMenuPresets::setTopBarLabelsEnabled(checked, &info);
         setFeedback(true, info);
     });
 
-    connect(togglePresetBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh]() {
+    connect(togglePresetBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh, refreshPresetPreview]() {
         int idx = m_presetsCombo->currentIndex();
         if (idx < 0 || idx >= m_presets.size()) return;
         QString err;
         bool st = !m_presets[idx].isEnabled;
         if (ContextMenuPresets::setPresetEnabled(m_presets[idx], st, &err)) {
             m_presetsCombo->setItemText(idx, (st ? "✓ " : "+ ") + m_presets[idx].title);
+            refreshPresetPreview();
             setFeedback(true, QString("Пресет «%1» %2.").arg(m_presets[idx].title, st ? "включён" : "выключен"));
             scheduleCtxRefresh(-1);
         } else setFeedback(false, err);
     });
 
-    connect(addQuickBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh]() {
-        QString err;
-        if (ContextMenuPresets::addQuickCommand(currentTarget(), m_quickTitleEdit->text(), m_quickCmdEdit->text(), m_quickAdminCheck->isChecked(), &err)) {
-            setFeedback(true, "Быстрая команда добавлена.");
-            m_quickTitleEdit->clear(); m_quickCmdEdit->clear();
-            scheduleCtxRefresh(-1);
-        } else setFeedback(false, err);
-    });
-
-    connect(addFolderBtn, &QPushButton::clicked, this, [this, scheduleCtxRefresh]() {
-        QString dir = QFileDialog::getExistingDirectory(this, "Выберите папку");
+    auto reloadQuickFoldersUi = [this]() {
+        if (!m_quickFoldersList) return;
+        m_quickFoldersList->clear();
+        m_quickFoldersList->addItems(ContextMenuPresets::loadQuickFolders());
+    };
+    connect(addFolderBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh, reloadQuickFoldersUi]() {
+        QString dir = QFileDialog::getExistingDirectory(this, "Выберите папку для «Переместить в…» и «Копировать в…»");
         if (dir.isEmpty()) return;
-        if (ContextMenuPresets::addQuickFolder(dir, nullptr)) {
-            m_quickFoldersCombo->clear();
-            m_quickFoldersCombo->addItems(ContextMenuPresets::loadQuickFolders());
+        QString err;
+        if (ContextMenuPresets::addQuickFolder(dir, &err)) {
+            reloadQuickFoldersUi();
+            setFeedback(true, QString("✓ Папка «%1» добавлена в «Переместить в…» и «Копировать в…».").arg(QDir::toNativeSeparators(dir)));
             scheduleCtxRefresh(-1);
-        }
+        } else if (!err.isEmpty()) setFeedback(false, err);
     });
 
-    connect(delFolderBtn, &QPushButton::clicked, this, [this, scheduleCtxRefresh]() {
-        if (ContextMenuPresets::removeQuickFolder(m_quickFoldersCombo->currentText(), nullptr)) {
-            m_quickFoldersCombo->clear();
-            m_quickFoldersCombo->addItems(ContextMenuPresets::loadQuickFolders());
-            scheduleCtxRefresh(-1);
+    connect(delFolderBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh, reloadQuickFoldersUi]() {
+        if (!m_quickFoldersList || !m_quickFoldersList->currentItem()) {
+            setFeedback(false, "Выберите папку в списке выше, чтобы убрать её.");
+            return;
         }
+        const QString folder = m_quickFoldersList->currentItem()->text();
+        QString err;
+        if (ContextMenuPresets::removeQuickFolder(folder, &err)) {
+            reloadQuickFoldersUi();
+            setFeedback(true, QString("Папка «%1» убрана из «Переместить в…» и «Копировать в…».").arg(folder));
+            scheduleCtxRefresh(-1);
+        } else if (!err.isEmpty()) setFeedback(false, err);
+    });
+
+    connect(syncFoldersBtn, &QPushButton::clicked, this, [this, setFeedback, scheduleCtxRefresh]() {
+        QString err;
+        bool ok = ContextMenuPresets::syncMoveCopyMenus(&err);
+        setFeedback(ok, ok ? "✓ Меню «Переместить в…» и «Копировать в…» обновлены в реестре." : err);
+        if (ok) scheduleCtxRefresh(-1);
     });
 
     refreshInstalledCandidatesCombo();
@@ -6805,7 +6810,14 @@ void MainWindow::scanAndPopulateTree(bool) {
         const auto& e = m_scannedEntries[i];
         bool vis = modernView ? e.isModernVisible : e.isClassicVisible;
         auto* parentItem = new QTreeWidgetItem(m_entriesTree);
-        parentItem->setText(0, e.hasSubmenu ? (e.title + "  ›") : e.title);
+        const bool lockedItem = (!e.canEdit && !e.canReorder);
+        QString dispTitle = e.hasSubmenu ? (e.title + "  ›") : e.title;
+        if (lockedItem) dispTitle.prepend("🔒 ");
+        parentItem->setText(0, dispTitle);
+        if (lockedItem) {
+            parentItem->setToolTip(0, "Системный пункт Windows — редактирование и изменение порядка ограничены ОС");
+            for (int c = 0; c < 4; ++c) parentItem->setForeground(c, QColor(255, 255, 255, 118));
+        }
 
         QString layerTag = e.category == MenuEntryCategory::ModernPackage ? "Win 11"
                          : (e.worksInModernMenu ? "Системный"
@@ -6930,14 +6942,14 @@ void MainWindow::selectEntryInInspector(int idx) {
     m_inspUacChk->setChecked(e.hasUacShield);
     m_inspNoWorkDirChk->setChecked(e.noWorkingDirectory);
 
-    m_inspTitleEdit->setEnabled(true);
+    m_inspTitleEdit->setEnabled(e.canEdit);
     m_inspCmdEdit->setEnabled(e.canEdit);
     m_inspIconEdit->setEnabled(e.canEdit);
     m_inspAppliesToEdit->setEnabled(e.canEdit);
     m_inspPosCombo->setEnabled(e.canReorder);
     m_inspVisibleChk->setEnabled(e.canToggle);
-    m_inspSepBeforeChk->setEnabled(true);
-    m_inspSepAfterChk->setEnabled(true);
+    m_inspSepBeforeChk->setEnabled(e.canEdit);
+    m_inspSepAfterChk->setEnabled(e.canEdit);
     m_inspExtendedChk->setEnabled(e.canEdit);
     m_inspUacChk->setEnabled(e.canEdit);
     m_inspNoWorkDirChk->setEnabled(e.canEdit);
@@ -6949,11 +6961,22 @@ void MainWindow::selectEntryInInspector(int idx) {
             if (hk.entryKey == ek) { foundSeq = hk.sequence; break; }
         }
         m_inspHotkeyEdit->setKeySequence(foundSeq.isEmpty() ? QKeySequence() : QKeySequence(foundSeq));
+        m_inspHotkeyEdit->setEnabled(!e.command.isEmpty() || e.canEdit);
     }
 
-    m_inspSaveBtn->setEnabled(true);
-    m_inspUpBtn->setEnabled(true);
-    m_inspDownBtn->setEnabled(true);
+    m_inspSaveBtn->setEnabled(e.canEdit || e.canToggle);
+    m_inspUpBtn->setEnabled(e.canReorder);
+    m_inspDownBtn->setEnabled(e.canReorder);
+    if (m_ctxMoveUpBtn) m_ctxMoveUpBtn->setEnabled(e.canReorder);
+    if (m_ctxMoveDownBtn) m_ctxMoveDownBtn->setEnabled(e.canReorder);
+    if (m_ctxRenameBtn) m_ctxRenameBtn->setEnabled(e.canEdit);
+    if (m_ctxSepBtn) m_ctxSepBtn->setEnabled(e.canEdit);
+    if (m_ctxDelBtn) m_ctxDelBtn->setEnabled(e.canDeletePermanently);
+    if (!e.canEdit && !e.canReorder) {
+        m_inspNoteLbl->setText("🔒 Системный пункт Windows — недоступен для редактирования, переименования и перестановки.");
+    } else if (e.verbKeyName.contains("StereoMoveTo", Qt::CaseInsensitive) || e.verbKeyName.contains("StereoCopyTo", Qt::CaseInsensitive)) {
+        m_inspNoteLbl->setText("📁 Список папок для «Переместить в…» и «Копировать в…» настраивается на вкладке «⚡ Пресеты и папки».");
+    }
     m_inspDupBtn->setEnabled(e.canEdit && !e.isHandler);
     m_inspRegeditBtn->setEnabled(e.hiveName != "SYS" && !e.regKeyPath.isEmpty());
     m_inspDelBtn->setEnabled(e.canDeletePermanently);
@@ -11859,4 +11882,142 @@ void MainWindow::deleteSelectedContextConfig() {
         m_ctxFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 11.5px;");
         m_ctxFeedbackLabel->setText(QString("Конфигурация «%1» удалена.").arg(name));
     }
+}
+
+void MainWindow::openAddCustomContextItemDialog() {
+    QDialog dlg(this);
+    dlg.setWindowTitle("➕ Добавить свой пункт в контекстное меню");
+    dlg.setMinimumWidth(520);
+    dlg.setStyleSheet(
+        "QDialog{background:#111722;color:#FFFFFF;}"
+        "QLabel{color:#EAF4FF;background:transparent;border:none;}"
+        "QLineEdit,QComboBox{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(96,205,255,0.30);border-radius:7px;padding:6px 10px;font-size:12px;}"
+        "QComboBox QAbstractItemView{background:#1B212E;color:#FFFFFF;selection-background-color:rgba(96,205,255,0.30);}"
+        "QCheckBox{color:#EAF4FF;font-size:12px;spacing:6px;}"
+        "QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.18);border-radius:7px;padding:6px 12px;font-size:12px;font-weight:600;}"
+        "QPushButton:hover{background:rgba(96,205,255,0.24);}"
+    );
+    auto* vl = new QVBoxLayout(&dlg);
+    vl->setContentsMargins(18, 16, 18, 16);
+    vl->setSpacing(10);
+
+    auto* sub = new QLabel(
+        QString("Пункт добавится для цели: <b>%1</b>.<br>"
+                "Можно выбрать установленную программу (команда подставится сама) или прописать свою команду.").arg(
+            ContextMenuEditor::targetDisplayName(currentTarget(), currentFileOrExt())),
+        &dlg);
+    sub->setWordWrap(true);
+    sub->setStyleSheet("color:#9FD8FF;font-size:12px;");
+    vl->addWidget(sub);
+
+    auto* form = new QFormLayout();
+    form->setSpacing(8);
+
+    auto* appCombo = new QComboBox(&dlg);
+    appCombo->addItem("— Ввести свою команду вручную —", -1);
+    const auto candidates = ContextMenuEditor::scanInstalledCandidates();
+    for (int i = 0; i < candidates.size(); ++i) {
+        appCombo->addItem(QString("%1 (%2)").arg(candidates[i].displayTitle, candidates[i].appName), i);
+    }
+
+    auto* titleEdit = new QLineEdit(&dlg);
+    titleEdit->setPlaceholderText("Например: Открыть в Блокноте или Проверить IP");
+
+    auto* cmdRow = new QHBoxLayout();
+    auto* cmdEdit = new QLineEdit(&dlg);
+    cmdEdit->setPlaceholderText("Путь к .exe или команда (используйте %1 для файла, %V для папки)");
+    auto* pickExeBtn = new QPushButton(".exe…", &dlg);
+    cmdRow->addWidget(cmdEdit, 1);
+    cmdRow->addWidget(pickExeBtn);
+
+    auto* varsRow = new QHBoxLayout();
+    auto* b1 = new QPushButton("+ %1 (файл)", &dlg);
+    auto* bV = new QPushButton("+ %V (папка)", &dlg);
+    varsRow->addWidget(b1);
+    varsRow->addWidget(bV);
+    varsRow->addStretch();
+
+    auto* iconEdit = new QLineEdit(&dlg);
+    iconEdit->setPlaceholderText("Необязательно: путь к .ico/.exe,0");
+
+    auto* subEdit = new QLineEdit(&dlg);
+    subEdit->setPlaceholderText("Необязательно: подпункты через ; для каскадного меню");
+
+    auto* chkSep = new QCheckBox("Добавить разделитель сверху", &dlg);
+    auto* chkAdmin = new QCheckBox("Запускать от имени администратора (UAC)", &dlg);
+
+    form->addRow("Готовая программа:", appCombo);
+    form->addRow("Название пункта:", titleEdit);
+    form->addRow("Команда:", cmdRow);
+    form->addRow("", varsRow);
+    form->addRow("Иконка:", iconEdit);
+    form->addRow("Подпункты:", subEdit);
+    vl->addLayout(form);
+    vl->addWidget(chkSep);
+    vl->addWidget(chkAdmin);
+
+    connect(appCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg, [this, appCombo, candidates, titleEdit, cmdEdit, iconEdit](int idx) {
+        int cIdx = appCombo->itemData(idx).toInt();
+        if (cIdx < 0 || cIdx >= candidates.size()) return;
+        const auto& c = candidates[cIdx];
+        ContextTarget t = currentTarget();
+        QString cmd = (t == ContextTarget::Folders) ? c.folderCommand
+                    : ((t == ContextTarget::FolderBackground || t == ContextTarget::DesktopBackground) ? c.backgroundCommand : c.fileCommand);
+        titleEdit->setText(c.displayTitle);
+        cmdEdit->setText(cmd);
+        iconEdit->setText(c.iconPath);
+    });
+    connect(pickExeBtn, &QPushButton::clicked, &dlg, [&dlg, titleEdit, cmdEdit, iconEdit]() {
+        QString exe = QFileDialog::getOpenFileName(&dlg, "Выберите программу", QString(), "Программы (*.exe)");
+        if (!exe.isEmpty()) {
+            const QString nat = QDir::toNativeSeparators(exe);
+            cmdEdit->setText(QString("\"%1\" \"%2\"").arg(nat, "%1"));
+            if (titleEdit->text().trimmed().isEmpty()) titleEdit->setText("Открыть в " + QFileInfo(exe).completeBaseName());
+            if (iconEdit->text().trimmed().isEmpty()) iconEdit->setText(nat + ",0");
+        }
+    });
+    connect(b1, &QPushButton::clicked, &dlg, [cmdEdit]() { cmdEdit->insert(" \"%1\""); });
+    connect(bV, &QPushButton::clicked, &dlg, [cmdEdit]() { cmdEdit->insert(" \"%V\""); });
+
+    auto* btnRow = new QHBoxLayout();
+    auto* addBtn = new QPushButton("✓ Добавить в меню", &dlg);
+    addBtn->setStyleSheet("QPushButton{background:#6CCB5F;color:#002107;border:none;font-weight:700;padding:8px 16px;}QPushButton:hover{background:#82DB76;}");
+    auto* cancelBtn = new QPushButton("Отмена", &dlg);
+    btnRow->addStretch();
+    btnRow->addWidget(cancelBtn);
+    btnRow->addWidget(addBtn);
+    vl->addLayout(btnRow);
+
+    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(addBtn, &QPushButton::clicked, &dlg, [this, &dlg, titleEdit, cmdEdit, iconEdit, subEdit, chkSep, chkAdmin]() {
+        const QString title = titleEdit->text().trimmed();
+        const QString cmd = cmdEdit->text().trimmed();
+        if (title.isEmpty() || cmd.isEmpty()) {
+            QMessageBox::warning(&dlg, "Добавить пункт", "Укажите название пункта и команду запуска.");
+            return;
+        }
+        QString err;
+        bool ok = false;
+        if (chkAdmin->isChecked() && subEdit->text().trimmed().isEmpty()) {
+            ok = ContextMenuPresets::addQuickCommand(currentTarget(), title, cmd, true, &err);
+        } else {
+            QStringList subs;
+            for (QString p : subEdit->text().split(';', Qt::SkipEmptyParts)) {
+                subs.append(p.trimmed() + "|" + cmd);
+            }
+            ok = ContextMenuEditor::addCustomEntry(currentTarget(), currentFileOrExt(), title, cmd, iconEdit->text().trimmed(), chkSep->isChecked(), subs, &err);
+        }
+        if (ok) {
+            if (m_ctxFeedbackLabel) {
+                m_ctxFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 11.5px;");
+                m_ctxFeedbackLabel->setText(QString("✓ Добавлен свой пункт «%1».").arg(title));
+            }
+            scanAndPopulateTree(true);
+            dlg.accept();
+        } else {
+            QMessageBox::warning(&dlg, "Ошибка добавления", err.isEmpty() ? "Не удалось добавить пункт." : err);
+        }
+    });
+
+    dlg.exec();
 }

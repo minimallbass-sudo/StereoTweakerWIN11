@@ -103,6 +103,7 @@ private:
     void scanAndPopulateTree(bool flyIn = false);
     void selectEntryInInspector(int idx);
     void openEditContextMenuEntryDialog(int idx);
+    void openAddCustomContextItemDialog();
     void refreshInstalledCandidatesCombo();
     void registerContextHotkeys(QString* errorOut = nullptr);
     void executeContextHotkey(int hotkeyIndex);
@@ -216,7 +217,13 @@ private:
     QPushButton* m_inspDelBtn = nullptr;
     QPushButton* m_inspUpBtn = nullptr;
     QPushButton* m_inspDownBtn = nullptr;
+    QPushButton* m_ctxMoveUpBtn = nullptr;
+    QPushButton* m_ctxMoveDownBtn = nullptr;
+    QPushButton* m_ctxRenameBtn = nullptr;
+    QPushButton* m_ctxSepBtn = nullptr;
+    QPushButton* m_ctxDelBtn = nullptr;
     QTabWidget* m_ctxSideTabs = nullptr;
+    QListWidget* m_quickFoldersList = nullptr;
     QComboBox* m_installedAppsCombo = nullptr;
     QLineEdit* m_customTitleEdit = nullptr;
     QLineEdit* m_customCmdEdit = nullptr;

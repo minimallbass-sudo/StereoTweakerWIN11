@@ -47,6 +47,7 @@ private:
     ContextTarget m_selectedTarget = ContextTarget::DesktopBackground;
     QString m_selectedExt;
     MenuViewLayer m_layer = MenuViewLayer::ModernWin11;
+    class QCheckBox* m_nativeMenuChk = nullptr;
     QLabel* m_customLabel = nullptr;
     QLabel* m_selectionBadge = nullptr;
 };
