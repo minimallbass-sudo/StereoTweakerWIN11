@@ -133,6 +133,10 @@ private:
     void openAddCustomTweakDialog();
     void openAddCustomModDialog();
     void reloadModsTable();
+    void rebuildModCategoryRail();
+    void syncModCategoryComboAndRail(const QString& selectCatName = QString());
+    void openModCategoryDialog(const QString& editCatId = QString(), const QString& autoAssignModId = QString());
+    void showSendModToCategoryMenu(const QString& modId, const QString& modTitle, const QString& currentCat, const QPoint& globalPos);
     void loadWindhawkCatalogAsync(bool forceRefresh = false);
     void populateCatalogTable();
     void rebuildCatalogModInspector(int catalogIdx);
@@ -370,6 +374,9 @@ private:
     bool m_modsBusy = false;
     QComboBox* m_recommendedPackCombo = nullptr;
     QComboBox* m_modsCategoryCombo = nullptr;
+    QWidget* m_modCatRailHost = nullptr;
+    QHBoxLayout* m_modCatRailLayout = nullptr;
+    QVector<PillExpandButton*> m_modCatPillBtns;
     QComboBox* m_modsStateFilterCombo = nullptr;
     QComboBox* m_modsSortCombo = nullptr;
     QLineEdit* m_modsSearchEdit = nullptr;

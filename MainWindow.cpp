@@ -12,6 +12,7 @@
 #include <QActionGroup>
 #include <QKeySequenceEdit>
 #include <QInputDialog>
+#include <QColorDialog>
 #include <QAbstractNativeEventFilter>
 #include "StereoAiWidget.h"
 #include "HermesAgentBridge.h"
@@ -169,6 +170,29 @@ namespace {
         return QIcon(pm);
     }
 
+    QIcon makeCategorySpecIcon(const QString& iconSpec, const QColor& color = QColor("#60CDFF")) {
+        const QString spec = iconSpec.trimmed();
+        if (spec.isEmpty()) return makeFluentGlyphIcon("\uE950", color);
+        if (spec.startsWith("file:")) {
+            QIcon fi(spec.mid(5));
+            if (!fi.isNull()) return fi;
+            return makeFluentGlyphIcon("\uE950", color);
+        }
+        const ushort u0 = spec.at(0).unicode();
+        if (spec.size() == 1 && u0 >= 0xE000 && u0 <= 0xF8FF) {
+            return makeFluentGlyphIcon(spec, color);
+        }
+        QPixmap pm(28, 28);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(color);
+        QFont f("Segoe UI Emoji", 14);
+        p.setFont(f);
+        p.drawText(pm.rect(), Qt::AlignCenter, spec.left(2));
+        return QIcon(pm);
+    }
+
     QString builtinAppCategory(const BuiltinAppEntry& a) {
         if (!a.category.isEmpty()) return a.category;
         if (a.kind == BuiltinAppKind::OptionalFeature) return "Компоненты Windows";
@@ -197,6 +221,12 @@ namespace {
     }
 
     QIcon modCategoryFluentIcon(const QString& category) {
+        const auto cats = WindhawkBridge::loadModCategories();
+        for (const auto& c : cats) {
+            if (c.name == category) {
+                return makeCategorySpecIcon(c.iconSpec, QColor(c.colorHex.isEmpty() ? "#60CDFF" : c.colorHex));
+            }
+        }
         if (category.contains("Панель задач")) return makeFluentGlyphIcon("\uE75B", QColor("#60CDFF"));
         if (category.contains("Пуск")) return makeFluentGlyphIcon("\uE770", QColor("#B4A0FF"));
         if (category.contains("Проводник")) return makeFluentGlyphIcon("\uE8B7", QColor("#FCE100"));
@@ -633,7 +663,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.16", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.17", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -5429,34 +5459,26 @@ QWidget* MainWindow::createModsTab() {
     rightModsL->setContentsMargins(0, 0, 0, 0);
     rightModsL->setSpacing(8);
 
-    auto* modCatRail = new QFrame(rightModsPane);
-    modCatRail->setStyleSheet("QFrame{background:rgba(255,255,255,0.035);border:1px solid rgba(96,205,255,0.16);border-radius:12px;}");
-    auto* modCatL = new QHBoxLayout(modCatRail);
-    modCatL->setContentsMargins(8, 6, 8, 6);
-    modCatL->setSpacing(6);
-
-    struct ModCatBtnDef { QString glyph; QString label; QString catMatch; QColor accent; };
-    const QVector<ModCatBtnDef> modCatDefs = {
-        {"\uE71D", "Все моды",               "Все категории",                  QColor("#60CDFF")},
-        {"\uE75B", "Панель задач и система", "Панель задач и системный трей",  QColor("#60CDFF")},
-        {"\uE721", "Меню «Пуск»",            "Меню «Пуск» и поиск",            QColor("#B4A0FF")},
-        {"\uE713", "Поиск и уведомления",    "Меню, уведомления и Параметры",  QColor("#FCE100")},
-        {"\uE8B7", "Проводник",              "Проводник и диалоги файлов",     QColor("#24D37F")},
-        {"\uE737", "Диалоги и окна",         "Окна, анимации и эффекты DWM",   QColor("#FF99A4")}
-    };
-    for (const auto& def : modCatDefs) {
-        auto* cb = new PillExpandButton(makeFluentGlyphIcon(def.glyph, def.accent), def.label, def.accent, modCatRail);
-        cb->setCompactHeight(38);
-        cb->setToolTip(def.label);
-        connect(cb, &QAbstractButton::clicked, this, [this, def]() {
-            if (!m_modsCategoryCombo) return;
-            int idx = m_modsCategoryCombo->findText(def.catMatch);
-            if (idx >= 0) m_modsCategoryCombo->setCurrentIndex(idx);
-        });
-        modCatL->addWidget(cb, 0, Qt::AlignVCenter);
-    }
-    modCatL->addStretch();
-    rightModsL->addWidget(modCatRail, 0);
+    auto* modCatRailScroll = new QScrollArea(rightModsPane);
+    modCatRailScroll->setWidgetResizable(true);
+    modCatRailScroll->setFixedHeight(54);
+    modCatRailScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    modCatRailScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    modCatRailScroll->setFrameShape(QFrame::NoFrame);
+    modCatRailScroll->setStyleSheet(
+        "QScrollArea{background:rgba(255,255,255,0.035);border:1px solid rgba(96,205,255,0.18);border-radius:12px;}"
+        "QScrollBar:horizontal{height:4px;background:transparent;margin:0 8px;}"
+        "QScrollBar::handle:horizontal{background:rgba(96,205,255,0.35);border-radius:2px;min-width:24px;}"
+        "QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0px;}"
+    );
+    m_modCatRailHost = new QWidget(modCatRailScroll);
+    m_modCatRailHost->setStyleSheet("background:transparent;");
+    m_modCatRailLayout = new QHBoxLayout(m_modCatRailHost);
+    m_modCatRailLayout->setContentsMargins(8, 5, 8, 5);
+    m_modCatRailLayout->setSpacing(6);
+    modCatRailScroll->setWidget(m_modCatRailHost);
+    rightModsL->addWidget(modCatRailScroll, 0);
+    rebuildModCategoryRail();
 
     m_modsTabWidget = new QTabWidget(rightModsPane);
     m_modsTabWidget->setStyleSheet(
@@ -5606,11 +5628,52 @@ QWidget* MainWindow::createModsTab() {
     });
 
     connect(restartExpBtn, &QPushButton::clicked, this, []() { ContextMenuEditor::restartExplorer(); });
-    connect(m_modsCategoryCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); populateCatalogTable(); });
+    connect(m_modsCategoryCombo, &QComboBox::currentIndexChanged, this, [this]() {
+        const QString curCat = m_modsCategoryCombo ? m_modsCategoryCombo->currentText() : QString("Все категории");
+        for (PillExpandButton* b : m_modCatPillBtns) {
+            if (!b) continue;
+            b->setChecked(b->property("modCatName").toString() == curCat);
+        }
+        reloadModsTable();
+        populateCatalogTable();
+    });
     connect(m_modsStateFilterCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); });
     connect(m_modsSortCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); });
     connect(m_modsSearchEdit, &QLineEdit::textChanged, this, [this]() { reloadModsTable(); populateCatalogTable(); });
     connect(m_onlyFavoritesCheck, &QCheckBox::toggled, this, [this]() { reloadModsTable(); });
+
+    m_modsTable->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_modsTable, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QTableWidgetItem* it = m_modsTable->itemAt(pos);
+        if (!it) return;
+        QTableWidgetItem* c0 = m_modsTable->item(it->row(), 0);
+        if (!c0) return;
+        int idx = c0->data(Qt::UserRole).toInt();
+        if (idx < 0 || idx >= m_mods.size()) return;
+        const auto& m = m_mods[idx];
+        showSendModToCategoryMenu(m.id, m.title, m.category, m_modsTable->viewport()->mapToGlobal(pos));
+    });
+    connect(m_modsTable, &QTableWidget::cellClicked, this, [this](int row, int col) {
+        if (row < 0 || col != 3) return;
+        QTableWidgetItem* c0 = m_modsTable->item(row, 0);
+        if (!c0) return;
+        int idx = c0->data(Qt::UserRole).toInt();
+        if (idx < 0 || idx >= m_mods.size()) return;
+        const auto& m = m_mods[idx];
+        showSendModToCategoryMenu(m.id, m.title, m.category, QCursor::pos());
+    });
+    m_catalogTable->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_catalogTable, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QTableWidgetItem* it = m_catalogTable->itemAt(pos);
+        if (!it) return;
+        QTableWidgetItem* c0 = m_catalogTable->item(it->row(), 0);
+        if (!c0) return;
+        int idx = c0->data(Qt::UserRole).toInt();
+        if (idx < 0 || idx >= m_catalogMods.size()) return;
+        const auto& cm = m_catalogMods[idx];
+        const QString ov = WindhawkBridge::modCategoryOverride(cm.id);
+        showSendModToCategoryMenu(cm.id, cm.name, ov.isEmpty() ? cm.category : ov, m_catalogTable->viewport()->mapToGlobal(pos));
+    });
 
     connect(m_modsTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
         if (row < 0) return;
@@ -5718,6 +5781,393 @@ void MainWindow::updateWindhawkEngineBadge() {
     }
 }
 
+void MainWindow::rebuildModCategoryRail() {
+    if (!m_modCatRailLayout || !m_modCatRailHost) return;
+    m_modCatPillBtns.clear();
+    while (QLayoutItem* item = m_modCatRailLayout->takeAt(0)) {
+        if (QWidget* w = item->widget()) {
+            w->hide();
+            w->deleteLater();
+        }
+        delete item;
+    }
+
+    const QString curCat = m_modsCategoryCombo ? m_modsCategoryCombo->currentText() : QString("Все категории");
+
+    // 1. Все моды
+    auto* allBtn = new PillExpandButton(makeFluentGlyphIcon("\uE71D", QColor("#60CDFF")), "Все моды", QColor("#60CDFF"), m_modCatRailHost);
+    allBtn->setCompactHeight(38);
+    allBtn->setCheckable(true);
+    allBtn->setChecked(curCat.isEmpty() || curCat == "Все категории");
+    allBtn->setProperty("modCatName", QString("Все категории"));
+    allBtn->setToolTip("Показать все установленные моды");
+    connect(allBtn, &QAbstractButton::clicked, this, [this]() {
+        if (m_modsCategoryCombo) m_modsCategoryCombo->setCurrentIndex(0);
+    });
+    m_modCatRailLayout->addWidget(allBtn, 0, Qt::AlignVCenter);
+    m_modCatPillBtns.append(allBtn);
+
+    // 2. Пользовательские и стандартные категории (кругляшки, раздвигающиеся при наведении)
+    const auto cats = WindhawkBridge::loadModCategories();
+    for (const auto& def : cats) {
+        const QColor accent(def.colorHex.isEmpty() ? "#60CDFF" : def.colorHex);
+        auto* cb = new PillExpandButton(makeCategorySpecIcon(def.iconSpec, accent), def.name, accent, m_modCatRailHost);
+        cb->setCompactHeight(38);
+        cb->setCheckable(true);
+        cb->setChecked(curCat == def.name);
+        cb->setProperty("modCatName", def.name);
+        cb->setProperty("modCatId", def.id);
+        cb->setToolTip(QString("%1\nЛКМ — фильтр по категории • ПКМ — изменить иконку, цвет, название или удалить").arg(def.name));
+        connect(cb, &QAbstractButton::clicked, this, [this, catName = def.name]() {
+            if (!m_modsCategoryCombo) return;
+            int idx = m_modsCategoryCombo->findText(catName);
+            if (idx >= 0) m_modsCategoryCombo->setCurrentIndex(idx);
+        });
+        cb->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(cb, &QWidget::customContextMenuRequested, this, [this, def, cb](const QPoint& p) {
+            QMenu menu(this);
+            menu.setStyleSheet(
+                "QMenu{background:#182032;color:#FFFFFF;border:1px solid rgba(96,205,255,0.38);border-radius:8px;padding:4px;}"
+                "QMenu::item{padding:6px 14px;border-radius:5px;font-size:12px;}"
+                "QMenu::item:selected{background:rgba(96,205,255,0.24);}"
+            );
+            QAction* editAct = menu.addAction("✏ Изменить иконку, название и цвет…");
+            QAction* newAct = menu.addAction("➕ Добавить новую категорию…");
+            menu.addSeparator();
+            QAction* delAct = menu.addAction("🗑 Удалить категорию");
+            QAction* resetAct = menu.addAction("↺ Сбросить категории по умолчанию");
+
+            QAction* chosen = menu.exec(cb->mapToGlobal(p));
+            if (chosen == editAct) {
+                openModCategoryDialog(def.id);
+            } else if (chosen == newAct) {
+                openModCategoryDialog();
+            } else if (chosen == delAct) {
+                auto allCats = WindhawkBridge::loadModCategories();
+                if (allCats.size() <= 1) {
+                    QMessageBox::information(this, "Категории Stereo Mod", "Нельзя удалить последнюю категорию.");
+                    return;
+                }
+                if (QMessageBox::question(this, "Удалить категорию",
+                    QString("Удалить категорию «%1»?\nМоды из неё не удалятся — они вернутся в общий список.").arg(def.name),
+                    QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+                    allCats.erase(std::remove_if(allCats.begin(), allCats.end(),
+                        [&](const ModCategoryDef& c) { return c.id == def.id; }), allCats.end());
+                    WindhawkBridge::saveModCategories(allCats);
+                    syncModCategoryComboAndRail("Все категории");
+                }
+            } else if (chosen == resetAct) {
+                if (QMessageBox::question(this, "Сброс категорий",
+                    "Вернуть стандартный набор категорий Stereo Mod?",
+                    QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+                    WindhawkBridge::resetModCategoriesToDefault();
+                    syncModCategoryComboAndRail("Все категории");
+                }
+            }
+        });
+        m_modCatRailLayout->addWidget(cb, 0, Qt::AlignVCenter);
+        m_modCatPillBtns.append(cb);
+    }
+
+    // 3. Кнопка «+ Новая категория» — тоже кругляшок, раздвигающийся при наведении
+    auto* addCatBtn = new PillExpandButton(makeFluentGlyphIcon("\uE710", QColor("#24D37F")), "Новая категория", QColor("#24D37F"), m_modCatRailHost);
+    addCatBtn->setCompactHeight(38);
+    addCatBtn->setToolTip("Создать новую категорию с выбором иконки, названия и цвета");
+    connect(addCatBtn, &QAbstractButton::clicked, this, [this]() {
+        openModCategoryDialog();
+    });
+    m_modCatRailLayout->addWidget(addCatBtn, 0, Qt::AlignVCenter);
+
+    m_modCatRailLayout->addStretch();
+}
+
+void MainWindow::syncModCategoryComboAndRail(const QString& selectCatName) {
+    if (m_modsCategoryCombo) {
+        const QString target = selectCatName.isEmpty() ? m_modsCategoryCombo->currentText() : selectCatName;
+        m_modsCategoryCombo->blockSignals(true);
+        m_modsCategoryCombo->clear();
+        m_modsCategoryCombo->addItems(WindhawkBridge::categories());
+        int idx = m_modsCategoryCombo->findText(target);
+        m_modsCategoryCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+        m_modsCategoryCombo->blockSignals(false);
+    }
+    rebuildModCategoryRail();
+    reloadModsTable();
+    populateCatalogTable();
+}
+
+void MainWindow::openModCategoryDialog(const QString& editCatId, const QString& autoAssignModId) {
+    auto cats = WindhawkBridge::loadModCategories();
+    int editIdx = -1;
+    for (int i = 0; i < cats.size(); ++i) {
+        if (!editCatId.isEmpty() && cats[i].id == editCatId) {
+            editIdx = i;
+            break;
+        }
+    }
+    const bool isEdit = (editIdx >= 0);
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(isEdit ? "Редактировать категорию Stereo Mod" : "Новая категория Stereo Mod");
+    dlg.setMinimumWidth(520);
+    dlg.setStyleSheet(
+        "QDialog{background:#121826;color:#FFFFFF;}"
+        "QLabel{color:#E2ECF8;font-size:12px;}"
+        "QLineEdit{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(96,205,255,0.35);border-radius:7px;padding:6px 10px;font-size:12.5px;}"
+        "QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.18);border-radius:7px;padding:6px 12px;font-size:12px;}"
+        "QPushButton:hover{background:rgba(96,205,255,0.22);border-color:rgba(96,205,255,0.55);}"
+    );
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->setContentsMargins(16, 14, 16, 14);
+    lay->setSpacing(10);
+
+    QString curName = isEdit ? cats[editIdx].name : QString();
+    QString curIcon = isEdit ? cats[editIdx].iconSpec : QString("\uE734");
+    QColor curColor(isEdit && !cats[editIdx].colorHex.isEmpty() ? cats[editIdx].colorHex : "#60CDFF");
+
+    // Живой предпросмотр кругляшка
+    auto* prevRow = new QHBoxLayout();
+    auto* prevLbl = new QLabel("Предпросмотр кругляшка (наведите курсор):", &dlg);
+    prevLbl->setStyleSheet("color:#9BB4D4;font-size:11.5px;");
+    auto* previewPill = new PillExpandButton(makeCategorySpecIcon(curIcon, curColor), curName.isEmpty() ? "Моя категория" : curName, curColor, &dlg);
+    previewPill->setCompactHeight(40);
+    prevRow->addWidget(prevLbl);
+    prevRow->addSpacing(8);
+    prevRow->addWidget(previewPill);
+    prevRow->addStretch();
+    lay->addLayout(prevRow);
+
+    auto updatePreview = [&]() {
+        previewPill->setIcon(makeCategorySpecIcon(curIcon, curColor));
+        previewPill->setAccentColor(curColor);
+        const QString lbl = curName.trimmed().isEmpty() ? "Моя категория" : curName.trimmed();
+        previewPill->setText(lbl);
+        previewPill->setToolTip(lbl);
+        previewPill->update();
+    };
+
+    // Название категории
+    auto* nameEdit = new QLineEdit(curName, &dlg);
+    nameEdit->setPlaceholderText("Например: Эффекты стекла, Игры, Панель задач, Избранные…");
+    connect(nameEdit, &QLineEdit::textChanged, &dlg, [&](const QString& t) {
+        curName = t;
+        updatePreview();
+    });
+    lay->addWidget(new QLabel("Название категории:", &dlg));
+    lay->addWidget(nameEdit);
+
+    // Выбор цвета
+    lay->addWidget(new QLabel("Цвет кругляшка и иконки:", &dlg));
+    auto* colorRow = new QHBoxLayout();
+    colorRow->setSpacing(6);
+    const QStringList presetColors = {
+        "#60CDFF", "#B4A0FF", "#24D37F", "#FCE100",
+        "#FF99A4", "#FB923C", "#38BDF8", "#F472B6",
+        "#A3E635", "#F87171", "#2DD4BF", "#E2E8F0"
+    };
+    auto* customColorBtn = new QPushButton("🎨 Свой цвет…", &dlg);
+    customColorBtn->setCursor(Qt::PointingHandCursor);
+    for (const QString& hex : presetColors) {
+        auto* sw = new QPushButton(&dlg);
+        sw->setFixedSize(26, 26);
+        sw->setCursor(Qt::PointingHandCursor);
+        sw->setToolTip(hex);
+        sw->setStyleSheet(QString("QPushButton{background:%1;border:2px solid rgba(255,255,255,0.35);border-radius:13px;}QPushButton:hover{border:2px solid #FFFFFF;}").arg(hex));
+        connect(sw, &QPushButton::clicked, &dlg, [&, hex]() {
+            curColor = QColor(hex);
+            updatePreview();
+        });
+        colorRow->addWidget(sw);
+    }
+    connect(customColorBtn, &QPushButton::clicked, &dlg, [&]() {
+        QColor c = QColorDialog::getColor(curColor, &dlg, "Выберите цвет категории");
+        if (c.isValid()) {
+            curColor = c;
+            updatePreview();
+        }
+    });
+    colorRow->addWidget(customColorBtn);
+    colorRow->addStretch();
+    lay->addLayout(colorRow);
+
+    // Выбор иконки (Fluent-глифы + эмодзи + свой файл)
+    lay->addWidget(new QLabel("Иконка категории (нажмите или введите любой эмодзи / выберите файл):", &dlg));
+    const QStringList iconChoices = {
+        "\uE75B", "\uE770", "\uE713", "\uE8B7", "\uE737", "\uE91B", "\uE7C4", "\uE950",
+        "\uE734", "\uE790", "\uE7FC", "\uE8D6", "\uE767", "\uE945", "\uE774", "\uE756",
+        "🔥", "⚡", "✨", "🎨", "🎮", "🎵", "💎", "🚀",
+        "🛡", "⚙", "📁", "🖥", "🌟", "❤", "🧩", "🔮"
+    };
+    auto* iconGrid = new QGridLayout();
+    iconGrid->setSpacing(5);
+    auto* customIconEdit = new QLineEdit(curIcon, &dlg);
+    customIconEdit->setPlaceholderText("Свой эмодзи, символ или путь file:...");
+    for (int i = 0; i < iconChoices.size(); ++i) {
+        const QString ic = iconChoices[i];
+        auto* ib = new QPushButton(&dlg);
+        ib->setFixedSize(36, 34);
+        ib->setCursor(Qt::PointingHandCursor);
+        ib->setIcon(makeCategorySpecIcon(ic, QColor("#E8F2FF")));
+        ib->setIconSize(QSize(20, 20));
+        connect(ib, &QPushButton::clicked, &dlg, [&, ic]() {
+            curIcon = ic;
+            customIconEdit->setText(ic);
+            updatePreview();
+        });
+        iconGrid->addWidget(ib, i / 8, i % 8);
+    }
+    lay->addLayout(iconGrid);
+
+    auto* customIconRow = new QHBoxLayout();
+    connect(customIconEdit, &QLineEdit::textChanged, &dlg, [&](const QString& t) {
+        if (!t.trimmed().isEmpty()) {
+            curIcon = t.trimmed();
+            updatePreview();
+        }
+    });
+    auto* pickFileBtn = new QPushButton("🖼 Из файла (.png/.ico)…", &dlg);
+    pickFileBtn->setCursor(Qt::PointingHandCursor);
+    connect(pickFileBtn, &QPushButton::clicked, &dlg, [&]() {
+        QString fp = QFileDialog::getOpenFileName(&dlg, "Выберите иконку категории", QString(), "Изображения (*.png *.ico *.svg *.jpg)");
+        if (!fp.isEmpty()) {
+            curIcon = "file:" + fp;
+            customIconEdit->setText(curIcon);
+            updatePreview();
+        }
+    });
+    customIconRow->addWidget(customIconEdit, 1);
+    customIconRow->addWidget(pickFileBtn);
+    lay->addLayout(customIconRow);
+
+    // Кнопки сохранения / удаления / отмены
+    auto* btnRow = new QHBoxLayout();
+    if (isEdit && cats.size() > 1) {
+        auto* delBtn = new QPushButton("🗑 Удалить", &dlg);
+        delBtn->setCursor(Qt::PointingHandCursor);
+        delBtn->setStyleSheet("QPushButton{background:rgba(255,100,120,0.18);color:#FF99A4;border:1px solid rgba(255,100,120,0.45);border-radius:7px;padding:6px 12px;font-weight:600;}QPushButton:hover{background:rgba(255,100,120,0.34);color:#FFFFFF;}");
+        connect(delBtn, &QPushButton::clicked, &dlg, [&]() {
+            if (QMessageBox::question(&dlg, "Удалить категорию",
+                QString("Удалить категорию «%1»?").arg(cats[editIdx].name),
+                QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+                cats.removeAt(editIdx);
+                WindhawkBridge::saveModCategories(cats);
+                syncModCategoryComboAndRail("Все категории");
+                dlg.reject();
+            }
+        });
+        btnRow->addWidget(delBtn);
+    }
+    btnRow->addStretch();
+    auto* cancelBtn = new QPushButton("Отмена", &dlg);
+    auto* okBtn = new QPushButton(isEdit ? "✓ Сохранить категорию" : "➕ Создать категорию", &dlg);
+    okBtn->setCursor(Qt::PointingHandCursor);
+    okBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#061320;border:none;border-radius:7px;padding:7px 16px;font-weight:700;}QPushButton:hover{background:#85DBFF;}");
+    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(okBtn, &QPushButton::clicked, &dlg, [&]() {
+        const QString finalName = nameEdit->text().trimmed();
+        if (finalName.isEmpty()) {
+            QMessageBox::warning(&dlg, "Категория", "Введите название категории.");
+            return;
+        }
+        if (finalName == "Все категории") {
+            QMessageBox::warning(&dlg, "Категория", "Название «Все категории» зарезервировано.");
+            return;
+        }
+        if (isEdit) {
+            const QString oldName = cats[editIdx].name;
+            cats[editIdx].name = finalName;
+            cats[editIdx].iconSpec = curIcon.isEmpty() ? QString("\uE950") : curIcon;
+            cats[editIdx].colorHex = curColor.name();
+            WindhawkBridge::saveModCategories(cats);
+            if (oldName != finalName) {
+                // Переносим все привязанные моды со старого имени на новое
+                QSettings st("StereoTipLab", "StereoTweaker");
+                st.beginGroup("ModCategoryOverrides");
+                const QStringList keys = st.childKeys();
+                for (const QString& k : keys) {
+                    if (st.value(k).toString() == oldName) {
+                        st.setValue(k, finalName);
+                    }
+                }
+                st.endGroup();
+                st.sync();
+            }
+        } else {
+            ModCategoryDef nd;
+            nd.id = QString("custom_%1").arg(QDateTime::currentMSecsSinceEpoch());
+            nd.name = finalName;
+            nd.iconSpec = curIcon.isEmpty() ? QString("\uE734") : curIcon;
+            nd.colorHex = curColor.name();
+            nd.isBuiltin = false;
+            cats.append(nd);
+            WindhawkBridge::saveModCategories(cats);
+        }
+        if (!autoAssignModId.isEmpty()) {
+            WindhawkBridge::setModCategoryOverride(autoAssignModId, finalName);
+        }
+        syncModCategoryComboAndRail();
+        if (m_modsFeedbackLabel) {
+            m_modsFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+            m_modsFeedbackLabel->setText(isEdit
+                ? QString("Категория «%1» обновлена.").arg(finalName)
+                : QString("Создана категория «%1» и добавлена в панель кругляшков.").arg(finalName));
+        }
+        dlg.accept();
+    });
+    btnRow->addWidget(cancelBtn);
+    btnRow->addWidget(okBtn);
+    lay->addLayout(btnRow);
+
+    dlg.exec();
+}
+
+void MainWindow::showSendModToCategoryMenu(const QString& modId, const QString& modTitle, const QString& currentCat, const QPoint& globalPos) {
+    if (modId.isEmpty()) return;
+    QMenu menu(this);
+    menu.setStyleSheet(
+        "QMenu{background:#161E30;color:#FFFFFF;border:1px solid rgba(96,205,255,0.42);border-radius:9px;padding:5px;}"
+        "QMenu::item{padding:6px 14px;border-radius:6px;font-size:12px;}"
+        "QMenu::item:selected{background:rgba(96,205,255,0.24);}"
+        "QMenu::separator{height:1px;background:rgba(255,255,255,0.12);margin:4px 8px;}"
+    );
+    QAction* hdr = menu.addAction(QString("📁 Отправить «%1» в категорию:").arg(modTitle.left(34)));
+    hdr->setEnabled(false);
+    menu.addSeparator();
+
+    const auto cats = WindhawkBridge::loadModCategories();
+    for (const auto& c : cats) {
+        const QColor col(c.colorHex.isEmpty() ? "#60CDFF" : c.colorHex);
+        const QString lbl = (c.name == currentCat) ? ("✓ " + c.name) : c.name;
+        QAction* act = menu.addAction(makeCategorySpecIcon(c.iconSpec, col), lbl);
+        connect(act, &QAction::triggered, this, [this, modId, modTitle, catName = c.name]() {
+            WindhawkBridge::setModCategoryOverride(modId, catName);
+            reloadModsTable();
+            populateCatalogTable();
+            if (m_modsFeedbackLabel) {
+                m_modsFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+                m_modsFeedbackLabel->setText(QString("Мод «%1» отправлен в категорию «%2».").arg(modTitle, catName));
+            }
+        });
+    }
+    menu.addSeparator();
+    QAction* createAct = menu.addAction(makeFluentGlyphIcon("\uE710", QColor("#24D37F")), "Создать новую категорию и отправить туда…");
+    connect(createAct, &QAction::triggered, this, [this, modId]() {
+        openModCategoryDialog(QString(), modId);
+    });
+    QAction* resetAct = menu.addAction(makeFluentGlyphIcon("\uE7A7", QColor("#FCE100")), "Сбросить категорию по умолчанию");
+    connect(resetAct, &QAction::triggered, this, [this, modId, modTitle]() {
+        WindhawkBridge::setModCategoryOverride(modId, QString());
+        reloadModsTable();
+        populateCatalogTable();
+        if (m_modsFeedbackLabel) {
+            m_modsFeedbackLabel->setStyleSheet("color:#FCE100;font-size:12px;");
+            m_modsFeedbackLabel->setText(QString("Для мода «%1» возвращена категория по умолчанию.").arg(modTitle));
+        }
+    });
+
+    menu.exec(globalPos);
+}
+
 void MainWindow::reloadModsTable() {
     if (!m_modsTable) return;
     updateWindhawkEngineBadge();
@@ -5736,7 +6186,9 @@ void MainWindow::reloadModsTable() {
         if (!m.isInstalled) continue;
         ++totalInstalled;
         if (onlyFav && !m.isFavorite) continue;
-        if (!selectedCat.isEmpty() && selectedCat != "Все категории" && m.category != selectedCat) continue;
+        const QString ovCat = WindhawkBridge::modCategoryOverride(m.id);
+        const QString effCat = ovCat.isEmpty() ? m.category : ovCat;
+        if (!selectedCat.isEmpty() && selectedCat != "Все категории" && effCat != selectedCat) continue;
         if (stateFilter == 1 && !m.isEnabled) continue;
         if (stateFilter == 2 && m.isEnabled) continue;
         if (stateFilter == 3 && !m.hasPreview) continue;
@@ -5812,7 +6264,8 @@ void MainWindow::reloadModsTable() {
 
         auto* titleItem = new NumericSortItem(modCategoryFluentIcon(m.category), m.title);
         auto* catItem = new NumericSortItem(m.category);
-        catItem->setForeground(QColor(255, 255, 255, 175));
+        catItem->setForeground(QColor("#9BD8FF"));
+        catItem->setToolTip("Нажмите ЛКМ или ПКМ, чтобы отправить мод в другую категорию");
 
         auto* statusItem = new NumericSortItem();
         QString catNewVer;
@@ -5934,7 +6387,9 @@ void MainWindow::populateCatalogTable() {
         if (m.hasUpdate) ++updCount;
         if (filterMode == 0 && m.installed) continue;
         if (filterMode == 2 && !m.hasUpdate) continue;
-        if (!selectedCat.isEmpty() && selectedCat != "Все категории" && m.category != selectedCat) continue;
+        const QString ovCat = WindhawkBridge::modCategoryOverride(m.id);
+        const QString effCat = ovCat.isEmpty() ? m.category : ovCat;
+        if (!selectedCat.isEmpty() && selectedCat != "Все категории" && effCat != selectedCat) continue;
         if (!query.isEmpty()) {
             bool ok = m.name.contains(query, Qt::CaseInsensitive) ||
                       m.id.contains(query, Qt::CaseInsensitive) ||
@@ -5965,8 +6420,9 @@ void MainWindow::populateCatalogTable() {
         nameItem->setData(Qt::UserRole, idx);
         nameItem->setToolTip(m.id + "\n" + m.description);
 
-        auto* catItem = new QTableWidgetItem(m.category);
-        catItem->setForeground(QColor(255, 255, 255, 170));
+        const QString ovCatRow = WindhawkBridge::modCategoryOverride(m.id);
+        auto* catItem = new QTableWidgetItem(ovCatRow.isEmpty() ? m.category : ovCatRow);
+        catItem->setForeground(QColor("#9BD8FF"));
 
         QString statsTxt = QString("%1 • ★%2").arg(m.users).arg(m.rating / 2.0, 0, 'f', 1);
         auto* statsItem = new QTableWidgetItem(statsTxt);
@@ -6048,13 +6504,55 @@ void MainWindow::rebuildCatalogModInspector(int catalogIdx) {
     titleLbl->setWordWrap(true);
     m_modRightWindowLayout->addWidget(titleLbl);
 
-    auto* metaLbl = new QLabel(QString("Категория: <b>%1</b>  |  Целевые процессы: <code>%2</code>%3")
-                                   .arg(m.category.toHtmlEscaped(), m.targetProcess.toHtmlEscaped(),
+    auto* metaLbl = new QLabel(QString("Целевые процессы: <code>%1</code>%2")
+                                   .arg(m.targetProcess.toHtmlEscaped(),
                                         m.hasUpdate ? QString("  |  <span style='color:#60CDFF;font-weight:700;'>⬆ Обновление: v%1 → v%2</span>").arg(m.installedVersion.toHtmlEscaped(), m.version.toHtmlEscaped()) : QString()),
                                this);
     metaLbl->setWordWrap(true);
     metaLbl->setStyleSheet("color:#B5CBE6;font-size:12px;");
     m_modRightWindowLayout->addWidget(metaLbl);
+
+    // Быстрое назначение категории прямо из карточки мода каталога
+    {
+        auto* catRow = new QHBoxLayout();
+        catRow->setSpacing(6);
+        auto* catLbl = new QLabel("📁 Категория:", this);
+        catLbl->setStyleSheet("color:#9BB4D4;font-size:12px;font-weight:600;");
+        auto* catCombo = new QComboBox(this);
+        catCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(96,205,255,0.35);border-radius:7px;padding:4px 9px;font-size:12px;}");
+        const auto allCats = WindhawkBridge::loadModCategories();
+        const QString ov = WindhawkBridge::modCategoryOverride(m.id);
+        const QString curCatName = ov.isEmpty() ? m.category : ov;
+        int selIdx = -1;
+        for (int ci = 0; ci < allCats.size(); ++ci) {
+            const auto& c = allCats[ci];
+            catCombo->addItem(makeCategorySpecIcon(c.iconSpec, QColor(c.colorHex.isEmpty() ? "#60CDFF" : c.colorHex)), c.name);
+            if (c.name == curCatName) selIdx = ci;
+        }
+        if (selIdx < 0 && !curCatName.isEmpty()) {
+            catCombo->addItem(curCatName);
+            selIdx = catCombo->count() - 1;
+        }
+        if (selIdx >= 0) catCombo->setCurrentIndex(selIdx);
+        connect(catCombo, &QComboBox::currentTextChanged, this, [this, modId = m.id, modName = m.name](const QString& newCat) {
+            WindhawkBridge::setModCategoryOverride(modId, newCat);
+            populateCatalogTable();
+            if (m_modsFeedbackLabel) {
+                m_modsFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+                m_modsFeedbackLabel->setText(QString("Мод «%1» отправлен в категорию «%2».").arg(modName, newCat));
+            }
+        });
+        auto* newCatBtn = new QPushButton("➕ Новая…", this);
+        newCatBtn->setCursor(Qt::PointingHandCursor);
+        newCatBtn->setStyleSheet("QPushButton{background:rgba(36,211,127,0.16);color:#8AF0B8;border:1px solid rgba(36,211,127,0.45);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(36,211,127,0.32);color:#FFFFFF;}");
+        connect(newCatBtn, &QPushButton::clicked, this, [this, modId = m.id]() {
+            openModCategoryDialog(QString(), modId);
+        });
+        catRow->addWidget(catLbl);
+        catRow->addWidget(catCombo, 1);
+        catRow->addWidget(newCatBtn);
+        m_modRightWindowLayout->addLayout(catRow);
+    }
 
     // 2. Кнопки действий
     auto* btnRow = new QHBoxLayout();
@@ -6337,6 +6835,48 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
     descShort->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
     descShort->setStyleSheet("color: rgba(255,255,255,0.92); font-size: 13px; background: transparent; border: none;");
     hl->addWidget(descShort);
+
+    // Быстрая отправка выбранного мода в любую категорию (в том числе свою)
+    {
+        auto* catAssignRow = new QHBoxLayout();
+        catAssignRow->setSpacing(6);
+        auto* catLbl = new QLabel("📁 Категория:", headCard);
+        catLbl->setStyleSheet("color:#9BB4D4;font-size:12px;font-weight:600;border:none;background:transparent;");
+        auto* catCombo = new QComboBox(headCard);
+        catCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(96,205,255,0.35);border-radius:7px;padding:4px 9px;font-size:12px;}");
+        const auto allCats = WindhawkBridge::loadModCategories();
+        int selIdx = -1;
+        for (int ci = 0; ci < allCats.size(); ++ci) {
+            const auto& c = allCats[ci];
+            catCombo->addItem(makeCategorySpecIcon(c.iconSpec, QColor(c.colorHex.isEmpty() ? "#60CDFF" : c.colorHex)), c.name);
+            if (c.name == mod.category) selIdx = ci;
+        }
+        if (selIdx < 0 && !mod.category.isEmpty()) {
+            catCombo->addItem(mod.category);
+            selIdx = catCombo->count() - 1;
+        }
+        if (selIdx >= 0) catCombo->setCurrentIndex(selIdx);
+        connect(catCombo, &QComboBox::currentTextChanged, this, [this, modId = mod.id, modTitleSnap](const QString& newCat) {
+            if (m_syncingModControls) return;
+            WindhawkBridge::setModCategoryOverride(modId, newCat);
+            reloadModsTable();
+            if (m_modsFeedbackLabel) {
+                m_modsFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+                m_modsFeedbackLabel->setText(QString("Мод «%1» отправлен в категорию «%2».").arg(modTitleSnap, newCat));
+            }
+        });
+        auto* newCatBtn = new QPushButton("➕ Новая…", headCard);
+        newCatBtn->setCursor(Qt::PointingHandCursor);
+        newCatBtn->setToolTip("Создать новую категорию с иконкой и цветом и сразу отправить туда этот мод");
+        newCatBtn->setStyleSheet("QPushButton{background:rgba(36,211,127,0.16);color:#8AF0B8;border:1px solid rgba(36,211,127,0.45);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(36,211,127,0.32);color:#FFFFFF;}");
+        connect(newCatBtn, &QPushButton::clicked, this, [this, modId = mod.id]() {
+            openModCategoryDialog(QString(), modId);
+        });
+        catAssignRow->addWidget(catLbl);
+        catAssignRow->addWidget(catCombo, 1);
+        catAssignRow->addWidget(newCatBtn);
+        hl->addLayout(catAssignRow);
+    }
 
     auto* actionRow = new QHBoxLayout();
     actionRow->setSpacing(6);

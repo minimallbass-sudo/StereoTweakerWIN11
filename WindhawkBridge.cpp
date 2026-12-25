@@ -1603,18 +1603,91 @@ int WindhawkBridge::applyRecommendedPack(const QString& packId, bool exclusiveIn
     return enabledCount;
 }
 
-QStringList WindhawkBridge::categories() {
+static QVector<ModCategoryDef> defaultModCategoryDefs() {
     return {
-        "Все категории",
-        "Панель задач и системный трей",
-        "Меню «Пуск» и поиск",
-        "Меню, уведомления и Параметры",
-        "Проводник и диалоги файлов",
-        "Окна, анимации и эффекты DWM",
-        "Рабочий стол, иконки и обои",
-        "Виртуальные рабочие столы",
-        "Система, звук и ввод"
+        {"cat_taskbar",  "Панель задач и системный трей", "\uE75B", "#60CDFF", true},
+        {"cat_start",    "Меню «Пуск» и поиск",           "\uE770", "#B4A0FF", true},
+        {"cat_notif",    "Меню, уведомления и Параметры", "\uE713", "#FCE100", true},
+        {"cat_explorer", "Проводник и диалоги файлов",    "\uE8B7", "#24D37F", true},
+        {"cat_windows",  "Окна, анимации и эффекты DWM",  "\uE737", "#FF99A4", true},
+        {"cat_desktop",  "Рабочий стол, иконки и обои",   "\uE91B", "#38BDF8", true},
+        {"cat_vdesk",    "Виртуальные рабочие столы",     "\uE7C4", "#A78BFA", true},
+        {"cat_system",   "Система, звук и ввод",          "\uE950", "#FB923C", true}
     };
+}
+
+QVector<ModCategoryDef> WindhawkBridge::loadModCategories() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    const QByteArray raw = st.value("ModCategories/Json").toByteArray();
+    if (!raw.isEmpty()) {
+        QJsonDocument doc = QJsonDocument::fromJson(raw);
+        if (doc.isArray()) {
+            QVector<ModCategoryDef> out;
+            for (const QJsonValue& v : doc.array()) {
+                QJsonObject o = v.toObject();
+                ModCategoryDef d;
+                d.id = o.value("id").toString().trimmed();
+                d.name = o.value("name").toString().trimmed();
+                d.iconSpec = o.value("icon").toString();
+                d.colorHex = o.value("color").toString("#60CDFF");
+                d.isBuiltin = o.value("builtin").toBool(false);
+                if (!d.id.isEmpty() && !d.name.isEmpty()) out.append(d);
+            }
+            if (!out.isEmpty()) return out;
+        }
+    }
+    return defaultModCategoryDefs();
+}
+
+void WindhawkBridge::saveModCategories(const QVector<ModCategoryDef>& cats) {
+    QJsonArray arr;
+    for (const auto& d : cats) {
+        if (d.id.isEmpty() || d.name.trimmed().isEmpty()) continue;
+        QJsonObject o;
+        o["id"] = d.id;
+        o["name"] = d.name.trimmed();
+        o["icon"] = d.iconSpec.isEmpty() ? QString("\uE950") : d.iconSpec;
+        o["color"] = d.colorHex.isEmpty() ? QString("#60CDFF") : d.colorHex;
+        o["builtin"] = d.isBuiltin;
+        arr.append(o);
+    }
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("ModCategories/Json", QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    st.sync();
+}
+
+void WindhawkBridge::resetModCategoriesToDefault() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.remove("ModCategories/Json");
+    st.sync();
+}
+
+QString WindhawkBridge::modCategoryOverride(const QString& modId) {
+    if (modId.trimmed().isEmpty()) return {};
+    QSettings st("StereoTipLab", "StereoTweaker");
+    return st.value("ModCategoryOverrides/" + modId.trimmed()).toString().trimmed();
+}
+
+void WindhawkBridge::setModCategoryOverride(const QString& modId, const QString& categoryName) {
+    if (modId.trimmed().isEmpty()) return;
+    QSettings st("StereoTipLab", "StereoTweaker");
+    const QString key = "ModCategoryOverrides/" + modId.trimmed();
+    if (categoryName.trimmed().isEmpty()) {
+        st.remove(key);
+    } else {
+        st.setValue(key, categoryName.trimmed());
+    }
+    st.sync();
+}
+
+QStringList WindhawkBridge::categories() {
+    QStringList out;
+    out << "Все категории";
+    const auto cats = loadModCategories();
+    for (const auto& c : cats) {
+        if (!out.contains(c.name)) out << c.name;
+    }
+    return out;
 }
 
 QVector<SystemModItem> WindhawkBridge::loadMods() {
@@ -1909,6 +1982,19 @@ QVector<SystemModItem> WindhawkBridge::loadMods() {
         mods.append(cm);
     }
     st.endArray();
+
+    // Применяем пользовательские распределения модов по категориям
+    st.beginGroup("ModCategoryOverrides");
+    for (auto& m : mods) {
+        QString ov = st.value(m.id).toString().trimmed();
+        if (ov.isEmpty() && !m.windhawkModId.isEmpty()) {
+            ov = st.value(m.windhawkModId).toString().trimmed();
+        }
+        if (!ov.isEmpty()) {
+            m.category = ov;
+        }
+    }
+    st.endGroup();
 
     return mods;
 }

@@ -21,6 +21,14 @@ struct RecommendedModPack {
     bool isCustomProfile = false;
 };
 
+struct ModCategoryDef {
+    QString id;           // уникальный идентификатор (например "cat_taskbar" или "custom_1")
+    QString name;         // название категории (подпись в кругляшке и в списке)
+    QString iconSpec;     // глиф Segoe Fluent ("\uE75B"), эмодзи ("🔥") или "file:C:/..."
+    QString colorHex;     // цвет акцента ("#60CDFF")
+    bool isBuiltin = false;
+};
+
 struct SystemModItem {
     QString id;
     QString title;
@@ -93,6 +101,11 @@ static QStringList defenderExclusionPaths();
     static bool installOrUpdateModFromCatalog(const QString& modId, QString* messageOut = nullptr);
 
     static QStringList categories();
+    static QVector<ModCategoryDef> loadModCategories();
+    static void saveModCategories(const QVector<ModCategoryDef>& cats);
+    static void resetModCategoriesToDefault();
+    static QString modCategoryOverride(const QString& modId);
+    static void setModCategoryOverride(const QString& modId, const QString& categoryName);
     static QVector<SystemModItem> loadMods();
     static bool setModEnabled(SystemModItem& mod, bool enable, QString* errorOut = nullptr);
     static bool setModFieldValue(SystemModItem& mod, const QString& fieldKey, const QString& newValue, QString* errorOut = nullptr);
