@@ -11,6 +11,7 @@
 #include <QButtonGroup>
 #include "StereoAiWidget.h"
 #include "HermesAgentBridge.h"
+#include "StereoOptimaizerEngine.h"
 #include "CleanupOrbWidget.h"
 #include "AppLogger.h"
 #include <QFrame>
@@ -311,13 +312,14 @@ void MainWindow::setupUi() {
         "Рекомендуемый софт",
         "Stereo Mod",
         "Stereo Agent",
-        "StereoTalk"
+        "StereoTalk",
+        "Stereo Optimaizer"
     };
     const QStringList tabGlyphs = {
         "\uE713", "\uE8FD", "\uE71D", "\uE74D",
         "\uE7E8", "\uE9F9", "\uE74C", "\uE9D9",
         "\uE895", "\uE719", "\uE950", "\uE99A",
-        "\uE720"
+        "\uE720", "\uEDA2"
     };
 
     m_navButtons.resize(tabNames.size());
@@ -340,7 +342,7 @@ void MainWindow::setupUi() {
     };
     const QVector<NavGroupDef> navGroups = {
         {"Персонализация", "\uE790", "#60CDFF", {0, 1, 10}},
-        {"Система",        "\uE9D9", "#6CCB5F", {4, 5, 6, 7, 8}},
+        {"Система",        "\uE9D9", "#6CCB5F", {4, 5, 6, 7, 8, 13}},
         {"Программы Win",  "\uE71D", "#B4A0FF", {2, 3, 9}},
         {"ИИ и голос",     "\uE720", "#24D37F", {11, 12}}
     };
@@ -504,7 +506,7 @@ void MainWindow::setupUi() {
         "QPushButton:hover { background-color: rgba(96, 205, 255, 0.26); color: #FFFFFF; }"
     );
     connect(appSettingsSideBtn, &QPushButton::clicked, this, [this, makeTabStyle, tabGlyphs]() {
-        switchTab(13);
+        switchTab(14);
         if (m_pageHeaderTitle) m_pageHeaderTitle->setText("Настройки программы");
         for (int k = 0; k < m_navButtons.size(); ++k) {
             m_navButtons[k]->setStyleSheet(makeTabStyle(false));
@@ -540,7 +542,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.5", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.6", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -842,6 +844,7 @@ void MainWindow::setupUi() {
     m_stack->addWidget(createModsTab());
     m_stack->addWidget(createAiTab());
     m_stack->addWidget(m_stereoTalkWidget);
+    m_stack->addWidget(createStereoOptimaizerTab());
     m_stack->addWidget(createAppSettingsTab());
     contentCol->addWidget(m_stack, 1);
 
@@ -9812,5 +9815,550 @@ QWidget* MainWindow::createAppSettingsTab() {
     scroll->setWidget(content);
     root->addWidget(scroll, 1);
     root->addWidget(feedbackLbl);
+    return page;
+}
+
+QWidget* MainWindow::createStereoOptimaizerTab() {
+    auto* page = new QWidget(this);
+    page->setStyleSheet("background: transparent;");
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 4, 0, 0);
+    root->setSpacing(10);
+
+    // ─── Шапка и понятное описание ───
+    auto* hdrRow = new QHBoxLayout();
+    auto* hdrTextCol = new QVBoxLayout();
+    hdrTextCol->setSpacing(2);
+    auto* titleLbl = new QLabel("⚡ Stereo Optimaizer — Умный перенос и сохранность данных", page);
+    titleLbl->setStyleSheet("color: #FFFFFF; font-size: 20px; font-weight: 700;");
+    auto* descLbl = new QLabel(
+        "Безопасно разгружает системный диск C: без потери файлов и переустановки программ: "
+        "перенаправляет папки Windows (Загрузки, Документы, Рабочий стол) на другой диск через SHSetKnownFolderPath "
+        "и переносит тяжёлые папки/игры/модели ИИ с прозрачными ссылками NTFS Junction (mklink /J).",
+        page);
+    descLbl->setWordWrap(true);
+    descLbl->setStyleSheet("color: rgba(255,255,255,0.72); font-size: 12px;");
+    hdrTextCol->addWidget(titleLbl);
+    hdrTextCol->addWidget(descLbl);
+
+    auto* refreshDrivesBtn = new PillExpandButton(makeFluentGlyphIcon("\uE72C", QColor("#60CDFF")), "Обновить диски", QColor("#60CDFF"), page);
+    refreshDrivesBtn->setCompactHeight(34);
+    hdrRow->addLayout(hdrTextCol, 1);
+    hdrRow->addWidget(refreshDrivesBtn, 0, Qt::AlignTop);
+    root->addLayout(hdrRow);
+
+    // ─── Карточки всех дисков (C:, D:, E:...) ───
+    auto* drivesHost = new QWidget(page);
+    drivesHost->setStyleSheet("background: transparent;");
+    auto* drivesLay = new QHBoxLayout(drivesHost);
+    drivesLay->setContentsMargins(0, 0, 0, 0);
+    drivesLay->setSpacing(10);
+    root->addWidget(drivesHost);
+
+    auto rebuildDriveCards = [drivesHost, drivesLay]() {
+        while (QLayoutItem* ch = drivesLay->takeAt(0)) {
+            if (ch->widget()) ch->widget()->deleteLater();
+            delete ch;
+        }
+        for (const auto& d : StereoOptimaizerEngine::scanDrives()) {
+            auto* card = new QFrame(drivesHost);
+            QString accent = d.usedPercent >= 90 ? "#FF6E7D" : (d.usedPercent >= 75 ? "#FCE100" : "#6CCB5F");
+            card->setStyleSheet(QString(
+                "QFrame{background:rgba(255,255,255,0.055);border:1px solid rgba(255,255,255,0.12);border-radius:11px;}"
+                "QLabel{border:none;background:transparent;}"));
+            auto* cl = new QVBoxLayout(card);
+            cl->setContentsMargins(12, 8, 12, 8);
+            cl->setSpacing(4);
+            auto* top = new QLabel(QString("<b style='font-size:13.5px;color:#FFFFFF;'>%1</b> <span style='color:#9BB4D4;font-size:11.5px;'>%2%3</span>")
+                                       .arg(d.letter, d.volumeLabel.toHtmlEscaped(), d.isSystemDrive ? " (Системный)" : ""), card);
+            auto* bar = new QProgressBar(card);
+            bar->setRange(0, 100);
+            bar->setValue(d.usedPercent);
+            bar->setTextVisible(false);
+            bar->setFixedHeight(7);
+            bar->setStyleSheet(QString("QProgressBar{background:rgba(255,255,255,0.10);border-radius:3px;}QProgressBar::chunk{background:%1;border-radius:3px;}").arg(accent));
+            auto* foot = new QLabel(QString("Свободно: <b style='color:%1;'>%2 ГБ</b> из %3 ГБ (%4%)")
+                                        .arg(accent).arg(d.freeGb, 0, 'f', 1).arg(d.totalGb, 0, 'f', 1).arg(d.usedPercent), card);
+            foot->setStyleSheet("color:rgba(255,255,255,0.78);font-size:11px;");
+            cl->addWidget(top);
+            cl->addWidget(bar);
+            cl->addWidget(foot);
+            drivesLay->addWidget(card, 1);
+        }
+    };
+    rebuildDriveCards();
+
+    // ─── Вкладки Stereo Optimaizer ───
+    auto* tabs = new QTabWidget(page);
+    tabs->setStyleSheet(
+        "QTabWidget::pane { border: 1px solid rgba(96,205,255,0.22); border-radius: 10px; background: rgba(255,255,255,0.035); top: -1px; }"
+        "QTabBar::tab { background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.78); padding: 7px 14px; border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 4px; font-weight: 600; font-size: 12px; }"
+        "QTabBar::tab:selected { background: rgba(96,205,255,0.22); color: #FFFFFF; border: 1px solid rgba(96,205,255,0.45); border-bottom: none; }"
+        "QTabBar::tab:hover:!selected { background: rgba(255,255,255,0.11); color: #FFFFFF; }"
+    );
+
+    const QString tblStyle =
+        "QTableWidget { background-color: rgba(255,255,255,0.04); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; font-size: 12px; gridline-color: rgba(255,255,255,0.05); }"
+        "QTableWidget::item { padding: 4px 6px; }"
+        "QTableWidget::item:selected { background-color: rgba(96,205,255,0.22); }"
+        "QHeaderView::section { background-color: rgba(255,255,255,0.07); color: rgba(255,255,255,0.88); font-weight: 600; border: none; padding: 6px 8px; }";
+    const QString inputStyle =
+        "QLineEdit, QComboBox, QSpinBox { background-color: rgba(255,255,255,0.08); color: #FFFFFF; border: 1px solid rgba(96,205,255,0.32); border-radius: 7px; padding: 5px 9px; font-size: 12px; }";
+    const QString primaryBtn =
+        "QPushButton { background: #60CDFF; color: #061220; border: none; border-radius: 8px; padding: 7px 14px; font-weight: 700; font-size: 12px; }"
+        "QPushButton:hover { background: #85DBFF; } QPushButton:disabled { background: #334155; color: #94A3B8; }";
+    const QString secBtn =
+        "QPushButton { background: rgba(255,255,255,0.09); color: #FFFFFF; border: 1px solid rgba(96,205,255,0.35); border-radius: 8px; padding: 6px 12px; font-weight: 600; font-size: 12px; }"
+        "QPushButton:hover { background: rgba(96,205,255,0.24); }";
+
+    // Лог операций + прогресс-бар (внизу)
+    auto* optProgress = new QProgressBar(page);
+    optProgress->setRange(0, 0);
+    optProgress->setFixedHeight(5);
+    optProgress->setTextVisible(false);
+    optProgress->setVisible(false);
+    optProgress->setStyleSheet("QProgressBar{background:rgba(255,255,255,0.08);border-radius:2px;}QProgressBar::chunk{background:#60CDFF;border-radius:2px;}");
+
+    auto* logBox = new QTextEdit(page);
+    logBox->setReadOnly(true);
+    logBox->setMaximumHeight(110);
+    logBox->setPlaceholderText("Журнал операций Stereo Optimaizer: здесь в реальном времени отображаются шаги копирования, проверки целостности и создания NTFS Junction.");
+    logBox->setStyleSheet("QTextEdit{background:rgba(6,10,18,0.82);color:#CFE9FF;border:1px solid rgba(96,205,255,0.22);border-radius:8px;padding:6px 8px;font-family:Consolas,'Cascadia Mono',monospace;font-size:11px;}");
+
+    auto appendLog = [logBox](const QString& msg) {
+        QMetaObject::invokeMethod(logBox, [logBox, msg]() {
+            logBox->append("[" + QDateTime::currentDateTime().toString("HH:mm:ss") + "] " + msg);
+        }, Qt::QueuedConnection);
+    };
+
+    // =========================================================================
+    // ВКЛАДКА 1: Папки Windows (Автосохранение на другой диск)
+    // =========================================================================
+    auto* kfTab = new QWidget(tabs);
+    auto* kfL = new QVBoxLayout(kfTab);
+    kfL->setContentsMargins(12, 10, 12, 10);
+    kfL->setSpacing(8);
+
+    auto* kfInfo = new QLabel(
+        "Перенаправьте стандартные папки Windows на диск D:/E: через официальный API <b>SHSetKnownFolderPath</b>. "
+        "Все новые загрузки браузеров, скриншоты и сохранённые документы начнут автоматически сохраняться туда, не забивая диск C:.",
+        kfTab);
+    kfInfo->setWordWrap(true);
+    kfInfo->setStyleSheet("color:#B8CEE8;font-size:12px;");
+    kfL->addWidget(kfInfo);
+
+    auto* kfTargetRow = new QHBoxLayout();
+    auto* kfTargetEdit = new QLineEdit(StereoOptimaizerEngine::loadSettings().defaultTargetDrive, kfTab);
+    kfTargetEdit->setStyleSheet(inputStyle);
+    kfTargetEdit->setPlaceholderText("Целевая базовая папка (например: D:\\ или E:\\UserData)");
+    auto* kfBrowseBtn = new QPushButton("Обзор…", kfTab);
+    kfBrowseBtn->setStyleSheet(secBtn);
+    kfBrowseBtn->setCursor(Qt::PointingHandCursor);
+    auto* kfMigrateBtn = new QPushButton("🚀 Перенести выбранные папки", kfTab);
+    kfMigrateBtn->setStyleSheet(primaryBtn);
+    kfMigrateBtn->setCursor(Qt::PointingHandCursor);
+    kfTargetRow->addWidget(new QLabel("Куда переносить:", kfTab));
+    kfTargetRow->addWidget(kfTargetEdit, 1);
+    kfTargetRow->addWidget(kfBrowseBtn);
+    kfTargetRow->addWidget(kfMigrateBtn);
+    kfL->addLayout(kfTargetRow);
+
+    auto* kfTable = new QTableWidget(kfTab);
+    kfTable->setColumnCount(4);
+    kfTable->setHorizontalHeaderLabels({"Выбор", "Папка Windows", "Текущий путь", "Статус"});
+    kfTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    kfTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    kfTable->setColumnWidth(0, 56);
+    kfTable->setColumnWidth(1, 145);
+    kfTable->setColumnWidth(3, 130);
+    kfTable->verticalHeader()->setVisible(false);
+    kfTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    kfTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    kfTable->setStyleSheet(tblStyle);
+    kfL->addWidget(kfTable, 1);
+
+    auto kfData = std::make_shared<QVector<KnownFolderInfo>>();
+    auto reloadKnownTable = [kfTable, kfData]() {
+        *kfData = StereoOptimaizerEngine::scanKnownFolders();
+        kfTable->setRowCount(0);
+        for (int i = 0; i < kfData->size(); ++i) {
+            const auto& f = (*kfData)[i];
+            int r = kfTable->rowCount();
+            kfTable->insertRow(r);
+            auto* chk = new QTableWidgetItem();
+            chk->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            chk->setCheckState(f.isOnSystemDrive ? Qt::Checked : Qt::Unchecked);
+            auto* nameIt = new QTableWidgetItem(f.titleRu);
+            auto* pathIt = new QTableWidgetItem(f.currentPath);
+            auto* stIt = new QTableWidgetItem(f.isOnSystemDrive ? "На системном C:" : "✓ Уже перенесена");
+            stIt->setForeground(f.isOnSystemDrive ? QColor("#FCE100") : QColor("#6CCB5F"));
+            kfTable->setItem(r, 0, chk);
+            kfTable->setItem(r, 1, nameIt);
+            kfTable->setItem(r, 2, pathIt);
+            kfTable->setItem(r, 3, stIt);
+        }
+    };
+    reloadKnownTable();
+
+    connect(kfBrowseBtn, &QPushButton::clicked, this, [this, kfTargetEdit]() {
+        QString dir = QFileDialog::getExistingDirectory(this, "Выберите диск/папку для переноса папок Windows", kfTargetEdit->text());
+        if (!dir.isEmpty()) kfTargetEdit->setText(QDir::toNativeSeparators(dir));
+    });
+    connect(kfMigrateBtn, &QPushButton::clicked, this, [this, kfTable, kfData, kfTargetEdit, kfMigrateBtn, optProgress, appendLog, reloadKnownTable, rebuildDriveCards]() {
+        QVector<KnownFolderInfo> selected;
+        for (int r = 0; r < kfTable->rowCount() && r < kfData->size(); ++r) {
+            if (kfTable->item(r, 0) && kfTable->item(r, 0)->checkState() == Qt::Checked) {
+                selected.append((*kfData)[r]);
+            }
+        }
+        if (selected.isEmpty()) {
+            QMessageBox::information(this, "Stereo Optimaizer", "Отметьте галочками хотя бы одну папку для переноса.");
+            return;
+        }
+        const QString baseDst = kfTargetEdit->text().trimmed();
+        if (QMessageBox::question(this, "Перенос папок Windows",
+                QString("Перенести выбранные папки (%1 шт.) в %2?\nФайлы будут скопированы через robocopy с проверкой целостности.").arg(selected.size()).arg(baseDst)) != QMessageBox::Yes) return;
+
+        kfMigrateBtn->setEnabled(false);
+        optProgress->setVisible(true);
+        const OptimaizerSettings cfg = StereoOptimaizerEngine::loadSettings();
+        std::thread([this, selected, baseDst, cfg, kfMigrateBtn, optProgress, appendLog, reloadKnownTable, rebuildDriveCards]() {
+            int okCnt = 0;
+            for (const auto& f : selected) {
+                QString err;
+                if (StereoOptimaizerEngine::migrateKnownFolder(f, baseDst, cfg, appendLog, &err)) ++okCnt;
+            }
+            QMetaObject::invokeMethod(this, [this, okCnt, total = selected.size(), kfMigrateBtn, optProgress, reloadKnownTable, rebuildDriveCards]() {
+                kfMigrateBtn->setEnabled(true);
+                optProgress->setVisible(false);
+                reloadKnownTable();
+                rebuildDriveCards();
+                QMessageBox::information(this, "Stereo Optimaizer", QString("Перенос завершён: успешно %1 из %2 папок.").arg(okCnt).arg(total));
+            }, Qt::QueuedConnection);
+        }).detach();
+    });
+    tabs->addTab(kfTab, "📁 Папки Windows");
+
+    // =========================================================================
+    // ВКЛАДКА 2: Перенос тяжёлых папок и программ (NTFS Junction)
+    // =========================================================================
+    auto* jTab = new QWidget(tabs);
+    auto* jL = new QVBoxLayout(jTab);
+    jL->setContentsMargins(12, 10, 12, 10);
+    jL->setSpacing(8);
+
+    auto* jInfo = new QLabel(
+        "Переносит любую тяжёлую папку (игры, модели ИИ, эмуляторы, кэш монтажа) с C: на D:/E: и оставляет на старом месте "
+        "<b>NTFS Junction (mklink /J)</b> — программы не замечают переезда и работают как раньше. Системные папки Windows защищены.",
+        jTab);
+    jInfo->setWordWrap(true);
+    jInfo->setStyleSheet("color:#B8CEE8;font-size:12px;");
+    jL->addWidget(jInfo);
+
+    auto* jPickRow = new QHBoxLayout();
+    auto* jSrcEdit = new QLineEdit(jTab);
+    jSrcEdit->setStyleSheet(inputStyle);
+    jSrcEdit->setPlaceholderText("Откуда (напр.: C:\\LDPlayer или папка моделей ИИ)");
+    auto* jSrcBtn = new QPushButton("Обзор…", jTab);
+    jSrcBtn->setStyleSheet(secBtn);
+    auto* jDstEdit = new QLineEdit(StereoOptimaizerEngine::loadSettings().defaultTargetDrive + "Programs\\", jTab);
+    jDstEdit->setStyleSheet(inputStyle);
+    jDstEdit->setPlaceholderText("Куда (напр.: D:\\Programs\\LDPlayer)");
+    auto* jDstBtn = new QPushButton("Обзор…", jTab);
+    jDstBtn->setStyleSheet(secBtn);
+    auto* jMoveBtn = new QPushButton("🔗 Перенести + Junction", jTab);
+    jMoveBtn->setStyleSheet(primaryBtn);
+    jMoveBtn->setCursor(Qt::PointingHandCursor);
+    jPickRow->addWidget(jSrcEdit, 1);
+    jPickRow->addWidget(jSrcBtn);
+    jPickRow->addWidget(new QLabel("→", jTab));
+    jPickRow->addWidget(jDstEdit, 1);
+    jPickRow->addWidget(jDstBtn);
+    jPickRow->addWidget(jMoveBtn);
+    jL->addLayout(jPickRow);
+
+    auto* jSubRow = new QHBoxLayout();
+    auto* jScanBtn = new QPushButton("🔍 Найти тяжёлые папки в корне C:", jTab);
+    jScanBtn->setStyleSheet(secBtn);
+    jScanBtn->setCursor(Qt::PointingHandCursor);
+    auto* jSubLbl = new QLabel("Активные переносы NTFS Junction (можно вернуть обратно в 1 клик):", jTab);
+    jSubLbl->setStyleSheet("color:#9BB4D4;font-size:11.5px;font-weight:600;");
+    jSubRow->addWidget(jSubLbl, 1);
+    jSubRow->addWidget(jScanBtn);
+    jL->addLayout(jSubRow);
+
+    auto* jTable = new QTableWidget(jTab);
+    jTable->setColumnCount(5);
+    jTable->setHorizontalHeaderLabels({"Папка", "Ссылка (откуда)", "Данные (куда)", "Статус", "Действие"});
+    jTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    jTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    jTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    jTable->setColumnWidth(0, 120);
+    jTable->setColumnWidth(3, 96);
+    jTable->setColumnWidth(4, 105);
+    jTable->verticalHeader()->setVisible(false);
+    jTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    jTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    jTable->setStyleSheet(tblStyle);
+    jL->addWidget(jTable, 1);
+
+    auto reloadJunctions = std::make_shared<std::function<void()>>();
+    *reloadJunctions = [this, jTable, optProgress, appendLog, rebuildDriveCards, reloadJunctions]() {
+        const auto recs = StereoOptimaizerEngine::loadJunctionRecords();
+        jTable->setRowCount(0);
+        for (const auto& r : recs) {
+            int row = jTable->rowCount();
+            jTable->insertRow(row);
+            jTable->setItem(row, 0, new QTableWidgetItem(r.label));
+            jTable->setItem(row, 1, new QTableWidgetItem(r.sourcePath));
+            jTable->setItem(row, 2, new QTableWidgetItem(r.targetPath));
+            auto* stIt = new QTableWidgetItem(r.junctionValid ? "● Связь ОК" : "⚠ Проверить");
+            stIt->setForeground(r.junctionValid ? QColor("#6CCB5F") : QColor("#FCE100"));
+            jTable->setItem(row, 3, stIt);
+
+            auto* restBtn = new QPushButton("↩ Вернуть", jTable);
+            restBtn->setCursor(Qt::PointingHandCursor);
+            restBtn->setStyleSheet("QPushButton{background:rgba(255,190,80,0.18);color:#FFE2A8;border:1px solid rgba(255,190,80,0.45);border-radius:6px;padding:3px 8px;font-size:11px;font-weight:600;}QPushButton:hover{background:rgba(255,190,80,0.34);}");
+            connect(restBtn, &QPushButton::clicked, this, [this, r, optProgress, appendLog, rebuildDriveCards, reloadJunctions]() {
+                if (QMessageBox::question(this, "Вернуть папку обратно",
+                        QString("Снять Junction и вернуть данные из %1 обратно в %2?").arg(r.targetPath, r.sourcePath)) != QMessageBox::Yes) return;
+                optProgress->setVisible(true);
+                const OptimaizerSettings cfg = StereoOptimaizerEngine::loadSettings();
+                std::thread([this, r, cfg, optProgress, appendLog, rebuildDriveCards, reloadJunctions]() {
+                    QString err;
+                    bool ok = StereoOptimaizerEngine::restoreJunctionFolder(r, cfg, appendLog, &err);
+                    QMetaObject::invokeMethod(this, [this, ok, err, optProgress, rebuildDriveCards, reloadJunctions]() {
+                        optProgress->setVisible(false);
+                        (*reloadJunctions)();
+                        rebuildDriveCards();
+                        if (!ok) QMessageBox::warning(this, "Stereo Optimaizer", err);
+                    }, Qt::QueuedConnection);
+                }).detach();
+            });
+            jTable->setCellWidget(row, 4, restBtn);
+        }
+    };
+    (*reloadJunctions)();
+
+    connect(jSrcBtn, &QPushButton::clicked, this, [this, jSrcEdit, jDstEdit]() {
+        QString dir = QFileDialog::getExistingDirectory(this, "Выберите папку для переноса", "C:\\");
+        if (!dir.isEmpty()) {
+            jSrcEdit->setText(QDir::toNativeSeparators(dir));
+            const QString base = StereoOptimaizerEngine::loadSettings().defaultTargetDrive + "Programs\\";
+            jDstEdit->setText(QDir::toNativeSeparators(base + QFileInfo(dir).fileName()));
+        }
+    });
+    connect(jDstBtn, &QPushButton::clicked, this, [this, jDstEdit]() {
+        QString dir = QFileDialog::getExistingDirectory(this, "Выберите целевую папку", jDstEdit->text());
+        if (!dir.isEmpty()) jDstEdit->setText(QDir::toNativeSeparators(dir));
+    });
+    connect(jScanBtn, &QPushButton::clicked, this, [this, jScanBtn, jSrcEdit, jDstEdit, appendLog]() {
+        jScanBtn->setEnabled(false);
+        jScanBtn->setText("⏳ Сканирую C:\\…");
+        std::thread([this, jScanBtn, jSrcEdit, jDstEdit, appendLog]() {
+            auto found = StereoOptimaizerEngine::scanHeavyFoldersOnSystemDrive(0.3);
+            QMetaObject::invokeMethod(this, [this, found, jScanBtn, jSrcEdit, jDstEdit, appendLog]() {
+                jScanBtn->setEnabled(true);
+                jScanBtn->setText("🔍 Найти тяжёлые папки в корне C:");
+                if (found.isEmpty()) {
+                    appendLog("Тяжёлых незащищённых папок (>0.3 ГБ) в корне C:\\ не найдено.");
+                    return;
+                }
+                QStringList items;
+                for (const auto& c : found) {
+                    items << (c.isAlreadyJunction
+                        ? QString("%1  [уже NTFS Junction]").arg(c.path)
+                        : QString("%1  (~%2 ГБ)").arg(c.path).arg(c.sizeGb, 0, 'f', 2));
+                }
+                bool ok = false;
+                QString picked = QInputDialog::getItem(this, "Тяжёлые папки на C:\\", "Выберите папку для подстановки в перенос:", items, 0, false, &ok);
+                if (ok && !picked.isEmpty()) {
+                    QString pathOnly = picked.section("  ", 0, 0).trimmed();
+                    jSrcEdit->setText(pathOnly);
+                    jDstEdit->setText(QDir::toNativeSeparators(StereoOptimaizerEngine::loadSettings().defaultTargetDrive + "Programs\\" + QFileInfo(pathOnly).fileName()));
+                }
+            }, Qt::QueuedConnection);
+        }).detach();
+    });
+    connect(jMoveBtn, &QPushButton::clicked, this, [this, jSrcEdit, jDstEdit, jMoveBtn, optProgress, appendLog, rebuildDriveCards, reloadJunctions]() {
+        const QString src = jSrcEdit->text().trimmed();
+        const QString dst = jDstEdit->text().trimmed();
+        if (src.isEmpty() || dst.isEmpty()) {
+            QMessageBox::warning(this, "Stereo Optimaizer", "Укажите исходную и целевую папки.");
+            return;
+        }
+        if (QMessageBox::question(this, "Перенос с NTFS Junction",
+                QString("Перенести:\n%1\n→ %2\n\nПеред переносом закройте программу, которая использует эту папку. Продолжить?").arg(src, dst)) != QMessageBox::Yes) return;
+
+        jMoveBtn->setEnabled(false);
+        optProgress->setVisible(true);
+        const OptimaizerSettings cfg = StereoOptimaizerEngine::loadSettings();
+        std::thread([this, src, dst, cfg, jMoveBtn, optProgress, appendLog, rebuildDriveCards, reloadJunctions]() {
+            QString err;
+            bool ok = StereoOptimaizerEngine::moveFolderWithJunction(src, dst, cfg, appendLog, &err);
+            QMetaObject::invokeMethod(this, [this, ok, err, jMoveBtn, optProgress, rebuildDriveCards, reloadJunctions]() {
+                jMoveBtn->setEnabled(true);
+                optProgress->setVisible(false);
+                (*reloadJunctions)();
+                rebuildDriveCards();
+                if (ok) QMessageBox::information(this, "Stereo Optimaizer", "Папка успешно перенесена и связана через NTFS Junction!");
+                else QMessageBox::warning(this, "Stereo Optimaizer", err);
+            }, Qt::QueuedConnection);
+        }).detach();
+    });
+    tabs->addTab(jTab, "🔗 Перенос (NTFS Junction)");
+
+    // =========================================================================
+    // ВКЛАДКА 3: Умная раскладка установщиков и очистка дубликатов
+    // =========================================================================
+    auto* orgTab = new QWidget(tabs);
+    auto* orgL = new QVBoxLayout(orgTab);
+    orgL->setContentsMargins(12, 10, 12, 10);
+    orgL->setSpacing(10);
+
+    auto* orgDesc = new QLabel(
+        "Автоматически находит скачанные установщики (<code>.exe</code>, <code>.msi</code>), переносит их в отдельную папку на другом диске "
+        "и аккуратно удаляет пронумерованные дубликаты вроде <code>setup (1).exe</code>, если оригинал уже сохранён.",
+        orgTab);
+    orgDesc->setWordWrap(true);
+    orgDesc->setStyleSheet("color:#B8CEE8;font-size:12px;");
+    orgL->addWidget(orgDesc);
+
+    QString dlPath;
+    for (const auto& f : StereoOptimaizerEngine::scanKnownFolders()) {
+        if (f.id == "Downloads") dlPath = f.currentPath;
+    }
+    auto* orgForm = new QFormLayout();
+    auto* orgSrcEdit = new QLineEdit(dlPath, orgTab);
+    orgSrcEdit->setStyleSheet(inputStyle);
+    auto* orgDstEdit = new QLineEdit(StereoOptimaizerEngine::loadSettings().installersTargetDir, orgTab);
+    orgDstEdit->setStyleSheet(inputStyle);
+    orgForm->addRow("Папка-источник (Загрузки):", orgSrcEdit);
+    orgForm->addRow("Куда складывать .exe / .msi:", orgDstEdit);
+    orgL->addLayout(orgForm);
+
+    auto* orgBtns = new QHBoxLayout();
+    auto* orgDryBtn = new QPushButton("👁 Предпросмотр (без изменений)", orgTab);
+    orgDryBtn->setStyleSheet(secBtn);
+    orgDryBtn->setCursor(Qt::PointingHandCursor);
+    auto* orgRunBtn = new QPushButton("🗂 Выполнить раскладку", orgTab);
+    orgRunBtn->setStyleSheet(primaryBtn);
+    orgRunBtn->setCursor(Qt::PointingHandCursor);
+    orgBtns->addWidget(orgDryBtn);
+    orgBtns->addWidget(orgRunBtn);
+    orgBtns->addStretch();
+    orgL->addLayout(orgBtns);
+    orgL->addStretch();
+
+    auto runOrg = [this, orgSrcEdit, orgDstEdit, optProgress, appendLog, rebuildDriveCards](bool dryRun) {
+        optProgress->setVisible(true);
+        const QString src = orgSrcEdit->text().trimmed();
+        const QString dst = orgDstEdit->text().trimmed();
+        const OptimaizerSettings cfg = StereoOptimaizerEngine::loadSettings();
+        std::thread([this, src, dst, dryRun, cfg, optProgress, appendLog, rebuildDriveCards]() {
+            QString sum;
+            StereoOptimaizerEngine::organizeFiles(src, dst, dryRun, cfg, appendLog, &sum);
+            QMetaObject::invokeMethod(this, [this, sum, optProgress, rebuildDriveCards]() {
+                optProgress->setVisible(false);
+                rebuildDriveCards();
+                QMessageBox::information(this, "Stereo Optimaizer", sum);
+            }, Qt::QueuedConnection);
+        }).detach();
+    };
+    connect(orgDryBtn, &QPushButton::clicked, this, [runOrg]() { runOrg(true); });
+    connect(orgRunBtn, &QPushButton::clicked, this, [runOrg]() { runOrg(false); });
+    tabs->addTab(orgTab, "🗂 Раскладка и дубликаты");
+
+    // =========================================================================
+    // ВКЛАДКА 4: Расширенные настройки Stereo Optimaizer
+    // =========================================================================
+    auto* advTab = new QWidget(tabs);
+    auto* advL = new QVBoxLayout(advTab);
+    advL->setContentsMargins(14, 10, 14, 10);
+    advL->setSpacing(9);
+
+    OptimaizerSettings initCfg = StereoOptimaizerEngine::loadSettings();
+    auto* advForm = new QFormLayout();
+    advForm->setSpacing(8);
+
+    auto* advDriveCombo = new QComboBox(advTab);
+    advDriveCombo->setStyleSheet(inputStyle);
+    for (const auto& d : StereoOptimaizerEngine::scanDrives()) {
+        advDriveCombo->addItem(QString("%1 (%2 — свободно %3 ГБ)").arg(d.rootPath, d.volumeLabel).arg(d.freeGb, 0, 'f', 1), d.rootPath);
+    }
+    int curDrvIdx = advDriveCombo->findData(initCfg.defaultTargetDrive);
+    if (curDrvIdx >= 0) advDriveCombo->setCurrentIndex(curDrvIdx);
+
+    auto* advInstEdit = new QLineEdit(initCfg.installersTargetDir, advTab);
+    advInstEdit->setStyleSheet(inputStyle);
+
+    auto* advThreadsSpin = new QSpinBox(advTab);
+    advThreadsSpin->setRange(1, 16);
+    advThreadsSpin->setValue(initCfg.robocopyThreads);
+    advThreadsSpin->setStyleSheet(inputStyle);
+
+    auto* advReserveSpin = new QSpinBox(advTab);
+    advReserveSpin->setRange(1, 100);
+    advReserveSpin->setSuffix(" ГБ");
+    advReserveSpin->setValue(initCfg.minFreeSpaceReserveGb);
+    advReserveSpin->setStyleSheet(inputStyle);
+
+    advForm->addRow("Целевой диск по умолчанию:", advDriveCombo);
+    advForm->addRow("Папка для установщиков (.exe/.msi):", advInstEdit);
+    advForm->addRow("Потоки копирования robocopy (/MT):", advThreadsSpin);
+    advForm->addRow("Страховочный запас свободного места:", advReserveSpin);
+    advL->addLayout(advForm);
+
+    auto* chkUseJunc = new QCheckBox("Создавать NTFS Junction после переноса (отключите для режима «Только резервная копия»)", advTab);
+    chkUseJunc->setChecked(initCfg.useJunction);
+    auto* chkCleanKnown = new QCheckBox("Удалять перенесённые файлы со старого пути C: после успешного перенаправления папок Windows", advTab);
+    chkCleanKnown->setChecked(initCfg.removeSourceAfterKnownMove);
+    auto* chkDelDups = new QCheckBox("Автоматически удалять пронумерованные дубликаты вроде «setup (1).exe» при раскладке", advTab);
+    chkDelDups->setChecked(initCfg.removeNumberedDuplicates);
+    auto* chkRollback = new QCheckBox("Автооткат копии, если часть исходных файлов заблокирована запущенной программой", advTab);
+    chkRollback->setChecked(initCfg.rollbackOnLock);
+    for (auto* c : {chkUseJunc, chkCleanKnown, chkDelDups, chkRollback}) {
+        c->setStyleSheet("color:#EAF2FF;font-size:12px;");
+        advL->addWidget(c);
+    }
+
+    auto* protLbl = new QLabel("Защищённые системные пути (нельзя переносить): " + initCfg.protectedPaths.join(", "), advTab);
+    protLbl->setWordWrap(true);
+    protLbl->setStyleSheet("color:#8BA3C0;font-size:11px;");
+    advL->addWidget(protLbl);
+
+    auto* advSaveBtn = new QPushButton("💾 Сохранить расширенные настройки", advTab);
+    advSaveBtn->setStyleSheet(primaryBtn);
+    advSaveBtn->setCursor(Qt::PointingHandCursor);
+    connect(advSaveBtn, &QPushButton::clicked, this, [this, advDriveCombo, advInstEdit, advThreadsSpin, advReserveSpin, chkUseJunc, chkCleanKnown, chkDelDups, chkRollback, kfTargetEdit, orgDstEdit, appendLog]() {
+        OptimaizerSettings s = StereoOptimaizerEngine::loadSettings();
+        if (advDriveCombo->currentIndex() >= 0) s.defaultTargetDrive = advDriveCombo->currentData().toString();
+        s.installersTargetDir = advInstEdit->text().trimmed();
+        s.robocopyThreads = advThreadsSpin->value();
+        s.minFreeSpaceReserveGb = advReserveSpin->value();
+        s.useJunction = chkUseJunc->isChecked();
+        s.removeSourceAfterKnownMove = chkCleanKnown->isChecked();
+        s.removeNumberedDuplicates = chkDelDups->isChecked();
+        s.rollbackOnLock = chkRollback->isChecked();
+        StereoOptimaizerEngine::saveSettings(s);
+        kfTargetEdit->setText(s.defaultTargetDrive);
+        orgDstEdit->setText(s.installersTargetDir);
+        appendLog("✓ Расширенные настройки Stereo Optimaizer сохранены.");
+        QMessageBox::information(this, "Stereo Optimaizer", "Расширенные настройки сохранены!");
+    });
+    advL->addWidget(advSaveBtn, 0, Qt::AlignLeft);
+    advL->addStretch();
+    tabs->addTab(advTab, "⚙ Расширенные настройки");
+
+    connect(refreshDrivesBtn, &QAbstractButton::clicked, this, [rebuildDriveCards, reloadKnownTable, reloadJunctions, appendLog]() {
+        rebuildDriveCards();
+        reloadKnownTable();
+        (*reloadJunctions)();
+        appendLog("Данные о дисках, папках Windows и Junction-ссылках обновлены.");
+    });
+
+    root->addWidget(tabs, 1);
+    root->addWidget(optProgress);
+    root->addWidget(logBox);
     return page;
 }
