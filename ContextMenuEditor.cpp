@@ -988,7 +988,9 @@ QVector<ScannedMenuEntry> ContextMenuEditor::scanEntriesForTarget(ContextTarget 
         entries.append(more);
     }
 
-    // Применяем сохранённые пользовательские названия, разделители и порядок для ВСЕХ потребителей (список + песочница)
+    // Применяем сохранённые пользовательские названия и разделители для ВСЕХ потребителей (список + песочница)
+    // Порядок пунктов остаётся строго реальным порядком Windows Explorer (Position + алфавит ключей 01_, 02_...),
+    // чтобы список, песочница и реальное меню Windows совпадали 1-в-1!
     auto entryStableKey = [](const ScannedMenuEntry& e) -> QString {
         return e.hiveName + "|" + (e.regKeyPath.isEmpty() ? e.title : e.regKeyPath);
     };
@@ -999,17 +1001,6 @@ QVector<ScannedMenuEntry> ContextMenuEditor::scanEntriesForTarget(ContextTarget 
         if (!customTitle.isEmpty()) e.title = customTitle;
         if (st.contains("ContextCustomSepBefore/" + k)) e.separatorBefore = st.value("ContextCustomSepBefore/" + k).toBool();
         if (st.contains("ContextCustomSepAfter/" + k)) e.separatorAfter = st.value("ContextCustomSepAfter/" + k).toBool();
-    }
-    const QStringList customOrder = st.value(QString("ContextCustomOrder/%1").arg(static_cast<int>(target))).toStringList();
-    if (!customOrder.isEmpty()) {
-        QHash<QString, int> orderMap;
-        for (int idx = 0; idx < customOrder.size(); ++idx) orderMap[customOrder[idx]] = idx;
-        std::stable_sort(entries.begin(), entries.end(), [&](const ScannedMenuEntry& a, const ScannedMenuEntry& b) {
-            if (a.isShowMoreOptions != b.isShowMoreOptions) return !a.isShowMoreOptions;
-            const int ia = orderMap.value(entryStableKey(a), 1000000);
-            const int ib = orderMap.value(entryStableKey(b), 1000000);
-            return ia < ib;
-        });
     }
 
     return entries;
@@ -1430,65 +1421,55 @@ bool ContextMenuEditor::moveEntryRelative(const QVector<ScannedMenuEntry>& curre
 
     int targetIdx = index + (delta < 0 ? -1 : 1);
 
-    // 1. Попытка реального переименования ключа среди соседних HKCU-пунктов той же ветки и группы!
-    if (cur.canRenameKey && targetIdx >= 0 && targetIdx < currentList.size()) {
-        const ScannedMenuEntry& nb = currentList[targetIdx];
+    // 1. Перестановка среди всех HKCU-пунктов той же ветки и группы (через префиксы 01_, 02_, 03_...)
+    if (cur.canRenameKey && cur.hiveName == "HKCU") {
         QString curParent = parentRegPath(cur.regKeyPath);
-        QString nbParent = parentRegPath(nb.regKeyPath);
-        bool sameGroup = (cur.sortGroup == nb.sortGroup && cur.isExtended == nb.isExtended &&
-                          cur.hiveName == "HKCU" && nb.hiveName == "HKCU" &&
-                          nb.canRenameKey && curParent.compare(nbParent, Qt::CaseInsensitive) == 0);
-        if (sameGroup) {
-            // Собираем все переименовываемые элементы этой же ветки и группы
-            QVector<int> groupIndices;
-            for (int i = 0; i < currentList.size(); ++i) {
-                const auto& e = currentList[i];
-                if (e.canRenameKey && e.hiveName == "HKCU" &&
-                    e.sortGroup == cur.sortGroup && e.isExtended == cur.isExtended &&
-                    parentRegPath(e.regKeyPath).compare(curParent, Qt::CaseInsensitive) == 0) {
-                    groupIndices.append(i);
+        QVector<int> groupIndices;
+        for (int i = 0; i < currentList.size(); ++i) {
+            const auto& e = currentList[i];
+            if (e.canRenameKey && e.hiveName == "HKCU" &&
+                e.sortGroup == cur.sortGroup && e.isExtended == cur.isExtended &&
+                parentRegPath(e.regKeyPath).compare(curParent, Qt::CaseInsensitive) == 0) {
+                groupIndices.append(i);
+            }
+        }
+        int posInGroup = groupIndices.indexOf(index);
+        int swapPos = posInGroup + (delta < 0 ? -1 : 1);
+        if (posInGroup >= 0 && swapPos >= 0 && swapPos < groupIndices.size()) {
+            std::swap(groupIndices[posInGroup], groupIndices[swapPos]);
+
+            struct RenameOp { QString oldPath; QString tmpPath; QString newPath; QString newName; };
+            QVector<RenameOp> ops;
+            const qint64 stamp = QDateTime::currentMSecsSinceEpoch();
+            for (int k = 0; k < groupIndices.size(); ++k) {
+                const auto& e = currentList[groupIndices[k]];
+                QString newName = QString("%1_%2").arg(k + 1, 2, 10, QChar('0')).arg(stripOrderPrefix(e.verbKeyName));
+                QString newPath = curParent + "\\" + newName;
+                if (e.regKeyPath.compare(newPath, Qt::CaseInsensitive) != 0) {
+                    QString tmpPath = QString("%1\\StereoTmp_%2_%3").arg(curParent).arg(stamp).arg(k);
+                    ops.append({e.regKeyPath, tmpPath, newPath, newName});
                 }
             }
-            int posInGroup = groupIndices.indexOf(index);
-            int swapPos = posInGroup + (delta < 0 ? -1 : 1);
-            if (posInGroup >= 0 && swapPos >= 0 && swapPos < groupIndices.size()) {
-                std::swap(groupIndices[posInGroup], groupIndices[swapPos]);
 
-                struct RenameOp { QString oldPath; QString tmpPath; QString newPath; QString newName; };
-                QVector<RenameOp> ops;
-                const qint64 stamp = QDateTime::currentMSecsSinceEpoch();
-                for (int k = 0; k < groupIndices.size(); ++k) {
-                    const auto& e = currentList[groupIndices[k]];
-                    QString newName = QString("%1_%2").arg(k + 1, 2, 10, QChar('0')).arg(stripOrderPrefix(e.verbKeyName));
-                    QString newPath = curParent + "\\" + newName;
-                    if (e.regKeyPath.compare(newPath, Qt::CaseInsensitive) != 0) {
-                        QString tmpPath = QString("%1\\StereoTmp_%2_%3").arg(curParent).arg(stamp).arg(k);
-                        ops.append({e.regKeyPath, tmpPath, newPath, newName});
-                    }
+            for (const auto& op : ops) {
+                LONG err = 0;
+                if (!copyRegTree(HKEY_CURRENT_USER, op.oldPath, HKEY_CURRENT_USER, op.tmpPath, &err)) {
+                    for (const auto& cleanup : ops) RegDeleteTreeW(HKEY_CURRENT_USER, cleanup.tmpPath.toStdWString().c_str());
+                    if (errorOut) *errorOut = QString("Не удалось изменить порядок ключа HKCU (код %1).").arg(err);
+                    return false;
                 }
-
-                // Шаг A: копируем изменённые ветки во временные ключи
-                for (const auto& op : ops) {
-                    LONG err = 0;
-                    if (!copyRegTree(HKEY_CURRENT_USER, op.oldPath, HKEY_CURRENT_USER, op.tmpPath, &err)) {
-                        for (const auto& cleanup : ops) RegDeleteTreeW(HKEY_CURRENT_USER, cleanup.tmpPath.toStdWString().c_str());
-                        if (errorOut) *errorOut = QString("Не удалось изменить порядок ключа HKCU (код %1).").arg(err);
-                        return false;
-                    }
-                }
-                // Шаг B: удаляем старые и копируем в финальные с префиксами 01_, 02_, ...
-                for (const auto& op : ops) {
-                    RegDeleteTreeW(HKEY_CURRENT_USER, op.oldPath.toStdWString().c_str());
-                    copyRegTree(HKEY_CURRENT_USER, op.tmpPath, HKEY_CURRENT_USER, op.newPath);
-                    RegDeleteTreeW(HKEY_CURRENT_USER, op.tmpPath.toStdWString().c_str());
-                }
-
-                notifyShellChanged();
-                if (messageOut) {
-                    *messageOut = QString("Порядок «%1» реально обновлён в HKCU (префиксы ключей 01_, 02_...).").arg(cur.title);
-                }
-                return true;
             }
+            for (const auto& op : ops) {
+                RegDeleteTreeW(HKEY_CURRENT_USER, op.oldPath.toStdWString().c_str());
+                copyRegTree(HKEY_CURRENT_USER, op.tmpPath, HKEY_CURRENT_USER, op.newPath);
+                RegDeleteTreeW(HKEY_CURRENT_USER, op.tmpPath.toStdWString().c_str());
+            }
+
+            notifyShellChanged();
+            if (messageOut) {
+                *messageOut = QString("✓ Порядок «%1» обновлён в Windows (префиксы 01_, 02_...).").arg(cur.title);
+            }
+            return true;
         }
     }
 

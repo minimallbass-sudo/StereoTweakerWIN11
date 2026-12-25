@@ -12,6 +12,7 @@
 #include <QActionGroup>
 #include <QKeySequenceEdit>
 #include <QInputDialog>
+#include <QAbstractNativeEventFilter>
 #include "StereoAiWidget.h"
 #include "HermesAgentBridge.h"
 #include "StereoOptimaizerEngine.h"
@@ -550,7 +551,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.10", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.11", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -1802,28 +1803,13 @@ QWidget* MainWindow::createContextMenuTab() {
         return e.hiveName + "|" + (e.regKeyPath.isEmpty() ? e.title : e.regKeyPath);
     };
 
-    auto doMove = [this, setFeedback, scheduleCtxRefresh, entryStableKey](int delta) {
+    auto doMove = [this, setFeedback, scheduleCtxRefresh](int delta) {
         int idx = m_selectedCtxIdx;
         if (idx < 0 || idx >= m_scannedEntries.size()) return;
-        int targetIdx = idx + (delta < 0 ? -1 : 1);
-        if (targetIdx < 0 || targetIdx >= m_scannedEntries.size()) return;
-
-        // 1. Сначала пробуем реальное перемещение в реестре Windows
         QString msg, err;
         bool regOk = ContextMenuEditor::moveEntryRelative(m_scannedEntries, idx, delta, &msg, &err);
-
-        // 2. Всегда сохраняем пользовательский порядок для данного раздела, чтобы ВСЕ пункты можно было менять местами!
-        QStringList orderKeys;
-        for (const auto& e : m_scannedEntries) orderKeys << entryStableKey(e);
-        std::swap(orderKeys[idx], orderKeys[targetIdx]);
-        QSettings st("StereoTipLab", "StereoTweaker");
-        st.setValue(QString("ContextCustomOrder/%1").arg(static_cast<int>(currentTarget())), orderKeys);
-        st.sync();
-
-        setFeedback(true, regOk
-            ? msg
-            : QString("Порядок пункта «%1» обновлён в списке (для системных пунктов порядок в Windows управляется ОС).").arg(m_scannedEntries[idx].title));
-        scheduleCtxRefresh(targetIdx);
+        setFeedback(regOk, regOk ? msg : err);
+        if (regOk) scheduleCtxRefresh(qBound(0, idx + delta, m_scannedEntries.size() - 1));
     };
     connect(moveUpBtn, &QPushButton::clicked, this, [doMove]() { doMove(-1); });
     connect(moveDownBtn, &QPushButton::clicked, this, [doMove]() { doMove(+1); });
@@ -1942,8 +1928,13 @@ QWidget* MainWindow::createContextMenuTab() {
         }), m_ctxHotkeys.end());
         m_ctxHotkeys.append({key, e.title, e.command, seq});
         saveHotkeysToSettings();
-        registerContextHotkeys();
-        setFeedback(true, QString("✓ Горячая клавиша %1 назначена на «%2» (работает глобально в Проводнике!).").arg(seq, e.title));
+        QString hkErr;
+        registerContextHotkeys(&hkErr);
+        if (hkErr.isEmpty()) {
+            setFeedback(true, QString("✓ Горячая клавиша %1 зарегистрирована на «%2» (работает глобально в Проводнике и на Рабочем столе!).").arg(seq, e.title));
+        } else {
+            setFeedback(false, hkErr);
+        }
         scheduleCtxRefresh(idx);
     });
     connect(clearHotkeyBtn, &QPushButton::clicked, this, [this, entryStableKey, saveHotkeysToSettings, setFeedback, scheduleCtxRefresh]() {
@@ -6804,26 +6795,6 @@ void MainWindow::scanAndPopulateTree(bool) {
         return e.hiveName + "|" + (e.regKeyPath.isEmpty() ? e.title : e.regKeyPath);
     };
 
-    // Применяем сохранённые пользовательские переименования, разделители и порядок для всех пунктов
-    QSettings st("StereoTipLab", "StereoTweaker");
-    for (auto& e : m_scannedEntries) {
-        const QString k = entryStableKey(e);
-        const QString customTitle = st.value("ContextCustomTitles/" + k).toString().trimmed();
-        if (!customTitle.isEmpty()) e.title = customTitle;
-        if (st.contains("ContextCustomSepBefore/" + k)) e.separatorBefore = st.value("ContextCustomSepBefore/" + k).toBool();
-        if (st.contains("ContextCustomSepAfter/" + k)) e.separatorAfter = st.value("ContextCustomSepAfter/" + k).toBool();
-    }
-    const QStringList customOrder = st.value(QString("ContextCustomOrder/%1").arg(static_cast<int>(target))).toStringList();
-    if (!customOrder.isEmpty()) {
-        QHash<QString, int> orderMap;
-        for (int idx = 0; idx < customOrder.size(); ++idx) orderMap[customOrder[idx]] = idx;
-        std::stable_sort(m_scannedEntries.begin(), m_scannedEntries.end(), [&](const ScannedMenuEntry& a, const ScannedMenuEntry& b) {
-            const int ia = orderMap.value(entryStableKey(a), 1000000);
-            const int ib = orderMap.value(entryStableKey(b), 1000000);
-            return ia < ib;
-        });
-    }
-
     // Карта горячих клавиш для отображения в таблице
     QHash<QString, QString> hkMap;
     for (const auto& hk : m_ctxHotkeys) hkMap[hk.entryKey] = hk.sequence;
@@ -11501,10 +11472,37 @@ static bool parseQtKeySequenceToWin32(const QString& seqStr, UINT& modsOut, UINT
     return modsOut != 0 && vkOut != 0;
 }
 
-void MainWindow::registerContextHotkeys() {
-    HWND hwnd = reinterpret_cast<HWND>(winId());
+class GlobalHotkeyEventFilter : public QAbstractNativeEventFilter {
+public:
+    explicit GlobalHotkeyEventFilter(std::function<void(int)> cb) : m_cb(std::move(cb)) {}
+    bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override {
+        if (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG") {
+            MSG* msg = static_cast<MSG*>(message);
+            if (msg && msg->message == WM_HOTKEY) {
+                const int id = static_cast<int>(msg->wParam);
+                if (id >= 0x7100 && id < 0x7180) {
+                    if (m_cb) m_cb(id - 0x7100);
+                    if (result) *result = 0;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+private:
+    std::function<void(int)> m_cb;
+};
+
+void MainWindow::registerContextHotkeys(QString* errorOut) {
+    if (!m_hotkeyEventFilter) {
+        m_hotkeyEventFilter = new GlobalHotkeyEventFilter([this](int idx) {
+            executeContextHotkey(idx);
+        });
+        qApp->installNativeEventFilter(m_hotkeyEventFilter);
+    }
+
     for (int id = 0x7100; id < 0x7180; ++id) {
-        UnregisterHotKey(hwnd, id);
+        UnregisterHotKey(nullptr, id);
     }
 
     QSettings st("StereoTipLab", "StereoTweaker");
@@ -11525,39 +11523,109 @@ void MainWindow::registerContextHotkeys() {
         }
     }
 
+    QStringList failed;
     for (int i = 0; i < m_ctxHotkeys.size() && i < 120; ++i) {
         UINT mods = 0, vk = 0;
         if (parseQtKeySequenceToWin32(m_ctxHotkeys[i].sequence, mods, vk)) {
-            RegisterHotKey(hwnd, 0x7100 + i, mods | MOD_NOREPEAT, vk);
+            if (!RegisterHotKey(nullptr, 0x7100 + i, mods | MOD_NOREPEAT, vk)) {
+                failed << m_ctxHotkeys[i].sequence;
+            }
+        } else {
+            failed << m_ctxHotkeys[i].sequence;
         }
+    }
+    if (errorOut && !failed.isEmpty()) {
+        *errorOut = QString("Сочетание %1 занято системой или другой программой — выберите другое (например Alt+Shift+C).").arg(failed.join(", "));
     }
 }
 
 bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr* result) {
-    if (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG") {
-        MSG* msg = static_cast<MSG*>(message);
-        if (msg && msg->message == WM_HOTKEY) {
-            const int id = static_cast<int>(msg->wParam);
-            if (id >= 0x7100 && id < 0x7180) {
-                executeContextHotkey(id - 0x7100);
-                if (result) *result = 0;
-                return true;
+    return QMainWindow::nativeEvent(eventType, message, result);
+}
+
+static QString grabSelectedPathViaCtrlC() {
+    // Ждём до 180 мс пока пользователь отпустит Alt/Shift, затем посылаем Ctrl+C и читаем CF_HDROP
+    for (int t = 0; t < 18; ++t) {
+        if (!(GetAsyncKeyState(VK_MENU) & 0x8000) && !(GetAsyncKeyState(VK_SHIFT) & 0x8000)) break;
+        Sleep(10);
+    }
+    // Сохраняем текущий текст буфера обмена на случай, если в буфере был текст для быстрого переименования
+    QString savedText;
+    if (OpenClipboard(nullptr)) {
+        if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+            if (const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(h))) {
+                savedText = QString::fromWCharArray(p);
+                GlobalUnlock(h);
             }
         }
+        CloseClipboard();
     }
-    return QMainWindow::nativeEvent(eventType, message, result);
+
+    INPUT inp[6] = {};
+    // Отпускаем Alt/Shift на всякий случай, затем Ctrl+C
+    inp[0].type = INPUT_KEYBOARD; inp[0].ki.wVk = VK_MENU;    inp[0].ki.dwFlags = KEYEVENTF_KEYUP;
+    inp[1].type = INPUT_KEYBOARD; inp[1].ki.wVk = VK_SHIFT;   inp[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    inp[2].type = INPUT_KEYBOARD; inp[2].ki.wVk = VK_CONTROL; inp[2].ki.dwFlags = 0;
+    inp[3].type = INPUT_KEYBOARD; inp[3].ki.wVk = 'C';        inp[3].ki.dwFlags = 0;
+    inp[4].type = INPUT_KEYBOARD; inp[4].ki.wVk = 'C';        inp[4].ki.dwFlags = KEYEVENTF_KEYUP;
+    inp[5].type = INPUT_KEYBOARD; inp[5].ki.wVk = VK_CONTROL; inp[5].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(6, inp, sizeof(INPUT));
+    Sleep(90);
+
+    QString foundPath;
+    if (OpenClipboard(nullptr)) {
+        if (HANDLE hDrop = GetClipboardData(CF_HDROP)) {
+            wchar_t fileBuf[MAX_PATH * 2] = {};
+            if (DragQueryFileW(static_cast<HDROP>(hDrop), 0, fileBuf, MAX_PATH * 2) > 0) {
+                foundPath = QString::fromWCharArray(fileBuf);
+            }
+        }
+        // Восстанавливаем исходный текст в буфере, чтобы не сломать --quick-rename / --replace-from-clip
+        if (!savedText.isEmpty()) {
+            EmptyClipboard();
+            std::wstring ws = savedText.toStdWString();
+            HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (ws.size() + 1) * sizeof(wchar_t));
+            if (hMem) {
+                void* dst = GlobalLock(hMem);
+                if (dst) { memcpy(dst, ws.c_str(), (ws.size() + 1) * sizeof(wchar_t)); GlobalUnlock(hMem); SetClipboardData(CF_UNICODETEXT, hMem); }
+                else GlobalFree(hMem);
+            }
+        }
+        CloseClipboard();
+    }
+    return foundPath;
 }
 
 void MainWindow::executeContextHotkey(int hotkeyIndex) {
     if (hotkeyIndex < 0 || hotkeyIndex >= m_ctxHotkeys.size()) return;
     const ContextHotkeyBinding hk = m_ctxHotkeys[hotkeyIndex];
 
-    // Получаем путь выделенного файла/папки из активного окна Проводника (фоново, без мелькания)
     const HWND fg = GetForegroundWindow();
     const qulonglong fgVal = reinterpret_cast<qulonglong>(fg);
-    std::thread([this, hk, fgVal]() {
-        QString selectedPath;
-        {
+    const QString exeSelf = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+
+    std::thread([this, hk, fgVal, exeSelf]() {
+        const QString cmdLower = hk.command.toLower();
+        if (cmdLower.contains("--clear-clipboard")) {
+            QMetaObject::invokeMethod(qApp, [this, hk]() {
+                QApplication::clipboard()->clear();
+                if (m_translatorTray && m_translatorTray->isVisible())
+                    m_translatorTray->showMessage("Stereo Context", "Буфер обмена очищен (" + hk.sequence + ")", QSystemTrayIcon::Information, 1800);
+            }, Qt::QueuedConnection);
+            return;
+        }
+        if (cmdLower.contains("--toggle-hidden") || cmdLower.contains("--restart-explorer") || cmdLower.contains("--kill-hung")) {
+            QString flag = cmdLower.contains("--toggle-hidden") ? "--toggle-hidden"
+                         : (cmdLower.contains("--restart-explorer") ? "--restart-explorer" : "--kill-hung");
+            QProcess::startDetached(exeSelf, {flag});
+            return;
+        }
+
+        // 1. Сначала пробуем получить выделенный файл/папку через CF_HDROP (работает и в Проводнике с вкладками Win 11, и на Рабочем столе!)
+        QString selectedPath = grabSelectedPathViaCtrlC();
+
+        // 2. Резервный вариант через Shell.Application (если окно не отреагировало на Ctrl+C)
+        if (selectedPath.isEmpty()) {
             QProcess p;
             const QString ps = QString(
                 "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
@@ -11579,20 +11647,11 @@ void MainWindow::executeContextHotkey(int hotkeyIndex) {
                 "Write-Output $out"
             ).arg(fgVal);
             p.start("powershell.exe", {"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps});
-            if (p.waitForFinished(3500)) {
+            if (p.waitForFinished(3000)) {
                 selectedPath = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
             }
         }
 
-        const QString cmdLower = hk.command.toLower();
-        if (cmdLower.contains("--clear-clipboard")) {
-            QMetaObject::invokeMethod(qApp, [this, hk]() {
-                QApplication::clipboard()->clear();
-                if (m_translatorTray && m_translatorTray->isVisible())
-                    m_translatorTray->showMessage("Stereo Context", "Буфер обмена очищен (" + hk.sequence + ")", QSystemTrayIcon::Information, 1800);
-            }, Qt::QueuedConnection);
-            return;
-        }
         if (cmdLower.contains("--copy-name") || hk.title.contains("Копировать имя", Qt::CaseInsensitive)) {
             if (!selectedPath.isEmpty()) {
                 QString name = QFileInfo(selectedPath).fileName();
@@ -11615,27 +11674,33 @@ void MainWindow::executeContextHotkey(int hotkeyIndex) {
             }
             return;
         }
+        if ((cmdLower.contains("--quick-rename") || hk.title.contains("Быстро переименовать", Qt::CaseInsensitive)) && !selectedPath.isEmpty()) {
+            QProcess::startDetached(exeSelf, {"--quick-rename", selectedPath});
+            return;
+        }
+        if ((cmdLower.contains("--replace-from-clip") || hk.title.contains("заменой кода", Qt::CaseInsensitive)) && !selectedPath.isEmpty()) {
+            QProcess::startDetached(exeSelf, {"--replace-from-clip", selectedPath});
+            return;
+        }
         if (cmdLower.contains("--copy-content") && !selectedPath.isEmpty()) {
-            QFile f(selectedPath);
-            if (f.open(QIODevice::ReadOnly)) {
-                QString txt = QString::fromUtf8(f.read(4 * 1024 * 1024));
-                QMetaObject::invokeMethod(qApp, [this, txt, hk]() {
-                    QApplication::clipboard()->setText(txt);
-                    if (m_translatorTray && m_translatorTray->isVisible())
-                        m_translatorTray->showMessage("Содержимое скопировано (" + hk.sequence + ")", hk.title, QSystemTrayIcon::Information, 2000);
-                }, Qt::QueuedConnection);
-            }
+            QProcess::startDetached(exeSelf, {"--copy-content", selectedPath});
             return;
         }
 
-        // Общий запуск любой команды пункта меню с подстановкой %1 и %V
+        // Общий запуск любой команды пункта меню (без окна cmd)
         if (!hk.command.trimmed().isEmpty()) {
             QString finalCmd = hk.command;
             if (!selectedPath.isEmpty()) {
                 finalCmd.replace("%1", selectedPath);
                 finalCmd.replace("%V", selectedPath);
             }
-            QProcess::startDetached("cmd.exe", {"/c", finalCmd});
+            STARTUPINFOW si{}; si.cb = sizeof(si);
+            PROCESS_INFORMATION pi{};
+            std::wstring wcmd = finalCmd.toStdWString();
+            if (CreateProcessW(nullptr, wcmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                CloseHandle(pi.hProcess);
+                CloseHandle(pi.hThread);
+            }
         }
     }).detach();
 }

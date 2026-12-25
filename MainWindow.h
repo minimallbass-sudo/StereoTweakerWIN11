@@ -104,7 +104,7 @@ private:
     void selectEntryInInspector(int idx);
     void openEditContextMenuEntryDialog(int idx);
     void refreshInstalledCandidatesCombo();
-    void registerContextHotkeys();
+    void registerContextHotkeys(QString* errorOut = nullptr);
     void executeContextHotkey(int hotkeyIndex);
     void reloadContextConfigsCombo();
     void saveContextConfigDialog();
@@ -203,6 +203,7 @@ private:
         QString sequence;
     };
     QVector<ContextHotkeyBinding> m_ctxHotkeys;
+    class QAbstractNativeEventFilter* m_hotkeyEventFilter = nullptr;
     QCheckBox* m_inspVisibleChk = nullptr;
     QCheckBox* m_inspSepBeforeChk = nullptr;
     QCheckBox* m_inspSepAfterChk = nullptr;

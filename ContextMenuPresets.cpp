@@ -102,9 +102,9 @@ namespace {
             QString safeDest = nativeDest;
             safeDest.replace("'", "''");
 
-            QString psAction = isMove ? "Move-Item" : "Copy-Item -Recurse";
-            QString cmd = QString("powershell.exe -NoProfile -WindowStyle Hidden -Command \"%1 -LiteralPath '%2' -Destination '%3' -Force\"")
-                              .arg(psAction, "%1", safeDest);
+            QString flag = isMove ? "--move-to" : "--copy-to";
+            QString cmd = QString("\"%1\" %2 \"%3\" \"%4\"")
+                              .arg(currentExeNative(), flag, "%1", nativeDest);
 
             QString subKeyPath = QString("%1\\shell\\dest_%2").arg(rootPath).arg(i, 2, 10, QChar('0'));
             writeShellEntry(subKeyPath, label, cmd, "shell32.dll,4", false, errorOut);
@@ -117,12 +117,14 @@ namespace {
 QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     QVector<ContextPresetItem> list;
 
+    const QString exePath = currentExeNative();
+
     list.append({
         "StereoPreset_QuickRenameClip",
         "Быстро переименовать (из буфера обмена)",
-        "Переименовывает файл или папку в последний текст из буфера обмена (расширение сохраняется)",
+        "Мгновенно переименовывает файл или папку в текст из буфера обмена (расширение сохраняется, без окна PowerShell)",
         {ContextTarget::AllFiles, ContextTarget::Folders},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"$n=(Get-Clipboard -Raw); if($n){ $n=($n -split '\\r?\\n')[0].Trim() -replace '[\\\\/:*?\\\"<>|]','_'; if($n){ $f=Get-Item -LiteralPath '%1'; if(-not $f.PSIsContainer -and $f.Extension -and -not $n.EndsWith($f.Extension,[System.StringComparison]::OrdinalIgnoreCase)){ $n+=$f.Extension }; Rename-Item -LiteralPath '%1' -NewName $n } }\"",
+        QString("\"%1\" --quick-rename \"%2\"").arg(exePath, "%1"),
         "imageres.dll,-5306",
         false,
         false
@@ -131,15 +133,13 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_ReplaceCodeFromClip",
         "Вставить с полной заменой кода (из буфера)",
-        "Полностью заменяет содержимое текстового файла или кода текстом из буфера обмена (UTF-8) в 1 клик",
+        "Полностью заменяет содержимое текстового файла текстом из буфера обмена (UTF-8) без окна PowerShell",
         {ContextTarget::AllFiles},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"$c=Get-Clipboard -Raw; if($null -ne $c){ [System.IO.File]::WriteAllText('%1', $c, [System.Text.UTF8Encoding]::new($false)) }\"",
+        QString("\"%1\" --replace-from-clip \"%2\"").arg(exePath, "%1"),
         "imageres.dll,-102",
         false,
         false
     });
-
-    const QString exePath = currentExeNative();
 
     list.append({
         "StereoPreset_CopyFileCode",
@@ -166,9 +166,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_DefenderExclusion",
         "Добавить в исключения Защитника Windows",
-        "Добавляет выбранный файл или папку в исключения Microsoft Defender",
+        "Добавляет выбранный файл или папку в исключения Microsoft Defender (без окна PowerShell)",
         {ContextTarget::AllFiles, ContextTarget::Folders},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command Add-MpPreference -ExclusionPath ''%1'''\"",
+        QString("\"%1\" --defender-excl \"%2\"").arg(exePath, "%1"),
         "imageres.dll,-102",
         true,
         false
@@ -188,9 +188,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_BlockFirewall",
         "Заблокировать в Брандмауэре Windows",
-        "Создаёт исходящее правило блокировки доступа в интернет для выбранного файла",
+        "Создаёт исходящее правило блокировки доступа в интернет для выбранного файла (без окна PowerShell)",
         {ContextTarget::AllFiles},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command New-NetFirewallRule -DisplayName ''Block %1'' -Direction Outbound -Program ''%1'' -Action Block'\"",
+        QString("\"%1\" --fw-block \"%2\"").arg(exePath, "%1"),
         "imageres.dll,-105",
         true,
         false
@@ -199,9 +199,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_ToggleHidden",
         "Показать / скрыть скрытые файлы",
-        "Переключает отображение скрытых файлов и папок в Проводнике",
+        "Мгновенно переключает отображение скрытых файлов и папок в Проводнике (без окна PowerShell)",
         {ContextTarget::DesktopBackground, ContextTarget::FolderBackground},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"$p='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced'; $v=(Get-ItemProperty $p Hidden).Hidden; Set-ItemProperty $p Hidden $(if($v -eq 1){2}else{1}); (New-Object -ComObject Shell.Application).Windows() | ForEach-Object {$_.Refresh()}\"",
+        QString("\"%1\" --toggle-hidden").arg(exePath),
         "shell32.dll,-16748",
         false,
         false
@@ -210,9 +210,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_TakeOwnership",
         "Стать владельцем (Take Ownership)",
-        "Выдаёт полные права администратора на выбранный файл или папку",
+        "Выдаёт полные права администратора на выбранный файл или папку (без окна консоли)",
         {ContextTarget::AllFiles, ContextTarget::Folders},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"Start-Process cmd -Verb RunAs -ArgumentList '/c takeown /f \\\"%1\\\" /r /d y && icacls \\\"%1\\\" /grant Administrators:F /t'\"",
+        QString("\"%1\" --take-own \"%2\"").arg(exePath, "%1"),
         "imageres.dll,-78",
         true,
         false
@@ -223,7 +223,7 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
         "PowerShell (Администратор) здесь",
         "Открывает PowerShell с правами администратора прямо в текущей папке",
         {ContextTarget::DesktopBackground, ContextTarget::FolderBackground},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"Start-Process powershell -Verb RunAs -ArgumentList '-NoExit -Command Set-Location ''%V'''\"",
+        QString("\"%1\" --admin-ps \"%2\"").arg(exePath, "%V"),
         "powershell.exe,0",
         true,
         false
@@ -232,9 +232,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_RestartExplorer",
         "Перезапустить Проводник",
-        "Мгновенно перезапускает explorer.exe при зависании панели задач",
+        "Мгновенно перезапускает explorer.exe при зависании панели задач (без окна консоли)",
         {ContextTarget::DesktopBackground},
-        "cmd.exe /c taskkill /f /im explorer.exe & start explorer.exe",
+        QString("\"%1\" --restart-explorer").arg(exePath),
         "explorer.exe,0",
         false,
         false
@@ -243,9 +243,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_KillHung",
         "Завершить зависшие программы",
-        "Принудительно закрывает все процессы со статусом «Не отвечает»",
+        "Принудительно закрывает все процессы со статусом «Не отвечает» (без окна консоли)",
         {ContextTarget::DesktopBackground},
-        "taskkill.exe /f /fi \"status eq not responding\"",
+        QString("\"%1\" --kill-hung").arg(exePath),
         "taskmgr.exe,0",
         false,
         false
@@ -490,16 +490,14 @@ bool ContextMenuPresets::setTopBarLabelsEnabled(bool enabled, QString* infoOut) 
 }
 
 void ContextMenuPresets::migrateSilentCopyPresets() {
-    static const QSet<QString> kSilentIds = {
-        "StereoPreset_CopyName",
-        "StereoPreset_CopyCleanPath",
-        "StereoPreset_CopyFileCode",
-        "StereoPreset_ClearClipboard"
-    };
     auto presets = loadPresets();
     for (auto& p : presets) {
-        if (!kSilentIds.contains(p.id) || !p.isEnabled) continue;
-        // Перезаписываем команду в реестре на актуальный бесшумный путь exe (без PowerShell/cmd)
+        if (!p.isEnabled) continue;
+        if (p.id == "StereoPreset_Sha256") continue; // SHA-256 намеренно открывает окно с результатом
+        // Перезаписываем команду всех активных пресетов на актуальный бесшумный путь exe (без окна PowerShell/cmd)
         setPresetEnabled(p, true, nullptr);
+    }
+    if (!loadQuickFolders().isEmpty()) {
+        syncMoveCopyMenus(nullptr);
     }
 }
