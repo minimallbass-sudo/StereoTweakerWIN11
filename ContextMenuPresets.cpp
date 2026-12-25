@@ -5,8 +5,12 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSettings>
+#include <QCoreApplication>
 
 namespace {
+    QString currentExeNative() {
+        return QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    }
     QString shellBaseForTarget(ContextTarget target) {
         switch (target) {
         case ContextTarget::DesktopBackground: return "Software\\Classes\\DesktopBackground\\Shell";
@@ -135,12 +139,14 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
         false
     });
 
+    const QString exePath = currentExeNative();
+
     list.append({
         "StereoPreset_CopyFileCode",
         "Копировать код / содержимое файла",
-        "Копирует весь текст или код внутри файла напрямую в буфер обмена без открытия Блокнота",
+        "Копирует весь текст или код внутри файла напрямую в буфер обмена без открытия Блокнота и без окна PowerShell",
         {ContextTarget::AllFiles},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"[System.IO.File]::ReadAllText('%1', [System.Text.Encoding]::UTF8) | Set-Clipboard\"",
+        QString("\"%1\" --copy-content \"%2\"").arg(exePath, "%1"),
         "shell32.dll,-16763",
         false,
         false
@@ -149,9 +155,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_CopyName",
         "Копировать имя (файл / папка)",
-        "Одним кликом копирует только имя выбранного файла или папки без полного пути",
+        "Одним кликом мгновенно копирует только имя выбранного файла или папки без полного пути и без окна PowerShell",
         {ContextTarget::AllFiles, ContextTarget::Folders},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"[System.IO.Path]::GetFileName('%1') | Set-Clipboard\"",
+        QString("\"%1\" --copy-name \"%2\"").arg(exePath, "%1"),
         "shell32.dll,-16763",
         false,
         false
@@ -248,9 +254,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_CopyCleanPath",
         "Копировать путь без кавычек",
-        "Копирует полный путь к файлу или папке в буфер обмена без кавычек",
+        "Копирует полный путь к файлу или папке в буфер обмена без кавычек и без окна PowerShell",
         {ContextTarget::AllFiles, ContextTarget::Folders},
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"Set-Clipboard -Value '%1'\"",
+        QString("\"%1\" --copy-path \"%2\"").arg(exePath, "%1"),
         "shell32.dll,-16763",
         false,
         false
@@ -259,9 +265,9 @@ QVector<ContextPresetItem> ContextMenuPresets::loadPresets() {
     list.append({
         "StereoPreset_ClearClipboard",
         "Очистить буфер обмена",
-        "Мгновенно очищает буфер обмена Windows",
+        "Мгновенно очищает буфер обмена Windows без мелькания консоли",
         {ContextTarget::DesktopBackground},
-        "cmd.exe /c echo off | clip",
+        QString("\"%1\" --clear-clipboard").arg(exePath),
         "shell32.dll,-16762",
         false,
         false
@@ -467,4 +473,19 @@ bool ContextMenuPresets::setTopBarLabelsEnabled(bool enabled, QString* infoOut) 
             : "Подписи верхних кнопок выключены в конфиге. В Windows 11 24H2+ скрытие в системе требует XAML-мода.";
     }
     return true;
+}
+
+void ContextMenuPresets::migrateSilentCopyPresets() {
+    static const QSet<QString> kSilentIds = {
+        "StereoPreset_CopyName",
+        "StereoPreset_CopyCleanPath",
+        "StereoPreset_CopyFileCode",
+        "StereoPreset_ClearClipboard"
+    };
+    auto presets = loadPresets();
+    for (auto& p : presets) {
+        if (!kSilentIds.contains(p.id) || !p.isEnabled) continue;
+        // Перезаписываем команду в реестре на актуальный бесшумный путь exe (без PowerShell/cmd)
+        setPresetEnabled(p, true, nullptr);
+    }
 }

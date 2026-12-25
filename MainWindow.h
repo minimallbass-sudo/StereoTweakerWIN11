@@ -132,6 +132,9 @@ private:
     void rebuildModInspectorWindow(int modIndex);
     void openDonateDialog();
     void openDefenderExclusionsDialog();
+    void openSystemRestoreDialog();
+    void showFirstRunDisclaimerAndRestorePrompt();
+    bool promptRestoreBeforeCriticalChange(const QString& actionTitle);
 
     QStackedWidget* m_stack = nullptr;
     QFrame* m_sidebar = nullptr;
@@ -139,7 +142,10 @@ private:
     QLabel* m_brandSubLbl = nullptr;
     QLabel* m_pageHeaderTitle = nullptr;
     QLabel* m_osVersionBadge = nullptr;
+    QPushButton* m_headerRestoreBtn = nullptr;
     QPushButton* m_headerTranslatorBtn = nullptr;
+    bool m_sessionRestoreCreated = false;
+    bool m_skipRestorePromptThisSession = false;
     QCheckBox* m_compactViewCheck = nullptr;
     SelectionTranslator* m_selTranslator = nullptr;
     StereoTalkEngine* m_stereoTalkEngine = nullptr;

@@ -39,4 +39,7 @@ public:
     // Подписи к верхним кнопкам
     static bool isTopBarLabelsEnabled();
     static bool setTopBarLabelsEnabled(bool enabled, QString* infoOut = nullptr);
+
+    // Автоматическая миграция установленных пунктов копирования (имя/путь/код) с PowerShell на мгновенный бесшумный режим
+    static void migrateSilentCopyPresets();
 };

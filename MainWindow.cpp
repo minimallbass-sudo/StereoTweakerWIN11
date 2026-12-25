@@ -13,6 +13,7 @@
 #include "StereoAiWidget.h"
 #include "HermesAgentBridge.h"
 #include "StereoOptimaizerEngine.h"
+#include "SystemRestoreManager.h"
 #include "CleanupOrbWidget.h"
 #include "AppLogger.h"
 #include <QFrame>
@@ -543,7 +544,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.7", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.8", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -618,6 +619,17 @@ void MainWindow::setupUi() {
         "padding: 3px 9px; font-size: 11px; font-weight: 600;"
     );
     hb->addWidget(m_osVersionBadge);
+
+    m_headerRestoreBtn = new QPushButton("🛡 Восстановление", headerBar);
+    m_headerRestoreBtn->setCursor(Qt::PointingHandCursor);
+    m_headerRestoreBtn->setToolTip("Создать точку восстановления Windows или откатить систему (доступно со всех вкладок)");
+    m_headerRestoreBtn->setStyleSheet(
+        "QPushButton { color: #FCE100; background-color: rgba(252,225,0,0.12); "
+        "border: 1px solid rgba(252,225,0,0.34); border-radius: 7px; padding: 3px 9px; font-size: 11px; font-weight: 600; }"
+        "QPushButton:hover { background-color: rgba(252,225,0,0.24); color: #FFFFFF; }"
+    );
+    connect(m_headerRestoreBtn, &QPushButton::clicked, this, &MainWindow::openSystemRestoreDialog);
+    hb->addWidget(m_headerRestoreBtn);
 
     m_selTranslator = new SelectionTranslator(this);
     m_headerTranslatorBtn = new QPushButton(m_selTranslator->isEnabled() ? "A⇄Я Перевод: ВКЛ" : "A⇄Я Перевод: ВЫКЛ", headerBar);
@@ -849,6 +861,9 @@ void MainWindow::setupUi() {
     m_stack->addWidget(createAppSettingsTab());
     setupRecycleBinTray();
     contentCol->addWidget(m_stack, 1);
+
+    // Первый запуск: предупреждение о рисках и предложение создать точку восстановления
+    QTimer::singleShot(450, this, &MainWindow::showFirstRunDisclaimerAndRestorePrompt);
 
     shellLayout->addLayout(contentCol, 1);
 
@@ -1114,6 +1129,10 @@ void MainWindow::reloadSystemTweaksList(const QString& categoryFilter) {
 
         connect(toggle, &QAbstractButton::toggled, this, [this, i, toggle](bool checked) {
             if (i < 0 || i >= m_systemTweaks.size()) return;
+            if (!promptRestoreBeforeCriticalChange(QString("Изменение системного параметра «%1»").arg(m_systemTweaks[i].title))) {
+                toggle->setCheckedInstant(!checked);
+                return;
+            }
             QString err;
             if (!SystemTweaks::setTweakEnabled(m_systemTweaks[i], checked, &err)) {
                 toggle->setCheckedInstant(!checked);
@@ -1977,6 +1996,9 @@ QWidget* MainWindow::createBuiltinAppsTab() {
         QString profTitle = m_appsProfileCombo->currentText();
         if (QMessageBox::question(this, "Применить профиль",
                 QString("Удалить лишние стандартные программы для профиля «%1»?\n(Store и нужные утилиты профиля останутся)").arg(profTitle)) != QMessageBox::Yes) {
+            return;
+        }
+        if (!promptRestoreBeforeCriticalChange("Применение профиля встроенных программ Windows 11")) {
             return;
         }
         applyProfBtn->setEnabled(false);
@@ -3075,6 +3097,7 @@ QWidget* MainWindow::createServicesTab() {
     layout->addWidget(svcPresetBar);
 
     auto applySvcPreset = [this](const QString& title, const QStringList& disableNames, bool enableAll) {
+        if (!promptRestoreBeforeCriticalChange(QString("Пресет служб Windows «%1»").arg(title))) return;
         int changed = 0;
         for (auto& s : m_services) {
             bool targetEn = enableAll ? true : !disableNames.contains(s.serviceName, Qt::CaseInsensitive);
@@ -10072,6 +10095,21 @@ QWidget* MainWindow::createAppSettingsTab() {
         feedbackLbl->setText(on ? "✓ Иконка Корзины включена в системном трее." : "Иконка Корзины скрыта из системного трея.");
     });
 
+    // === 1.5 Восстановление системы и дисклеймер ===
+    auto [rpCard, rpL] = makeCard("🛡 Точки восстановления Windows и предупреждение о рисках", "rgba(252,225,0,0.34)");
+    auto* riskLbl = new QLabel(
+        "⚠ Внимание: все изменения в системе Windows (реестр, службы, системные папки, автозапуск, моды) вы выполняете на свой страх и риск. "
+        "Рекомендуется регулярно создавать точку восстановления перед важными настройками.\n" + SystemRestoreManager::lastCreatedSummary(),
+        rpCard);
+    riskLbl->setWordWrap(true);
+    riskLbl->setStyleSheet("color:#FFE082;font-size:12px;");
+    rpL->addWidget(riskLbl);
+    auto* openRpBtn = new QPushButton("🛡 Открыть центр точек восстановления / Откат системы", rpCard);
+    openRpBtn->setCursor(Qt::PointingHandCursor);
+    openRpBtn->setStyleSheet("QPushButton{background:rgba(252,225,0,0.18);color:#FFE082;border:1px solid rgba(252,225,0,0.42);border-radius:8px;padding:7px 14px;font-weight:700;}QPushButton:hover{background:rgba(252,225,0,0.30);color:#FFFFFF;}");
+    connect(openRpBtn, &QPushButton::clicked, this, &MainWindow::openSystemRestoreDialog);
+    rpL->addWidget(openRpBtn, 0, Qt::AlignLeft);
+
     connect(chkWinStart, &QCheckBox::toggled, this, [setWinStartupEnabled, chkStartMin, feedbackLbl](bool on) {
         setWinStartupEnabled(on, chkStartMin->isChecked());
         feedbackLbl->setText(on ? "✓ StereoTweaker добавлен в автозапуск Windows." : "StereoTweaker убран из автозапуска Windows.");
@@ -10391,6 +10429,7 @@ QWidget* MainWindow::createStereoOptimaizerTab() {
             return;
         }
         const QString baseDst = kfTargetEdit->text().trimmed();
+        if (!promptRestoreBeforeCriticalChange("Перенос системных папок Windows (Stereo Optimaizer)")) return;
         if (QMessageBox::question(this, "Перенос папок Windows",
                 QString("Перенести выбранные папки (%1 шт.) в %2?\nФайлы будут скопированы через robocopy с проверкой целостности.").arg(selected.size()).arg(baseDst)) != QMessageBox::Yes) return;
 
@@ -10562,6 +10601,7 @@ QWidget* MainWindow::createStereoOptimaizerTab() {
             QMessageBox::warning(this, "Stereo Optimaizer", "Укажите исходную и целевую папки.");
             return;
         }
+        if (!promptRestoreBeforeCriticalChange("Перенос папки с NTFS Junction (Stereo Optimaizer)")) return;
         if (QMessageBox::question(this, "Перенос с NTFS Junction",
                 QString("Перенести:\n%1\n→ %2\n\nПеред переносом закройте программу, которая использует эту папку. Продолжить?").arg(src, dst)) != QMessageBox::Yes) return;
 
@@ -10736,4 +10776,359 @@ QWidget* MainWindow::createStereoOptimaizerTab() {
     root->addWidget(optProgress);
     root->addWidget(logBox);
     return page;
+}
+
+void MainWindow::showFirstRunDisclaimerAndRestorePrompt() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    if (st.value("App/DisclaimerAcceptedV1", false).toBool()) return;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("StereoTweaker Win11 — Предупреждение и защита системы");
+    dlg.setMinimumWidth(540);
+    dlg.setStyleSheet(
+        "QDialog{background:#111722;color:#FFFFFF;}"
+        "QLabel{color:#EAF4FF;background:transparent;border:none;}"
+        "QCheckBox{color:#FFE082;font-size:12.5px;font-weight:600;spacing:8px;}"
+        "QPushButton{border-radius:8px;padding:8px 16px;font-size:12.5px;font-weight:700;}"
+    );
+    auto* vl = new QVBoxLayout(&dlg);
+    vl->setContentsMargins(20, 18, 20, 18);
+    vl->setSpacing(12);
+
+    auto* hdr = new QLabel("⚠ Внимание! Все изменения вы делаете на свой страх и риск", &dlg);
+    hdr->setWordWrap(true);
+    hdr->setStyleSheet("color:#FCE100;font-size:16px;font-weight:700;");
+    vl->addWidget(hdr);
+
+    auto* body = new QLabel(
+        "StereoTweaker Win11 управляет системными параметрами Windows 11 (реестр, службы, автозапуск, "
+        "контекстное меню, перенос папок, очистка и моды интерфейса).\n\n"
+        "Все изменения в системе вы выполняете на свой страх и риск. Автор программы не несёт ответственности "
+        "за возможные сбои конфигурации.\n\n"
+        "Перед началом работы настоятельно рекомендуется создать точку восстановления Windows — "
+        "она позволит в любой момент безопасно откатить систему назад.",
+        &dlg);
+    body->setWordWrap(true);
+    body->setStyleSheet("color:#D4E4F7;font-size:12.5px;line-height:1.4;");
+    vl->addWidget(body);
+
+    auto* chkCreate = new QCheckBox("🛡 Создать точку восстановления Windows прямо сейчас (рекомендуется)", &dlg);
+    chkCreate->setChecked(SystemRestoreManager::isRunningAsAdmin());
+    if (!SystemRestoreManager::isRunningAsAdmin()) {
+        chkCreate->setToolTip("Для автоматического создания точки восстановления требуются права администратора.");
+    }
+    vl->addWidget(chkCreate);
+
+    auto* btnRow = new QHBoxLayout();
+    auto* exitBtn = new QPushButton("Выйти из программы", &dlg);
+    exitBtn->setCursor(Qt::PointingHandCursor);
+    exitBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFD9E6;border:1px solid rgba(255,255,255,0.18);}QPushButton:hover{background:rgba(255,95,109,0.25);color:#FFFFFF;}");
+
+    auto* acceptBtn = new QPushButton("✓ Понимаю и принимаю риски", &dlg);
+    acceptBtn->setCursor(Qt::PointingHandCursor);
+    acceptBtn->setStyleSheet("QPushButton{background:#6CCB5F;color:#002107;border:none;}QPushButton:hover{background:#82DB76;}");
+
+    btnRow->addWidget(exitBtn);
+    btnRow->addStretch();
+    btnRow->addWidget(acceptBtn);
+    vl->addLayout(btnRow);
+
+    connect(exitBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(acceptBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+
+    if (dlg.exec() != QDialog::Accepted) {
+        qApp->quit();
+        return;
+    }
+
+    st.setValue("App/DisclaimerAcceptedV1", true);
+    st.sync();
+
+    if (chkCreate->isChecked()) {
+        if (!SystemRestoreManager::isRunningAsAdmin()) {
+            QMessageBox::information(this, "Точка восстановления",
+                "Для создания точки восстановления запустите StereoTweaker от имени администратора.\n"
+                "Вы всегда можете создать её позже через кнопку «🛡 Восстановление» в верхней панели.");
+            return;
+        }
+        if (m_headerRestoreBtn) {
+            m_headerRestoreBtn->setText("⏳ Создание точки…");
+            m_headerRestoreBtn->setEnabled(false);
+        }
+        std::thread([this]() {
+            QString err;
+            bool ok = SystemRestoreManager::createRestorePoint("StereoTweaker Win11 — Первая точка", &err);
+            QMetaObject::invokeMethod(this, [this, ok, err]() {
+                if (m_headerRestoreBtn) {
+                    m_headerRestoreBtn->setText("🛡 Восстановление");
+                    m_headerRestoreBtn->setEnabled(true);
+                }
+                if (ok) {
+                    m_sessionRestoreCreated = true;
+                    if (m_translatorTray && m_translatorTray->isVisible()) {
+                        m_translatorTray->showMessage("Точка восстановления создана",
+                            "Начальная точка восстановления Windows успешно сохранена.",
+                            QSystemTrayIcon::Information, 4000);
+                    }
+                } else {
+                    QMessageBox::warning(this, "Точка восстановления",
+                        "Не удалось создать начальную точку восстановления:\n" + err);
+                }
+            }, Qt::QueuedConnection);
+        }).detach();
+    }
+}
+
+bool MainWindow::promptRestoreBeforeCriticalChange(const QString& actionTitle) {
+    if (m_sessionRestoreCreated || m_skipRestorePromptThisSession) return true;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("🛡 Создать точку восстановления?");
+    dlg.setMinimumWidth(490);
+    dlg.setStyleSheet(
+        "QDialog{background:#111722;color:#FFFFFF;}"
+        "QLabel{color:#EAF4FF;background:transparent;border:none;}"
+        "QCheckBox{color:#CFE9FF;font-size:12px;spacing:6px;}"
+        "QPushButton{border-radius:8px;padding:7px 14px;font-size:12px;font-weight:700;}"
+    );
+    auto* vl = new QVBoxLayout(&dlg);
+    vl->setContentsMargins(18, 16, 18, 16);
+    vl->setSpacing(10);
+
+    auto* titleLbl = new QLabel("🛡 Критическое изменение системы", &dlg);
+    titleLbl->setStyleSheet("color:#FCE100;font-size:15px;font-weight:700;");
+    vl->addWidget(titleLbl);
+
+    auto* infoLbl = new QLabel(
+        QString("Вы собираетесь выполнить действие:\n<b>%1</b>\n\n"
+                "Все изменения выполняются на ваш страх и риск. Создать точку восстановления Windows перед применением?").arg(actionTitle.toHtmlEscaped()),
+        &dlg);
+    infoLbl->setWordWrap(true);
+    vl->addWidget(infoLbl);
+
+    auto* statusLbl = new QLabel(&dlg);
+    statusLbl->setStyleSheet("color:#60CDFF;font-size:12px;");
+    statusLbl->setVisible(false);
+    vl->addWidget(statusLbl);
+
+    auto* skipChk = new QCheckBox("Не предлагать повторно в этой сессии", &dlg);
+    vl->addWidget(skipChk);
+
+    auto* row = new QHBoxLayout();
+    auto* createAndRunBtn = new QPushButton("🛡 Создать точку и применить", &dlg);
+    createAndRunBtn->setCursor(Qt::PointingHandCursor);
+    createAndRunBtn->setStyleSheet("QPushButton{background:#6CCB5F;color:#002107;border:none;}QPushButton:hover{background:#82DB76;}");
+
+    auto* runWithoutBtn = new QPushButton("Применить без точки", &dlg);
+    runWithoutBtn->setCursor(Qt::PointingHandCursor);
+    runWithoutBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.10);color:#FFFFFF;border:1px solid rgba(255,255,255,0.22);}QPushButton:hover{background:rgba(96,205,255,0.24);}");
+
+    auto* cancelBtn = new QPushButton("Отмена", &dlg);
+    cancelBtn->setCursor(Qt::PointingHandCursor);
+    cancelBtn->setStyleSheet("QPushButton{background:rgba(255,95,109,0.16);color:#FF99A4;border:1px solid rgba(255,95,109,0.38);}QPushButton:hover{background:rgba(255,95,109,0.28);color:#FFFFFF;}");
+
+    row->addWidget(createAndRunBtn);
+    row->addWidget(runWithoutBtn);
+    row->addStretch();
+    row->addWidget(cancelBtn);
+    vl->addLayout(row);
+
+    int decision = 0; // 0=cancel, 1=runWithout, 2=createAndRun
+    connect(cancelBtn, &QPushButton::clicked, &dlg, [&]() { decision = 0; dlg.reject(); });
+    connect(runWithoutBtn, &QPushButton::clicked, &dlg, [&]() { decision = 1; dlg.accept(); });
+    connect(createAndRunBtn, &QPushButton::clicked, &dlg, [&]() {
+        if (!SystemRestoreManager::isRunningAsAdmin()) {
+            QMessageBox::warning(&dlg, "Требуются права администратора",
+                "Для создания точки восстановления запустите StereoTweaker от имени администратора.");
+            return;
+        }
+        createAndRunBtn->setEnabled(false);
+        runWithoutBtn->setEnabled(false);
+        cancelBtn->setEnabled(false);
+        statusLbl->setVisible(true);
+        statusLbl->setText("⏳ Создание точки восстановления Windows… (10–30 сек)");
+        QApplication::processEvents();
+
+        QString err;
+        bool ok = SystemRestoreManager::createRestorePoint("StereoTweaker — Перед: " + actionTitle.left(50), &err);
+        if (ok) {
+            m_sessionRestoreCreated = true;
+            decision = 2;
+            dlg.accept();
+        } else {
+            createAndRunBtn->setEnabled(true);
+            runWithoutBtn->setEnabled(true);
+            cancelBtn->setEnabled(true);
+            statusLbl->setStyleSheet("color:#FF99A4;font-size:12px;");
+            statusLbl->setText("Ошибка создания точки: " + err);
+        }
+    });
+
+    dlg.exec();
+    if (skipChk->isChecked()) m_skipRestorePromptThisSession = true;
+    return decision == 1 || decision == 2;
+}
+
+void MainWindow::openSystemRestoreDialog() {
+    QDialog dlg(this);
+    dlg.setWindowTitle("🛡 Восстановление системы и точки отката Windows");
+    dlg.resize(820, 540);
+    dlg.setStyleSheet(
+        "QDialog{background:#111722;color:#FFFFFF;}"
+        "QLabel{color:#EAF4FF;background:transparent;border:none;}"
+        "QLineEdit{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(96,205,255,0.30);border-radius:7px;padding:6px 10px;font-size:12.5px;}"
+        "QTableWidget{background:rgba(255,255,255,0.04);color:#EAF4FF;border:1px solid rgba(96,205,255,0.22);border-radius:8px;font-size:12.5px;}"
+        "QHeaderView::section{background:rgba(96,205,255,0.14);color:#9FD8FF;border:none;padding:6px 8px;font-weight:700;}"
+        "QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.18);border-radius:7px;padding:6px 13px;font-size:12px;font-weight:600;}"
+        "QPushButton:hover{background:rgba(96,205,255,0.24);}"
+        "QPushButton:disabled{opacity:0.45;}"
+    );
+    auto* vl = new QVBoxLayout(&dlg);
+    vl->setContentsMargins(16, 14, 16, 14);
+    vl->setSpacing(10);
+
+    auto* warnBanner = new QLabel(
+        "⚠ Все изменения в системе вы выполняете на свой страх и риск. Создавайте точку восстановления перед "
+        "изменением служб, реестра, переносом папок или удалением системных компонентов.",
+        &dlg);
+    warnBanner->setWordWrap(true);
+    warnBanner->setStyleSheet("background:rgba(252,225,0,0.10);border:1px solid rgba(252,225,0,0.34);border-radius:8px;padding:8px 12px;color:#FFE082;font-size:12px;");
+    vl->addWidget(warnBanner);
+
+    auto* createRow = new QHBoxLayout();
+    auto* descEdit = new QLineEdit(QString("StereoTweaker — %1").arg(QDateTime::currentDateTime().toString("dd.MM.yyyy HH:mm")), &dlg);
+    descEdit->setPlaceholderText("Название новой точки восстановления...");
+    auto* createBtn = new QPushButton("➕ Создать точку восстановления", &dlg);
+    createBtn->setCursor(Qt::PointingHandCursor);
+    createBtn->setStyleSheet("QPushButton{background:#6CCB5F;color:#002107;border:none;font-weight:700;}QPushButton:hover{background:#82DB76;}");
+    createRow->addWidget(descEdit, 1);
+    createRow->addWidget(createBtn);
+    vl->addLayout(createRow);
+
+    auto* tbl = new QTableWidget(&dlg);
+    tbl->setColumnCount(4);
+    tbl->setHorizontalHeaderLabels({"№", "Дата создания", "Описание точки восстановления", "Тип"});
+    tbl->horizontalHeader()->setStretchLastSection(true);
+    tbl->setColumnWidth(0, 56);
+    tbl->setColumnWidth(1, 145);
+    tbl->setColumnWidth(2, 410);
+    tbl->setSelectionBehavior(QAbstractItemView::SelectRows);
+    tbl->setSelectionMode(QAbstractItemView::SingleSelection);
+    tbl->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    tbl->verticalHeader()->setVisible(false);
+    vl->addWidget(tbl, 1);
+
+    auto* statusLbl = new QLabel("Загрузка списка точек восстановления Windows…", &dlg);
+    statusLbl->setWordWrap(true);
+    statusLbl->setStyleSheet("color:#60CDFF;font-size:12px;");
+    vl->addWidget(statusLbl);
+
+    auto* actionsRow = new QHBoxLayout();
+    auto* refreshBtn = new QPushButton("↻ Обновить список", &dlg);
+    auto* restoreBtn = new QPushButton("↩ Восстановить систему", &dlg);
+    restoreBtn->setCursor(Qt::PointingHandCursor);
+    restoreBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.22);color:#FF99A4;border:1px solid rgba(255,110,125,0.48);font-weight:700;}QPushButton:hover{background:rgba(255,110,125,0.36);color:#FFFFFF;}");
+    auto* wizardBtn = new QPushButton("🪟 Мастер Windows (rstrui)", &dlg);
+    wizardBtn->setCursor(Qt::PointingHandCursor);
+    auto* closeBtn = new QPushButton("Закрыть", &dlg);
+    actionsRow->addWidget(refreshBtn);
+    actionsRow->addWidget(restoreBtn);
+    actionsRow->addWidget(wizardBtn);
+    actionsRow->addStretch();
+    actionsRow->addWidget(closeBtn);
+    vl->addLayout(actionsRow);
+
+    auto alive = std::make_shared<bool>(true);
+    QObject::connect(&dlg, &QObject::destroyed, [alive]() { *alive = false; });
+
+    auto reloadPoints = [tbl, statusLbl, refreshBtn, alive]() {
+        refreshBtn->setEnabled(false);
+        statusLbl->setStyleSheet("color:#60CDFF;font-size:12px;");
+        statusLbl->setText("⏳ Чтение точек восстановления Windows…");
+        std::thread([tbl, statusLbl, refreshBtn, alive]() {
+            QString err;
+            auto pts = SystemRestoreManager::listRestorePoints(&err);
+            QMetaObject::invokeMethod(qApp, [tbl, statusLbl, refreshBtn, alive, pts, err]() {
+                if (!*alive) return;
+                refreshBtn->setEnabled(true);
+                tbl->setRowCount(pts.size());
+                for (int i = 0; i < pts.size(); ++i) {
+                    auto* numIt = new QTableWidgetItem(QString::number(pts[i].sequenceNumber));
+                    numIt->setData(Qt::UserRole, pts[i].sequenceNumber);
+                    tbl->setItem(i, 0, numIt);
+                    tbl->setItem(i, 1, new QTableWidgetItem(pts[i].creationTime));
+                    tbl->setItem(i, 2, new QTableWidgetItem(pts[i].description));
+                    tbl->setItem(i, 3, new QTableWidgetItem(pts[i].restoreType));
+                }
+                if (!err.isEmpty()) {
+                    statusLbl->setStyleSheet("color:#FF99A4;font-size:12px;");
+                    statusLbl->setText(err);
+                } else if (pts.isEmpty()) {
+                    statusLbl->setStyleSheet("color:#FFE082;font-size:12px;");
+                    statusLbl->setText("Точек восстановления пока нет. Нажмите «➕ Создать точку восстановления», чтобы создать первую точку.");
+                } else {
+                    statusLbl->setStyleSheet("color:#6CCB5F;font-size:12px;");
+                    statusLbl->setText(QString("Найдено точек восстановления: %1. Выберите нужную строку и нажмите «↩ Восстановить систему».").arg(pts.size()));
+                }
+            }, Qt::QueuedConnection);
+        }).detach();
+    };
+
+    connect(refreshBtn, &QPushButton::clicked, &dlg, reloadPoints);
+    connect(createBtn, &QPushButton::clicked, &dlg, [this, descEdit, createBtn, statusLbl, reloadPoints, alive]() {
+        const QString desc = descEdit->text().trimmed();
+        createBtn->setEnabled(false);
+        statusLbl->setStyleSheet("color:#60CDFF;font-size:12px;");
+        statusLbl->setText("⏳ Создание точки восстановления Windows… Это может занять 10–30 секунд.");
+        std::thread([this, desc, createBtn, statusLbl, reloadPoints, alive]() {
+            QString err;
+            bool ok = SystemRestoreManager::createRestorePoint(desc, &err);
+            QMetaObject::invokeMethod(qApp, [this, ok, err, createBtn, statusLbl, reloadPoints, alive]() {
+                if (!*alive) return;
+                createBtn->setEnabled(true);
+                if (ok) {
+                    m_sessionRestoreCreated = true;
+                    statusLbl->setStyleSheet("color:#6CCB5F;font-size:12px;font-weight:600;");
+                    statusLbl->setText("✓ Точка восстановления успешно создана!");
+                    reloadPoints();
+                } else {
+                    statusLbl->setStyleSheet("color:#FF99A4;font-size:12px;");
+                    statusLbl->setText("Ошибка создания точки: " + err);
+                }
+            }, Qt::QueuedConnection);
+        }).detach();
+    });
+
+    connect(restoreBtn, &QPushButton::clicked, &dlg, [&dlg, tbl, statusLbl]() {
+        const int r = tbl->currentRow();
+        if (r < 0 || !tbl->item(r, 0)) {
+            QMessageBox::information(&dlg, "Восстановление системы", "Выберите точку восстановления в таблице выше.");
+            return;
+        }
+        const int seq = tbl->item(r, 0)->data(Qt::UserRole).toInt();
+        const QString desc = tbl->item(r, 2) ? tbl->item(r, 2)->text() : QString();
+        const QString dt = tbl->item(r, 1) ? tbl->item(r, 1)->text() : QString();
+        if (QMessageBox::warning(&dlg, "Подтверждение отката системы",
+                QString("Восстановить Windows к точке #%1?\n\nОписание: %2\nДата: %3\n\n"
+                        "Компьютер автоматически перезагрузится для выполнения отката. Сохраните все открытые документы перед продолжением!")
+                    .arg(seq).arg(desc, dt),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            return;
+        }
+        QString err;
+        if (!SystemRestoreManager::restoreToPoint(seq, &err)) {
+            statusLbl->setStyleSheet("color:#FF99A4;font-size:12px;");
+            statusLbl->setText("Ошибка запуска отката: " + err);
+            QMessageBox::warning(&dlg, "Восстановление системы", err + "\n\nВы можете воспользоваться кнопкой «Мастер Windows (rstrui)».");
+        } else {
+            statusLbl->setStyleSheet("color:#6CCB5F;font-size:12px;font-weight:600;");
+            statusLbl->setText("Восстановление системы запущено — Windows выполнит перезагрузку.");
+        }
+    });
+
+    connect(wizardBtn, &QPushButton::clicked, &dlg, []() { SystemRestoreManager::openWindowsRestoreWizard(); });
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+
+    reloadPoints();
+    dlg.exec();
 }
