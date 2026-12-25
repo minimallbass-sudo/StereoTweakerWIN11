@@ -669,6 +669,13 @@ namespace {
             else if (position.compare("Bottom", Qt::CaseInsensitive) == 0 || isDesktopSys) sortGroup = 3;
 
             const bool isRunAs = (keyName.compare("runas", Qt::CaseInsensitive) == 0);
+            const bool isCoreFolderVerb = (hiveName == "HKLM" &&
+                shellKeyPath.contains("\\Folder\\shell", Qt::CaseInsensitive) &&
+                (keyName.compare("open", Qt::CaseInsensitive) == 0 ||
+                 keyName.compare("explore", Qt::CaseInsensitive) == 0 ||
+                 keyName.compare("opennewprocess", Qt::CaseInsensitive) == 0 ||
+                 keyName.compare("opennewtab", Qt::CaseInsensitive) == 0 ||
+                 keyName.compare("opennewwindow", Qt::CaseInsensitive) == 0));
 
             ScannedMenuEntry entry;
             entry.title = title;
@@ -681,7 +688,7 @@ namespace {
             entry.hiveName = hiveName;
             entry.regKeyPath = fullItemPath;
             entry.scopeLabel = scopeLabel;
-            entry.category = isDesktopSys ? MenuEntryCategory::SystemBuiltin : MenuEntryCategory::CustomOrShell;
+            entry.category = (isDesktopSys || isCoreFolderVerb) ? MenuEntryCategory::SystemBuiltin : MenuEntryCategory::CustomOrShell;
             entry.sortGroup = sortGroup;
             entry.separatorBefore = sepBefore;
             entry.separatorAfter = sepAfter;
@@ -695,11 +702,11 @@ namespace {
             entry.isClassicOnly = !isDesktopSys;
             entry.isModernVisible = isDesktopSys ? (!legacyDisabled && !progOnly) : false;
             entry.isClassicVisible = !legacyDisabled && !hiddenByVel;
-            entry.canToggle = !isRunAs;
-            entry.canEdit = !isRunAs;
-            entry.canReorder = !isRunAs;
-            entry.canRenameKey = (hiveName == "HKCU" && !isRunAs && !isDesktopSys);
-            entry.canDeletePermanently = !isRunAs && !isDesktopSys;
+            entry.canToggle = !isRunAs && !isCoreFolderVerb;
+            entry.canEdit = !isRunAs && !isCoreFolderVerb;
+            entry.canReorder = !isRunAs && !isCoreFolderVerb;
+            entry.canRenameKey = (hiveName == "HKCU" && !isRunAs && !isDesktopSys && !isCoreFolderVerb);
+            entry.canDeletePermanently = !isRunAs && !isDesktopSys && !isCoreFolderVerb;
             entry.appName = detectAppName(title, cmd + " " + rawTitle, QString(), keyName);
             entry.menuLayerNote = isDesktopSys
                 ? "Системный пункт рабочего стола Windows 11 (отображается и в новом, и в классическом меню)."
@@ -884,6 +891,8 @@ QVector<ScannedMenuEntry> ContextMenuEditor::scanEntriesForTarget(ContextTarget 
     if (target == ContextTarget::DesktopBackground) {
         scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\DesktopBackground\\Shell", "Рабочий стол", entries);
         scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\DesktopBackground\\Shell", "Рабочий стол", entries);
+        scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\DesktopBackground\\shellex\\ContextMenuHandlers", "Обработчик стола", entries);
+        scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\DesktopBackground\\shellex\\ContextMenuHandlers", "Обработчик стола", entries);
         scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\Directory\\Background\\shell", "Фон / Стол", entries);
         scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\Directory\\Background\\shell", "Фон / Стол", entries);
         scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\Directory\\Background\\shellex\\ContextMenuHandlers", "Обработчик фона", entries);
@@ -894,10 +903,19 @@ QVector<ScannedMenuEntry> ContextMenuEditor::scanEntriesForTarget(ContextTarget 
         scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\Directory\\Background\\shellex\\ContextMenuHandlers", "Обработчик фона", entries);
         scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\Directory\\Background\\shellex\\ContextMenuHandlers", "Обработчик фона", entries);
     } else if (target == ContextTarget::Folders) {
-        scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\Directory\\shell", "Папки", entries);
-        scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\Directory\\shell", "Папки", entries);
+        // Windows объединяет Directory, Folder и AllFilesystemObjects для всех папок!
+        scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\Directory\\shell", "Папки (Directory)", entries);
+        scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\Directory\\shell", "Папки (Directory)", entries);
+        scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\Folder\\shell", "Папки (Folder)", entries);
+        scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\Folder\\shell", "Папки (Folder)", entries);
+        scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\AllFilesystemObjects\\shell", "Файлы и папки", entries);
+        scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\AllFilesystemObjects\\shell", "Файлы и папки", entries);
         scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\Directory\\shellex\\ContextMenuHandlers", "Обработчик папок", entries);
         scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\Directory\\shellex\\ContextMenuHandlers", "Обработчик папок", entries);
+        scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\Folder\\shellex\\ContextMenuHandlers", "Обработчик Folder", entries);
+        scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\Folder\\shellex\\ContextMenuHandlers", "Обработчик Folder", entries);
+        scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\AllFilesystemObjects\\shellex\\ContextMenuHandlers", "Обработчик ФС", entries);
+        scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\AllFilesystemObjects\\shellex\\ContextMenuHandlers", "Обработчик ФС", entries);
     } else if (target == ContextTarget::FileExtension) {
         QString ext = normalizeExt(extOrFile);
         if (!ext.isEmpty()) {
@@ -918,13 +936,21 @@ QVector<ScannedMenuEntry> ContextMenuEditor::scanEntriesForTarget(ContextTarget 
         }
         scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\*\\shell", "Все файлы", entries);
         scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\*\\shell", "Все файлы", entries);
+        scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\AllFilesystemObjects\\shell", "Файлы и папки", entries);
+        scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\AllFilesystemObjects\\shell", "Файлы и папки", entries);
         scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\*\\shellex\\ContextMenuHandlers", "Все файлы", entries);
         scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\*\\shellex\\ContextMenuHandlers", "Все файлы", entries);
+        scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\AllFilesystemObjects\\shellex\\ContextMenuHandlers", "Обработчик ФС", entries);
+        scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\AllFilesystemObjects\\shellex\\ContextMenuHandlers", "Обработчик ФС", entries);
     } else {
         scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\*\\shell", "Все файлы", entries);
         scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\*\\shell", "Все файлы", entries);
+        scanShellBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\AllFilesystemObjects\\shell", "Файлы и папки", entries);
+        scanShellBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\AllFilesystemObjects\\shell", "Файлы и папки", entries);
         scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\*\\shellex\\ContextMenuHandlers", "Все файлы", entries);
         scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\*\\shellex\\ContextMenuHandlers", "Все файлы", entries);
+        scanHandlersBranch(HKEY_CURRENT_USER, "HKCU", "Software\\Classes\\AllFilesystemObjects\\shellex\\ContextMenuHandlers", "Обработчик ФС", entries);
+        scanHandlersBranch(HKEY_LOCAL_MACHINE, "HKLM", "Software\\Classes\\AllFilesystemObjects\\shellex\\ContextMenuHandlers", "Обработчик ФС", entries);
     }
 
     // Фильтруем строго по выбранному слою меню!
