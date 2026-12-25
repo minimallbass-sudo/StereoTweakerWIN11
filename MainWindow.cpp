@@ -551,7 +551,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.14", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.15", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -4182,9 +4182,11 @@ void MainWindow::runPcBoostAsync() {
         }
 
         // 1. Реальная очистка всех отмеченных категорий (Корзина, TEMP, кэши, логи и т.д.)
+        int lockedFiles = 0;
+        qint64 lockedBytes = 0;
         qint64 diskFreed = SystemCleaner::runCleanup(snapshot, flags, [&](int pct, const QString& st) {
             reportProgress(qBound(5, (pct * 55) / 100, 60), st);
-        });
+        }, &lockedFiles, &lockedBytes);
 
         // 2. Глубокая очистка ОЗУ (Working Sets + Standby/Modified List) + DNS
         MemoryStatusSnapshot ramBefore = SystemCleaner::getMemorySnapshot();
@@ -4196,13 +4198,17 @@ void MainWindow::runPcBoostAsync() {
         MemoryStatusSnapshot ramAfter = SystemCleaner::getMemorySnapshot();
         double freedRamGb = qMax(0.0, ramAfter.freeGb - ramBefore.freeGb);
 
-        const QString report = QString("Глубокая очистка завершена! Диск: -%1  •  ОЗУ: %2% → %3% (освобождено %4 ГБ, процессов: %5%6)")
+        QString report = QString("Глубокая очистка завершена! Диск: -%1  •  ОЗУ: %2% → %3% (освобождено %4 ГБ, процессов: %5%6)")
             .arg(SystemCleaner::formatBytes(diskFreed))
             .arg(ramBefore.usagePercent)
             .arg(ramAfter.usagePercent)
             .arg(freedRamGb, 0, 'f', 2)
             .arg(trimmedCount)
             .arg(ntOk > 0 ? QString(", Standby: %1/4").arg(ntOk) : QString());
+        if (lockedFiles > 0) {
+            report += QString("  •  Занято программами: %1 ф. (%2 — удалятся при перезагрузке)")
+                          .arg(lockedFiles).arg(SystemCleaner::formatBytes(lockedBytes));
+        }
 
         QMetaObject::invokeMethod(this, [this, report]() {
             m_cleanerBusy = false;

@@ -43,7 +43,9 @@ public:
     static QVector<CleanupCategory> scanCleanupCategories(ProgressFn onProgress = nullptr);
     static qint64 runCleanup(const QVector<CleanupCategory>& categories,
                              const QVector<bool>& checkedFlags,
-                             ProgressFn onProgress = nullptr);
+                             ProgressFn onProgress = nullptr,
+                             int* lockedFilesOut = nullptr,
+                             qint64* lockedBytesOut = nullptr);
     static QString runPcBoost(qint64* tempFreedOut = nullptr,
                               int* trimmedProcessesOut = nullptr,
                               ProgressFn onProgress = nullptr);

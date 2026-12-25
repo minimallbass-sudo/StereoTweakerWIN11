@@ -1,5 +1,6 @@
 #include "SystemCleaner.h"
 #include <windows.h>
+#include <winsvc.h>
 #include <objbase.h>
 #include <psapi.h>
 #include <shellapi.h>
@@ -11,6 +12,7 @@
 #include <QPainterPath>
 #include <QLinearGradient>
 #include <QtMath>
+#include <algorithm>
 
 namespace {
     // NtSetSystemInformation для глубокой очистки ОЗУ (Standby List / Modified List / Working Sets)
@@ -71,12 +73,66 @@ namespace {
         }
     };
 
-    qint64 cleanDirContents(const QString& dirPath, const QStringList& nameFilters = QStringList()) {
+    struct ScopedServiceStop {
+        QString svcName;
+        bool wasRunning = false;
+
+        explicit ScopedServiceStop(const QString& name) : svcName(name) {
+            SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+            if (!scm) return;
+            SC_HANDLE svc = OpenServiceW(scm, name.toStdWString().c_str(), SERVICE_QUERY_STATUS | SERVICE_STOP);
+            if (svc) {
+                SERVICE_STATUS_PROCESS ssp{};
+                DWORD needed = 0;
+                if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) &&
+                    ssp.dwCurrentState == SERVICE_RUNNING) {
+                    wasRunning = true;
+                    SERVICE_STATUS st{};
+                    if (ControlService(svc, SERVICE_CONTROL_STOP, &st)) {
+                        for (int t = 0; t < 25; ++t) {
+                            Sleep(150);
+                            if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) &&
+                                ssp.dwCurrentState == SERVICE_STOPPED) break;
+                        }
+                    }
+                }
+                CloseServiceHandle(svc);
+            }
+            CloseServiceHandle(scm);
+        }
+
+        ~ScopedServiceStop() {
+            if (!wasRunning) return;
+            SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+            if (!scm) return;
+            SC_HANDLE svc = OpenServiceW(scm, svcName.toStdWString().c_str(), SERVICE_START);
+            if (svc) {
+                StartServiceW(svc, 0, nullptr);
+                CloseServiceHandle(svc);
+            }
+            CloseServiceHandle(scm);
+        }
+    };
+
+    std::wstring toLongWinPath(const QString& path) {
+        QString nat = QDir::toNativeSeparators(path);
+        if (nat.startsWith("\\\\?\\") || nat.startsWith("\\\\")) return nat.toStdWString();
+        return (QString("\\\\?\\") + nat).toStdWString();
+    }
+
+    qint64 cleanDirContents(const QString& dirPath,
+                            const QStringList& nameFilters = QStringList(),
+                            int* lockedFilesOut = nullptr,
+                            qint64* lockedBytesOut = nullptr,
+                            bool scheduleRebootOnLock = true) {
         if (dirPath.isEmpty()) return 0;
         QDir dir(dirPath);
         if (!dir.exists()) return 0;
 
         qint64 freed = 0;
+        QStringList allDirs;
+
+        // 1. Удаляем все файлы (с поддержкой длинных путей >260 и снятием атрибутов ReadOnly/Hidden/System)
         QDirIterator it(dirPath,
                         nameFilters.isEmpty() ? QStringList{"*"} : nameFilters,
                         QDir::Files | QDir::Hidden | QDir::System | QDir::NoSymLinks,
@@ -84,22 +140,40 @@ namespace {
         while (it.hasNext()) {
             it.next();
             QFileInfo fi = it.fileInfo();
-            const QString nativePath = QDir::toNativeSeparators(fi.absoluteFilePath());
-            qint64 sz = fi.size();
-            const std::wstring wpath = nativePath.toStdWString();
+            const QString absPath = fi.absoluteFilePath();
+            const qint64 sz = fi.size();
+            const std::wstring wpath = toLongWinPath(absPath);
             DWORD attrs = GetFileAttributesW(wpath.c_str());
             if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) {
                 SetFileAttributesW(wpath.c_str(), FILE_ATTRIBUTE_NORMAL);
             }
-            if (DeleteFileW(wpath.c_str()) || QFile::remove(fi.absoluteFilePath())) {
+            if (DeleteFileW(wpath.c_str()) || QFile::remove(absPath)) {
                 freed += sz;
+            } else {
+                // Файл занят запущенным процессом — планируем удаление при следующей перезагрузке Windows
+                if (scheduleRebootOnLock) {
+                    const std::wstring stdPath = QDir::toNativeSeparators(absPath).toStdWString();
+                    MoveFileExW(stdPath.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                }
+                if (lockedFilesOut) (*lockedFilesOut)++;
+                if (lockedBytesOut) (*lockedBytesOut) += sz;
             }
         }
 
+        // 2. Удаляем опустевшие подпапки снизу вверх (от самых глубоких к верхним)
         if (nameFilters.isEmpty()) {
-            QFileInfoList subDirs = dir.entryInfoList(QDir::Dirs | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
-            for (const QFileInfo& sub : subDirs) {
-                QDir(sub.absoluteFilePath()).removeRecursively();
+            QDirIterator dit(dirPath, QDir::Dirs | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot | QDir::NoSymLinks,
+                             QDirIterator::Subdirectories);
+            while (dit.hasNext()) {
+                allDirs.append(dit.next());
+            }
+            std::sort(allDirs.begin(), allDirs.end(), [](const QString& a, const QString& b) {
+                return a.size() > b.size();
+            });
+            for (const QString& sub : allDirs) {
+                const std::wstring wsub = toLongWinPath(sub);
+                SetFileAttributesW(wsub.c_str(), FILE_ATTRIBUTE_NORMAL);
+                RemoveDirectoryW(wsub.c_str());
             }
         }
         return freed;
@@ -121,6 +195,8 @@ namespace {
     QVector<CleanupCategory> buildCategoriesList() {
         QVector<CleanupCategory> cats;
         const QString localApp = qEnvironmentVariable("LOCALAPPDATA");
+        const QString userProf = qEnvironmentVariable("USERPROFILE");
+        const QString localLow = userProf + "/AppData/LocalLow";
         const QString winDir = qEnvironmentVariable("SystemRoot", "C:\\Windows");
 
         cats.append({
@@ -151,7 +227,12 @@ namespace {
         cats.append({
             "nvidia_shaders", "Кэш шейдеров NVIDIA (DXCache / GLCache)",
             "Старые кэшированные шейдеры драйвера NVIDIA — освобождает сотни МБ / ГБ",
-            localApp + "/NVIDIA/DXCache", {localApp + "/NVIDIA/GLCache"}, {}, 0, false
+            localApp + "/NVIDIA/DXCache",
+            {
+                localApp + "/NVIDIA/GLCache",
+                localLow + "/NVIDIA/PerDriverVersion/DXCache",
+                localLow + "/NVIDIA/PerDriverVersion/GLCache"
+            }, {}, 0, false
         });
         cats.append({
             "amd_shaders", "Кэш шейдеров AMD (DxCache / GLCache)",
@@ -174,8 +255,13 @@ namespace {
             "Только временный кэш страниц (пароли, история и вкладки НЕ затрагиваются)",
             localApp + "/Google/Chrome/User Data/Default/Cache/Cache_Data",
             {
+                localApp + "/Google/Chrome/User Data/Default/Code Cache",
+                localApp + "/Google/Chrome/User Data/Default/GPUCache",
                 localApp + "/Microsoft/Edge/User Data/Default/Cache/Cache_Data",
-                localApp + "/Yandex/YandexBrowser/User Data/Default/Cache/Cache_Data"
+                localApp + "/Microsoft/Edge/User Data/Default/Code Cache",
+                localApp + "/Microsoft/Edge/User Data/Default/GPUCache",
+                localApp + "/Yandex/YandexBrowser/User Data/Default/Cache/Cache_Data",
+                localApp + "/Yandex/YandexBrowser/User Data/Default/Code Cache"
             }, {}, 0, false
         });
         cats.append({
@@ -507,9 +593,16 @@ QVector<CleanupCategory> SystemCleaner::scanCleanupCategories(ProgressFn onProgr
 
 qint64 SystemCleaner::runCleanup(const QVector<CleanupCategory>& categories,
                                  const QVector<bool>& checkedFlags,
-                                 ProgressFn onProgress) {
+                                 ProgressFn onProgress,
+                                 int* lockedFilesOut,
+                                 qint64* lockedBytesOut) {
     ScopedComInit com;
+    enablePrivilege(L"SeBackupPrivilege");
+    enablePrivilege(L"SeRestorePrivilege");
+
     qint64 totalFreed = 0;
+    int totalLockedFiles = 0;
+    qint64 totalLockedBytes = 0;
     int selectedTotal = 0;
     for (int i = 0; i < categories.size() && i < checkedFlags.size(); ++i) {
         if (checkedFlags[i]) selectedTotal++;
@@ -532,15 +625,36 @@ qint64 SystemCleaner::runCleanup(const QVector<CleanupCategory>& categories,
             }
         } else if (c.id == "dns_cache") {
             flushDnsCache();
+        } else if (c.id == "wu_cache") {
+            // Временно останавливаем Windows Update и BITS, чтобы освободить блокировку SoftwareDistribution\Download
+            ScopedServiceStop stopWu("wuauserv");
+            ScopedServiceStop stopBits("bits");
+            totalFreed += cleanDirContents(c.folderPath, c.nameFilters, &totalLockedFiles, &totalLockedBytes, true);
+        } else if (c.id == "delivery_opt") {
+            ScopedServiceStop stopDo("DoSvc");
+            totalFreed += cleanDirContents(c.folderPath, c.nameFilters, &totalLockedFiles, &totalLockedBytes, true);
+        } else if (c.id == "cbs_logs") {
+            ScopedServiceStop stopTi("TrustedInstaller");
+            totalFreed += cleanDirContents(c.folderPath, c.nameFilters, &totalLockedFiles, &totalLockedBytes, true);
         } else {
-            totalFreed += cleanDirContents(c.folderPath, c.nameFilters);
+            totalFreed += cleanDirContents(c.folderPath, c.nameFilters, &totalLockedFiles, &totalLockedBytes, true);
             for (const QString& extra : c.extraFolders) {
-                totalFreed += cleanDirContents(extra, c.nameFilters);
+                totalFreed += cleanDirContents(extra, c.nameFilters, &totalLockedFiles, &totalLockedBytes, true);
             }
         }
     }
 
-    if (onProgress) onProgress(100, QString("Очистка завершена: освобождено %1").arg(formatBytes(totalFreed)));
+    if (lockedFilesOut) *lockedFilesOut = totalLockedFiles;
+    if (lockedBytesOut) *lockedBytesOut = totalLockedBytes;
+
+    if (onProgress) {
+        QString msg = QString("Очистка завершена: освобождено %1").arg(formatBytes(totalFreed));
+        if (totalLockedFiles > 0) {
+            msg += QString(" (занято программами: %1 ф. / %2 — запланированы к удалению при перезагрузке)")
+                       .arg(totalLockedFiles).arg(formatBytes(totalLockedBytes));
+        }
+        onProgress(100, msg);
+    }
     return totalFreed;
 }
 
