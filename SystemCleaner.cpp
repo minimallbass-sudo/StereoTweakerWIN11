@@ -1,10 +1,16 @@
 #include "SystemCleaner.h"
 #include <windows.h>
+#include <objbase.h>
 #include <psapi.h>
 #include <shellapi.h>
 #include <QDir>
 #include <QFileInfo>
 #include <QDirIterator>
+#include <QPixmap>
+#include <QPainter>
+#include <QPainterPath>
+#include <QLinearGradient>
+#include <QtMath>
 
 namespace {
     // NtSetSystemInformation для глубокой очистки ОЗУ (Standby List / Modified List / Working Sets)
@@ -54,6 +60,17 @@ namespace {
         return total;
     }
 
+    struct ScopedComInit {
+        bool initialized = false;
+        ScopedComInit() {
+            HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            initialized = (hr == S_OK || hr == S_FALSE);
+        }
+        ~ScopedComInit() {
+            if (initialized) CoUninitialize();
+        }
+    };
+
     qint64 cleanDirContents(const QString& dirPath, const QStringList& nameFilters = QStringList()) {
         if (dirPath.isEmpty()) return 0;
         QDir dir(dirPath);
@@ -67,14 +84,20 @@ namespace {
         while (it.hasNext()) {
             it.next();
             QFileInfo fi = it.fileInfo();
+            const QString nativePath = QDir::toNativeSeparators(fi.absoluteFilePath());
             qint64 sz = fi.size();
-            if (QFile::remove(fi.absoluteFilePath())) {
+            const std::wstring wpath = nativePath.toStdWString();
+            DWORD attrs = GetFileAttributesW(wpath.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) {
+                SetFileAttributesW(wpath.c_str(), FILE_ATTRIBUTE_NORMAL);
+            }
+            if (DeleteFileW(wpath.c_str()) || QFile::remove(fi.absoluteFilePath())) {
                 freed += sz;
             }
         }
 
         if (nameFilters.isEmpty()) {
-            QFileInfoList subDirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+            QFileInfoList subDirs = dir.entryInfoList(QDir::Dirs | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
             for (const QFileInfo& sub : subDirs) {
                 QDir(sub.absoluteFilePath()).removeRecursively();
             }
@@ -84,12 +107,7 @@ namespace {
 
     qint64 calculateCategoryBytes(const CleanupCategory& c) {
         if (c.id == "recycle_bin") {
-            SHQUERYRBINFO rbInfo{};
-            rbInfo.cbSize = sizeof(rbInfo);
-            if (SUCCEEDED(SHQueryRecycleBinW(nullptr, &rbInfo))) {
-                return static_cast<qint64>(rbInfo.i64Size);
-            }
-            return 0;
+            return SystemCleaner::getRecycleBinInfo().bytes;
         }
         if (c.id == "dns_cache") return 0;
 
@@ -105,6 +123,11 @@ namespace {
         const QString localApp = qEnvironmentVariable("LOCALAPPDATA");
         const QString winDir = qEnvironmentVariable("SystemRoot", "C:\\Windows");
 
+        cats.append({
+            "recycle_bin", "🗑 Корзина Windows",
+            "Полная очистка удалённых файлов из Корзины на всех дисках",
+            "RECYCLE_BIN", {}, {}, 0, true
+        });
         cats.append({
             "user_temp", "Временные файлы пользователя (%TEMP%)",
             "Остаточные файлы установщиков, архиваторов и рабочих программ",
@@ -177,11 +200,6 @@ namespace {
             winDir + "/Prefetch", {}, {"*.pf"}, 0, false
         });
         cats.append({
-            "recycle_bin", "Корзина Windows",
-            "Полная очистка удалённых файлов из Корзины на всех дисках",
-            "RECYCLE_BIN", {}, {}, 0, false
-        });
-        cats.append({
             "dns_cache", "Кэш DNS Windows",
             "Сбрасывает устаревшие записи DNS (ускоряет обновление сайтов и исправляет сбои сети)",
             "DNS_CACHE", {}, {}, 0, true
@@ -206,11 +224,198 @@ MemoryStatusSnapshot SystemCleaner::getMemorySnapshot() {
 
 QString SystemCleaner::formatBytes(qint64 bytes) {
     if (bytes <= 0) return "0 МБ";
+    if (bytes < 1024LL * 1024LL) {
+        double kb = static_cast<double>(bytes) / 1024.0;
+        return QString("%1 КБ").arg(kb, 0, 'f', kb < 10.0 ? 1 : 0);
+    }
     double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
     if (mb < 1024.0) {
         return QString("%1 МБ").arg(mb, 0, 'f', 1);
     }
     return QString("%1 ГБ").arg(mb / 1024.0, 0, 'f', 2);
+}
+
+RecycleBinInfo SystemCleaner::getRecycleBinInfo() {
+    ScopedComInit com;
+    RecycleBinInfo total;
+    wchar_t buf[512] = {};
+    DWORD len = GetLogicalDriveStringsW(511, buf);
+    bool anyQueried = false;
+    if (len > 0 && len < 512) {
+        for (const wchar_t* p = buf; *p; p += wcslen(p) + 1) {
+            UINT dtype = GetDriveTypeW(p);
+            if (dtype != DRIVE_FIXED && dtype != DRIVE_REMOVABLE) continue;
+            SHQUERYRBINFO rb{};
+            rb.cbSize = sizeof(rb);
+            if (SUCCEEDED(SHQueryRecycleBinW(p, &rb))) {
+                total.bytes += static_cast<qint64>(rb.i64Size);
+                total.itemCount += static_cast<qint64>(rb.i64NumItems);
+                anyQueried = true;
+            }
+        }
+    }
+    if (!anyQueried) {
+        SHQUERYRBINFO rb{};
+        rb.cbSize = sizeof(rb);
+        if (SUCCEEDED(SHQueryRecycleBinW(nullptr, &rb))) {
+            total.bytes = static_cast<qint64>(rb.i64Size);
+            total.itemCount = static_cast<qint64>(rb.i64NumItems);
+        }
+    }
+    return total;
+}
+
+bool SystemCleaner::emptyRecycleBin(qint64* freedBytesOut) {
+    ScopedComInit com;
+    RecycleBinInfo before = getRecycleBinInfo();
+    const DWORD flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
+
+    bool anyOk = false;
+    // Сначала пробуем глобальную очистку всех корзин
+    HRESULT hrAll = SHEmptyRecycleBinW(nullptr, nullptr, flags);
+    if (hrAll == S_OK || hrAll == E_UNEXPECTED) {
+        anyOk = true;
+    }
+
+    // Дополнительно проходим по каждому локальному диску, если что-то осталось
+    RecycleBinInfo mid = getRecycleBinInfo();
+    if (mid.bytes > 0 || mid.itemCount > 0) {
+        wchar_t buf[512] = {};
+        DWORD len = GetLogicalDriveStringsW(511, buf);
+        if (len > 0 && len < 512) {
+            for (const wchar_t* p = buf; *p; p += wcslen(p) + 1) {
+                UINT dtype = GetDriveTypeW(p);
+                if (dtype != DRIVE_FIXED && dtype != DRIVE_REMOVABLE) continue;
+                SHQUERYRBINFO rb{};
+                rb.cbSize = sizeof(rb);
+                if (SUCCEEDED(SHQueryRecycleBinW(p, &rb)) && (rb.i64Size > 0 || rb.i64NumItems > 0)) {
+                    HRESULT hr = SHEmptyRecycleBinW(nullptr, p, flags);
+                    if (hr == S_OK) anyOk = true;
+                }
+            }
+        }
+    }
+
+    RecycleBinInfo after = getRecycleBinInfo();
+    qint64 freed = qMax<qint64>(0, before.bytes - after.bytes);
+    if (freedBytesOut) *freedBytesOut = freed;
+    return anyOk || (after.bytes == 0 && after.itemCount == 0);
+}
+
+void SystemCleaner::openRecycleBinFolder() {
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", L"shell:RecycleBinFolder", nullptr, SW_SHOWNORMAL);
+}
+
+QIcon SystemCleaner::createRecycleBinTrayIcon(qint64 bytes, qint64 itemCount) {
+    // Суперсэмплированная 128x128 иконка корзины с визуальным уровнем заполнения и цветом
+    const int sz = 128;
+    QPixmap pm(sz, sz);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const bool isEmpty = (bytes <= 0 && itemCount <= 0);
+    // Уровень заполнения 0..1 (шкала: до 50 МБ -> ~28%, 500 МБ -> ~58%, 2 ГБ -> ~82%, 5+ ГБ -> 100%)
+    double fillRatio = 0.0;
+    if (!isEmpty) {
+        if (bytes <= 0) {
+            fillRatio = 0.22; // есть пустые файлы/папки
+        } else {
+            const double mb = double(bytes) / (1024.0 * 1024.0);
+            fillRatio = qBound(0.18, std::log10(mb + 1.5) / 3.7, 1.0);
+        }
+    }
+
+    QColor fillCol("#60CDFF"); // пустая / мало — голубой
+    QColor rimCol("#9FD8FF");
+    if (isEmpty) {
+        fillCol = QColor("#6CCB5F");
+        rimCol = QColor("#A6E89B");
+    } else if (fillRatio >= 0.78) {
+        fillCol = QColor("#FF5F6D"); // переполнена — кораллово-красный
+        rimCol = QColor("#FF99A4");
+    } else if (fillRatio >= 0.48) {
+        fillCol = QColor("#FFB938"); // средне — янтарный
+        rimCol = QColor("#FFE082");
+    } else {
+        fillCol = QColor("#4CC2FF"); // немного — яркий голубой
+        rimCol = QColor("#9FE2FF");
+    }
+
+    // Контур корпуса корзины (трапеция со скруглённым дном)
+    QPainterPath body;
+    body.moveTo(28, 36);
+    body.lineTo(100, 36);
+    body.lineTo(92, 108);
+    body.quadTo(91, 118, 80, 118);
+    body.lineTo(48, 118);
+    body.quadTo(37, 118, 36, 108);
+    body.closeSubpath();
+
+    // Тёмная стеклянная основа корпуса
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(18, 26, 42, 235));
+    p.drawPath(body);
+
+    // Заливка уровня заполнения внутри корпуса
+    if (!isEmpty) {
+        p.save();
+        p.setClipPath(body);
+        const double bodyTop = 38.0;
+        const double bodyBot = 118.0;
+        const double fillH = (bodyBot - bodyTop) * fillRatio;
+        const double yTop = bodyBot - fillH;
+
+        QLinearGradient grad(0, yTop, 0, bodyBot);
+        grad.setColorAt(0.0, fillCol.lighter(115));
+        grad.setColorAt(1.0, fillCol.darker(120));
+        p.setBrush(grad);
+        p.drawRect(QRectF(20, yTop, 88, fillH + 4));
+
+        // Светлая кромка «уровня»
+        p.setPen(QPen(QColor(255, 255, 255, 190), 3.0));
+        p.drawLine(QPointF(24, yTop + 1.5), QPointF(104, yTop + 1.5));
+        p.restore();
+    }
+
+    // Вертикальные рёбра корзины
+    p.setPen(QPen(QColor(255, 255, 255, isEmpty ? 95 : 130), 4.5, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(48, 52, 51, 102);
+    p.drawLine(64, 52, 64, 102);
+    p.drawLine(80, 52, 77, 102);
+
+    // Внешняя обводка корпуса
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(rimCol, 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(body);
+
+    // Крышка и ручка корзины
+    p.setBrush(rimCol);
+    p.setPen(Qt::NoPen);
+    p.drawRoundedRect(QRectF(20, 22, 88, 12), 6, 6);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(rimCol, 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawRoundedRect(QRectF(48, 10, 32, 16), 5, 5);
+
+    // Если пуста — маленькая зелёная галочка внизу справа; если заполнена — яркая точка-индикатор
+    if (isEmpty) {
+        p.setBrush(QColor("#2E8B57"));
+        p.setPen(QPen(QColor("#FFFFFF"), 3.0));
+        p.drawEllipse(QRectF(80, 80, 42, 42));
+        p.setPen(QPen(QColor("#FFFFFF"), 5.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(91, 101, 99, 109);
+        p.drawLine(99, 109, 113, 93);
+    }
+
+    p.end();
+
+    QIcon icon;
+    icon.addPixmap(pm.scaled(16, 16, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    icon.addPixmap(pm.scaled(24, 24, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    icon.addPixmap(pm.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    icon.addPixmap(pm.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    return icon;
 }
 
 bool SystemCleaner::flushDnsCache() {
@@ -278,6 +483,7 @@ int SystemCleaner::purgeStandbyAndWorkingSets(bool deepPurge, int* trimmedProces
 }
 
 QVector<CleanupCategory> SystemCleaner::scanCleanupCategories(ProgressFn onProgress) {
+    ScopedComInit com;
     QVector<CleanupCategory> cats = buildCategoriesList();
     int total = cats.size();
     for (int i = 0; i < total; ++i) {
@@ -285,7 +491,15 @@ QVector<CleanupCategory> SystemCleaner::scanCleanupCategories(ProgressFn onProgr
             int pct = (total > 0) ? ((i * 100) / total) : 100;
             onProgress(pct, QString("Сканирование: %1 (%2/%3)").arg(cats[i].title).arg(i + 1).arg(total));
         }
-        cats[i].bytesSize = calculateCategoryBytes(cats[i]);
+        if (cats[i].id == "recycle_bin") {
+            RecycleBinInfo rb = getRecycleBinInfo();
+            cats[i].bytesSize = rb.bytes;
+            cats[i].description = rb.itemCount > 0
+                ? QString("Удалённые файлы на всех дисках (%1 шт., %2)").arg(rb.itemCount).arg(formatBytes(rb.bytes))
+                : "Корзина сейчас пуста";
+        } else {
+            cats[i].bytesSize = calculateCategoryBytes(cats[i]);
+        }
     }
     if (onProgress) onProgress(100, "Сканирование завершено.");
     return cats;
@@ -294,6 +508,7 @@ QVector<CleanupCategory> SystemCleaner::scanCleanupCategories(ProgressFn onProgr
 qint64 SystemCleaner::runCleanup(const QVector<CleanupCategory>& categories,
                                  const QVector<bool>& checkedFlags,
                                  ProgressFn onProgress) {
+    ScopedComInit com;
     qint64 totalFreed = 0;
     int selectedTotal = 0;
     for (int i = 0; i < categories.size() && i < checkedFlags.size(); ++i) {
@@ -311,9 +526,9 @@ qint64 SystemCleaner::runCleanup(const QVector<CleanupCategory>& categories,
         }
 
         if (c.id == "recycle_bin") {
-            HRESULT hr = SHEmptyRecycleBinW(nullptr, nullptr, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
-            if (hr == S_OK) {
-                totalFreed += c.bytesSize;
+            qint64 rbFreed = 0;
+            if (emptyRecycleBin(&rbFreed)) {
+                totalFreed += rbFreed;
             }
         } else if (c.id == "dns_cache") {
             flushDnsCache();

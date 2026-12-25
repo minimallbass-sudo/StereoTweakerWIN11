@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QStackedWidget>
 #include <QButtonGroup>
+#include <QActionGroup>
 #include "StereoAiWidget.h"
 #include "HermesAgentBridge.h"
 #include "StereoOptimaizerEngine.h"
@@ -542,7 +543,7 @@ void MainWindow::setupUi() {
         : "background-color: rgba(252, 225, 0, 0.14); color: #FCE100; border: 1px solid rgba(252, 225, 0, 0.32); border-radius: 7px; padding: 5px 8px; font-size: 11px; font-weight: 600;");
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.6", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.7", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -846,6 +847,7 @@ void MainWindow::setupUi() {
     m_stack->addWidget(m_stereoTalkWidget);
     m_stack->addWidget(createStereoOptimaizerTab());
     m_stack->addWidget(createAppSettingsTab());
+    setupRecycleBinTray();
     contentCol->addWidget(m_stack, 1);
 
     shellLayout->addLayout(contentCol, 1);
@@ -3223,6 +3225,343 @@ void MainWindow::reloadServicesTable() {
     m_servicesTable->setSortingEnabled(true);
 }
 
+void MainWindow::openRecycleBinPreviewDialog() {
+    QDialog dlg(this);
+    dlg.setWindowTitle("Корзина Windows — предпросмотр и восстановление");
+    dlg.resize(840, 520);
+    dlg.setStyleSheet("QDialog{background:#111722;color:#FFFFFF;}QTableWidget{background:rgba(255,255,255,0.04);color:#EAF4FF;border:1px solid rgba(96,205,255,0.22);border-radius:8px;}QHeaderView::section{background:rgba(96,205,255,0.14);color:#9FD8FF;border:none;padding:6px;font-weight:700;}QPushButton{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.18);border-radius:7px;padding:6px 12px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.24);}");
+    auto* vl = new QVBoxLayout(&dlg);
+    auto* tbl = new QTableWidget(&dlg);
+    tbl->setColumnCount(4);
+    tbl->setHorizontalHeaderLabels({"Имя файла / папки", "Исходный путь", "Размер", "Дата удаления"});
+    tbl->horizontalHeader()->setStretchLastSection(true);
+    tbl->setColumnWidth(0, 220);
+    tbl->setColumnWidth(1, 300);
+    tbl->setColumnWidth(2, 100);
+    tbl->setSelectionBehavior(QAbstractItemView::SelectRows);
+    tbl->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    tbl->verticalHeader()->setVisible(false);
+    vl->addWidget(tbl, 1);
+
+    auto* previewLbl = new QLabel("Выберите элемент для предпросмотра информации.", &dlg);
+    previewLbl->setWordWrap(true);
+    previewLbl->setStyleSheet("background:rgba(255,255,255,0.04);border:1px solid rgba(96,205,255,0.18);border-radius:8px;padding:8px 10px;color:#CFE9FF;font-size:12px;");
+    vl->addWidget(previewLbl);
+
+    auto* row = new QHBoxLayout();
+    auto* refreshBtn = new QPushButton("↻ Обновить", &dlg);
+    auto* openExplorerBtn = new QPushButton("📂 Открыть в Проводнике", &dlg);
+    auto* restoreBtn = new QPushButton("↩ Восстановить", &dlg);
+    restoreBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.20);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:7px;padding:6px 12px;font-weight:700;}");
+    auto* restoreToBtn = new QPushButton("📁 Восстановить в папку…", &dlg);
+    auto* emptyBtn = new QPushButton("🗑 Очистить корзину", &dlg);
+    emptyBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.18);color:#FF99A4;border:1px solid rgba(255,110,125,0.42);border-radius:7px;padding:6px 12px;font-weight:700;}");
+    auto* closeBtn = new QPushButton("Закрыть", &dlg);
+    row->addWidget(refreshBtn);
+    row->addWidget(openExplorerBtn);
+    row->addWidget(restoreBtn);
+    row->addWidget(restoreToBtn);
+    row->addWidget(emptyBtn);
+    row->addStretch();
+    row->addWidget(closeBtn);
+    vl->addLayout(row);
+
+    auto loadBin = [this, tbl, previewLbl]() {
+        tbl->setRowCount(0);
+        const QString ps =
+            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+            "$sh=New-Object -ComObject Shell.Application;"
+            "$rb=$sh.Namespace(0x0A);"
+            "$items=@();foreach($it in $rb.Items()){"
+            "$items += [pscustomobject]@{Name=$it.Name;Orig=$rb.GetDetailsOf($it,1);Date=$rb.GetDetailsOf($it,2);Size=$rb.GetDetailsOf($it,3);Path=$it.Path}"
+            "};$items|ConvertTo-Json -Compress";
+        QProcess p;
+        p.start("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
+        if (!p.waitForFinished(12000)) return;
+        const QByteArray out = p.readAllStandardOutput().trimmed();
+        RecycleBinInfo info = SystemCleaner::getRecycleBinInfo();
+        refreshRecycleBinTray(true);
+        if (out.isEmpty()) {
+            previewLbl->setText(info.itemCount > 0
+                ? QString("В корзине элементов: %1 (%2)").arg(info.itemCount).arg(SystemCleaner::formatBytes(info.bytes))
+                : "Корзина пуста.");
+            return;
+        }
+        QJsonDocument doc = QJsonDocument::fromJson(out);
+        QJsonArray arr;
+        if (doc.isArray()) arr = doc.array();
+        else if (doc.isObject()) arr.append(doc.object());
+        tbl->setRowCount(arr.size());
+        for (int i = 0; i < arr.size(); ++i) {
+            const auto o = arr[i].toObject();
+            auto* nIt = new QTableWidgetItem(o["Name"].toString());
+            nIt->setData(Qt::UserRole, o["Path"].toString());
+            tbl->setItem(i, 0, nIt);
+            tbl->setItem(i, 1, new QTableWidgetItem(o["Orig"].toString()));
+            tbl->setItem(i, 2, new QTableWidgetItem(o["Size"].toString()));
+            tbl->setItem(i, 3, new QTableWidgetItem(o["Date"].toString()));
+        }
+        previewLbl->setText(arr.isEmpty()
+            ? "Корзина пуста."
+            : QString("В корзине элементов: %1  •  Общий размер: %2").arg(arr.size()).arg(SystemCleaner::formatBytes(info.bytes)));
+    };
+    connect(tbl, &QTableWidget::currentCellChanged, &dlg, [tbl, previewLbl](int r, int, int, int) {
+        if (r < 0 || !tbl->item(r, 0)) return;
+        previewLbl->setText(QString("<b>%1</b><br>Исходное место: %2  •  Размер: %3  •  Удалено: %4")
+            .arg(tbl->item(r, 0)->text(), tbl->item(r, 1)->text(), tbl->item(r, 2)->text(), tbl->item(r, 3)->text()));
+    });
+    connect(refreshBtn, &QPushButton::clicked, &dlg, loadBin);
+    connect(openExplorerBtn, &QPushButton::clicked, &dlg, []() { SystemCleaner::openRecycleBinFolder(); });
+    connect(restoreBtn, &QPushButton::clicked, &dlg, [tbl, loadBin]() {
+        const int r = tbl->currentRow();
+        if (r < 0 || !tbl->item(r, 0)) return;
+        QString name = tbl->item(r, 0)->text();
+        QString orig = tbl->item(r, 1)->text();
+        QString srcPath = tbl->item(r, 0)->data(Qt::UserRole).toString();
+        if (orig.isEmpty()) return;
+        QString ps = QString("Move-Item -LiteralPath '%1' -Destination '%2' -Force").arg(srcPath.replace("'", "''"), (orig + "\\" + name).replace("'", "''"));
+        QProcess::execute("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
+        loadBin();
+    });
+    connect(restoreToBtn, &QPushButton::clicked, &dlg, [&dlg, tbl, loadBin]() {
+        const int r = tbl->currentRow();
+        if (r < 0 || !tbl->item(r, 0)) return;
+        QString dstDir = QFileDialog::getExistingDirectory(&dlg, "Выберите папку для восстановления");
+        if (dstDir.isEmpty()) return;
+        QString name = tbl->item(r, 0)->text();
+        QString srcPath = tbl->item(r, 0)->data(Qt::UserRole).toString();
+        QString ps = QString("Move-Item -LiteralPath '%1' -Destination '%2' -Force").arg(srcPath.replace("'", "''"), QDir::toNativeSeparators(dstDir + "/" + name).replace("'", "''"));
+        QProcess::execute("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
+        loadBin();
+    });
+    connect(emptyBtn, &QPushButton::clicked, &dlg, [this, &dlg, loadBin]() {
+        if (QMessageBox::question(&dlg, "Очистить корзину", "Безвозвратно удалить все файлы из корзины?") != QMessageBox::Yes) return;
+        qint64 freed = 0;
+        SystemCleaner::emptyRecycleBin(&freed);
+        loadBin();
+        m_cleanupCats.clear();
+        refreshCleanerAndRam(false);
+    });
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    loadBin();
+    dlg.exec();
+}
+
+void MainWindow::setupRecycleBinTray() {
+    if (!QSystemTrayIcon::isSystemTrayAvailable() || m_recycleBinTray) return;
+
+    QSettings st("StereoTipLab", "StereoTweaker");
+    const bool trayEnabled = st.value("RecycleBin/TrayEnabled", true).toBool();
+    const int savedInterval = st.value("RecycleBin/AutoCleanIntervalMin", 0).toInt();
+
+    m_recycleBinTray = new QSystemTrayIcon(SystemCleaner::createRecycleBinTrayIcon(0, 0), this);
+
+    auto* rbMenu = new QMenu(this);
+    rbMenu->setStyleSheet(
+        "QMenu { background-color: #1B212E; color: #FFFFFF; border: 1px solid rgba(96,205,255,0.40); border-radius: 8px; padding: 4px; }"
+        "QMenu::item { padding: 6px 14px; border-radius: 5px; font-size: 12px; }"
+        "QMenu::item:selected { background-color: rgba(96,205,255,0.24); }"
+        "QMenu::item:disabled { color: #9FD8FF; font-weight: 700; }"
+        "QMenu::separator { height: 1px; background: rgba(255,255,255,0.12); margin: 4px 8px; }"
+    );
+
+    m_rbTrayStatusAct = rbMenu->addAction("🗑 Корзина: проверка…");
+    m_rbTrayStatusAct->setEnabled(false);
+    rbMenu->addSeparator();
+
+    QAction* openBinAct = rbMenu->addAction("📂 Открыть корзину");
+    connect(openBinAct, &QAction::triggered, this, []() { SystemCleaner::openRecycleBinFolder(); });
+
+    QAction* previewBinAct = rbMenu->addAction("👁 Предпросмотр и восстановление…");
+    connect(previewBinAct, &QAction::triggered, this, [this]() {
+        showNormal(); raise(); activateWindow();
+        openRecycleBinPreviewDialog();
+    });
+
+    m_rbTrayEmptyAct = rbMenu->addAction("🧹 Очистить корзину сейчас");
+    connect(m_rbTrayEmptyAct, &QAction::triggered, this, [this]() {
+        qint64 freed = 0;
+        if (SystemCleaner::emptyRecycleBin(&freed)) {
+            refreshRecycleBinTray(true);
+            if (m_recycleBinTray) {
+                m_recycleBinTray->showMessage("Корзина очищена",
+                    freed > 0 ? QString("Освобождено: %1").arg(SystemCleaner::formatBytes(freed)) : "Корзина пуста.",
+                    QSystemTrayIcon::Information, 3200);
+            }
+            if (!m_cleanerBusy && m_stack && m_stack->currentIndex() == 6) {
+                m_cleanupCats.clear();
+                refreshCleanerAndRam(false);
+            }
+        }
+    });
+
+    rbMenu->addSeparator();
+
+    QMenu* timerSub = rbMenu->addMenu("⏱ Таймер автоочистки");
+    timerSub->setStyleSheet(rbMenu->styleSheet());
+    m_rbTimerGroup = new QActionGroup(this);
+    m_rbTimerGroup->setExclusive(true);
+
+    const QVector<QPair<int, QString>> intervals = {
+        {0, "Выключен"},
+        {15, "Каждые 15 минут"},
+        {30, "Каждые 30 минут"},
+        {60, "Каждый час"},
+        {180, "Каждые 3 часа"},
+        {360, "Каждые 6 часов"},
+        {1440, "Раз в день (24 часа)"},
+        {10080, "Раз в неделю (7 дней)"}
+    };
+    for (const auto& iv : intervals) {
+        QAction* act = timerSub->addAction(iv.second);
+        act->setCheckable(true);
+        act->setData(iv.first);
+        if (iv.first == savedInterval) act->setChecked(true);
+        m_rbTimerGroup->addAction(act);
+        connect(act, &QAction::triggered, this, [this, mins = iv.first]() {
+            setRecycleBinAutoCleanInterval(mins);
+        });
+    }
+
+    QAction* refreshAct = rbMenu->addAction("🔄 Обновить состояние");
+    connect(refreshAct, &QAction::triggered, this, [this]() { refreshRecycleBinTray(true); });
+
+    QAction* openCleanerAct = rbMenu->addAction("⚡ Открыть «Очистка и ОЗУ»");
+    connect(openCleanerAct, &QAction::triggered, this, [this]() {
+        showNormal(); raise(); activateWindow();
+        if (m_navButtons.size() > 6) m_navButtons[6]->click();
+    });
+
+    rbMenu->addSeparator();
+    QAction* hideTrayAct = rbMenu->addAction("Скрыть иконку корзины из трея");
+    connect(hideTrayAct, &QAction::triggered, this, [this]() {
+        QSettings s("StereoTipLab", "StereoTweaker");
+        s.setValue("RecycleBin/TrayEnabled", false);
+        s.sync();
+        if (m_recycleBinTray) m_recycleBinTray->hide();
+        if (m_cleanerBinTrayCheck) {
+            m_cleanerBinTrayCheck->blockSignals(true);
+            m_cleanerBinTrayCheck->setChecked(false);
+            m_cleanerBinTrayCheck->blockSignals(false);
+        }
+    });
+
+    m_recycleBinTray->setContextMenu(rbMenu);
+
+    // Один клик ЛКМ — сразу открывает Корзину Windows
+    connect(m_recycleBinTray, &QSystemTrayIcon::activated, this, [](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger) {
+            SystemCleaner::openRecycleBinFolder();
+        }
+    });
+
+    m_rbAutoCleanTimer = new QTimer(this);
+    connect(m_rbAutoCleanTimer, &QTimer::timeout, this, [this]() {
+        RecycleBinInfo info = SystemCleaner::getRecycleBinInfo();
+        if (info.bytes > 0 || info.itemCount > 0) {
+            qint64 freed = 0;
+            if (SystemCleaner::emptyRecycleBin(&freed)) {
+                refreshRecycleBinTray(true);
+                if (m_recycleBinTray && m_recycleBinTray->isVisible()) {
+                    m_recycleBinTray->showMessage("Автоочистка корзины",
+                        QString("Корзина автоматически очищена (освобождено %1).").arg(SystemCleaner::formatBytes(freed)),
+                        QSystemTrayIcon::Information, 4000);
+                }
+                if (!m_cleanerBusy && m_stack && m_stack->currentIndex() == 6) {
+                    m_cleanupCats.clear();
+                    refreshCleanerAndRam(false);
+                }
+            }
+        }
+    });
+
+    m_rbPollTimer = new QTimer(this);
+    m_rbPollTimer->setInterval(5000);
+    connect(m_rbPollTimer, &QTimer::timeout, this, [this]() { refreshRecycleBinTray(false); });
+    m_rbPollTimer->start();
+
+    setRecycleBinAutoCleanInterval(savedInterval);
+    refreshRecycleBinTray(true);
+
+    if (trayEnabled) m_recycleBinTray->show();
+}
+
+void MainWindow::setRecycleBinAutoCleanInterval(int minutes) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("RecycleBin/AutoCleanIntervalMin", minutes);
+    st.sync();
+
+    if (m_rbAutoCleanTimer) {
+        m_rbAutoCleanTimer->stop();
+        if (minutes > 0) {
+            m_rbAutoCleanTimer->start(minutes * 60 * 1000);
+        }
+    }
+    if (m_rbTimerGroup) {
+        for (QAction* act : m_rbTimerGroup->actions()) {
+            if (act->data().toInt() == minutes) {
+                act->blockSignals(true);
+                act->setChecked(true);
+                act->blockSignals(false);
+            }
+        }
+    }
+    if (m_cleanerBinTimerCombo) {
+        int idx = m_cleanerBinTimerCombo->findData(minutes);
+        if (idx >= 0 && m_cleanerBinTimerCombo->currentIndex() != idx) {
+            m_cleanerBinTimerCombo->blockSignals(true);
+            m_cleanerBinTimerCombo->setCurrentIndex(idx);
+            m_cleanerBinTimerCombo->blockSignals(false);
+        }
+    }
+    refreshRecycleBinTray(true);
+}
+
+void MainWindow::refreshRecycleBinTray(bool forceIconUpdate) {
+    RecycleBinInfo info = SystemCleaner::getRecycleBinInfo();
+    const bool changed = forceIconUpdate || (info.bytes != m_lastRbBytes) || (info.itemCount != m_lastRbItems);
+    if (!changed) return;
+    m_lastRbBytes = info.bytes;
+    m_lastRbItems = info.itemCount;
+
+    const int intervalMin = QSettings("StereoTipLab", "StereoTweaker").value("RecycleBin/AutoCleanIntervalMin", 0).toInt();
+    QString timerTxt = "выкл";
+    if (intervalMin == 15) timerTxt = "каждые 15 мин";
+    else if (intervalMin == 30) timerTxt = "каждые 30 мин";
+    else if (intervalMin == 60) timerTxt = "каждый час";
+    else if (intervalMin == 180) timerTxt = "каждые 3 ч";
+    else if (intervalMin == 360) timerTxt = "каждые 6 ч";
+    else if (intervalMin == 1440) timerTxt = "раз в день";
+    else if (intervalMin == 10080) timerTxt = "раз в неделю";
+
+    const bool isEmpty = (info.bytes <= 0 && info.itemCount <= 0);
+    const QString statusLine = isEmpty
+        ? "🗑 Корзина пуста"
+        : QString("🗑 Корзина: %1 (%2 шт.)").arg(SystemCleaner::formatBytes(info.bytes)).arg(info.itemCount);
+
+    if (m_recycleBinTray) {
+        m_recycleBinTray->setIcon(SystemCleaner::createRecycleBinTrayIcon(info.bytes, info.itemCount));
+        m_recycleBinTray->setToolTip(QString("%1\nАвтоочистка: %2\nЛКМ: открыть корзину • ПКМ: опции")
+            .arg(statusLine, timerTxt));
+    }
+    if (m_rbTrayStatusAct) {
+        m_rbTrayStatusAct->setText(statusLine + (intervalMin > 0 ? QString("  •  ⏱ %1").arg(timerTxt) : ""));
+    }
+    if (m_rbTrayEmptyAct) {
+        m_rbTrayEmptyAct->setEnabled(!isEmpty);
+    }
+    if (m_cleanerBinBadgeLbl) {
+        m_cleanerBinBadgeLbl->setText(statusLine);
+        if (isEmpty) {
+            m_cleanerBinBadgeLbl->setStyleSheet("color:#6CCB5F;background:rgba(108,203,95,0.12);border:1px solid rgba(108,203,95,0.34);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:700;");
+        } else if (info.bytes >= 1024LL * 1024 * 1024) {
+            m_cleanerBinBadgeLbl->setStyleSheet("color:#FF99A4;background:rgba(255,95,109,0.16);border:1px solid rgba(255,95,109,0.42);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:700;");
+        } else {
+            m_cleanerBinBadgeLbl->setStyleSheet("color:#FCE100;background:rgba(252,225,0,0.14);border:1px solid rgba(252,225,0,0.38);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:700;");
+        }
+    }
+}
+
 QWidget* MainWindow::createCleanerBoostTab() {
     auto* page = new QWidget(this);
     page->setStyleSheet("background: transparent;");
@@ -3242,117 +3581,80 @@ QWidget* MainWindow::createCleanerBoostTab() {
     boostRow->setSpacing(6);
 
     auto* boostTopRow = new QHBoxLayout();
-    auto* binBtn = new QPushButton("🗑 Корзина (предпросмотр и восстановление)", boostCard);
+    boostTopRow->setSpacing(8);
+
+    m_cleanerBinBadgeLbl = new QLabel("🗑 Корзина: проверка…", boostCard);
+    m_cleanerBinBadgeLbl->setStyleSheet("color:#CFE9FF;background:rgba(96,205,255,0.12);border:1px solid rgba(96,205,255,0.32);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:700;");
+
+    auto* binBtn = new QPushButton("👁 Предпросмотр", boostCard);
     binBtn->setCursor(Qt::PointingHandCursor);
-    binBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.14);color:#CFE9FF;border:1px solid rgba(96,205,255,0.34);border-radius:7px;padding:4px 12px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.28);color:#FFFFFF;}");
-    connect(binBtn, &QPushButton::clicked, this, [this]() {
-        QDialog dlg(this);
-        dlg.setWindowTitle("Корзина Windows — предпросмотр и восстановление");
-        dlg.resize(840, 520);
-        dlg.setStyleSheet("QDialog{background:#111722;color:#FFFFFF;}QTableWidget{background:rgba(255,255,255,0.04);color:#EAF4FF;border:1px solid rgba(96,205,255,0.22);border-radius:8px;}QHeaderView::section{background:rgba(96,205,255,0.14);color:#9FD8FF;border:none;padding:6px;font-weight:700;}QPushButton{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.18);border-radius:7px;padding:6px 12px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.24);}");
-        auto* vl = new QVBoxLayout(&dlg);
-        auto* tbl = new QTableWidget(&dlg);
-        tbl->setColumnCount(4);
-        tbl->setHorizontalHeaderLabels({"Имя файла / папки", "Исходный путь", "Размер", "Дата удаления"});
-        tbl->horizontalHeader()->setStretchLastSection(true);
-        tbl->setColumnWidth(0, 220);
-        tbl->setColumnWidth(1, 300);
-        tbl->setColumnWidth(2, 100);
-        tbl->setSelectionBehavior(QAbstractItemView::SelectRows);
-        tbl->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        tbl->verticalHeader()->setVisible(false);
-        vl->addWidget(tbl, 1);
+    binBtn->setToolTip("Открыть предпросмотр и восстановление файлов из Корзины");
+    binBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.14);color:#CFE9FF;border:1px solid rgba(96,205,255,0.34);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.28);color:#FFFFFF;}");
+    connect(binBtn, &QPushButton::clicked, this, [this]() { openRecycleBinPreviewDialog(); });
 
-        auto* previewLbl = new QLabel("Выберите элемент для предпросмотра информации.", &dlg);
-        previewLbl->setWordWrap(true);
-        previewLbl->setStyleSheet("background:rgba(255,255,255,0.04);border:1px solid rgba(96,205,255,0.18);border-radius:8px;padding:8px 10px;color:#CFE9FF;font-size:12px;");
-        vl->addWidget(previewLbl);
-
-        auto* row = new QHBoxLayout();
-        auto* refreshBtn = new QPushButton("↻ Обновить", &dlg);
-        auto* restoreBtn = new QPushButton("↩ Восстановить", &dlg);
-        restoreBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.20);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:7px;padding:6px 12px;font-weight:700;}");
-        auto* restoreToBtn = new QPushButton("📁 Восстановить в папку…", &dlg);
-        auto* emptyBtn = new QPushButton("🗑 Очистить корзину", &dlg);
-        emptyBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.18);color:#FF99A4;border:1px solid rgba(255,110,125,0.42);border-radius:7px;padding:6px 12px;font-weight:700;}");
-        auto* closeBtn = new QPushButton("Закрыть", &dlg);
-        row->addWidget(refreshBtn);
-        row->addWidget(restoreBtn);
-        row->addWidget(restoreToBtn);
-        row->addWidget(emptyBtn);
-        row->addStretch();
-        row->addWidget(closeBtn);
-        vl->addLayout(row);
-
-        auto loadBin = [tbl, previewLbl]() {
-            tbl->setRowCount(0);
-            const QString ps =
-                "$sh=New-Object -ComObject Shell.Application;"
-                "$rb=$sh.Namespace(0x0A);"
-                "$items=@();foreach($it in $rb.Items()){"
-                "$items += [pscustomobject]@{Name=$it.Name;Orig=$rb.GetDetailsOf($it,1);Date=$rb.GetDetailsOf($it,2);Size=$rb.GetDetailsOf($it,3);Path=$it.Path}"
-                "};$items|ConvertTo-Json -Compress";
-            QProcess p;
-            p.start("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
-            if (!p.waitForFinished(12000)) return;
-            const QByteArray out = p.readAllStandardOutput().trimmed();
-            if (out.isEmpty()) { previewLbl->setText("Корзина пуста."); return; }
-            QJsonDocument doc = QJsonDocument::fromJson(out);
-            QJsonArray arr;
-            if (doc.isArray()) arr = doc.array();
-            else if (doc.isObject()) arr.append(doc.object());
-            tbl->setRowCount(arr.size());
-            for (int i = 0; i < arr.size(); ++i) {
-                const auto o = arr[i].toObject();
-                auto* nIt = new QTableWidgetItem(o["Name"].toString());
-                nIt->setData(Qt::UserRole, o["Path"].toString());
-                tbl->setItem(i, 0, nIt);
-                tbl->setItem(i, 1, new QTableWidgetItem(o["Orig"].toString()));
-                tbl->setItem(i, 2, new QTableWidgetItem(o["Size"].toString()));
-                tbl->setItem(i, 3, new QTableWidgetItem(o["Date"].toString()));
+    auto* quickEmptyBinBtn = new QPushButton("🧹 Очистить корзину", boostCard);
+    quickEmptyBinBtn->setCursor(Qt::PointingHandCursor);
+    quickEmptyBinBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.16);color:#FF99A4;border:1px solid rgba(255,110,125,0.38);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(255,110,125,0.28);color:#FFFFFF;}");
+    connect(quickEmptyBinBtn, &QPushButton::clicked, this, [this]() {
+        qint64 freed = 0;
+        if (SystemCleaner::emptyRecycleBin(&freed)) {
+            refreshRecycleBinTray(true);
+            if (m_cleanerFeedbackLabel) {
+                m_cleanerFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12.5px; font-weight: 600;");
+                m_cleanerFeedbackLabel->setText(freed > 0
+                    ? QString("Корзина очищена! Освобождено: %1").arg(SystemCleaner::formatBytes(freed))
+                    : "Корзина уже пуста.");
             }
-            previewLbl->setText(arr.isEmpty() ? "Корзина пуста." : QString("В корзине элементов: %1").arg(arr.size()));
-        };
-        connect(tbl, &QTableWidget::currentCellChanged, &dlg, [tbl, previewLbl](int r, int, int, int) {
-            if (r < 0 || !tbl->item(r, 0)) return;
-            previewLbl->setText(QString("<b>%1</b><br>Исходное место: %2  •  Размер: %3  •  Удалено: %4")
-                .arg(tbl->item(r, 0)->text(), tbl->item(r, 1)->text(), tbl->item(r, 2)->text(), tbl->item(r, 3)->text()));
-        });
-        connect(refreshBtn, &QPushButton::clicked, &dlg, loadBin);
-        connect(restoreBtn, &QPushButton::clicked, &dlg, [tbl, loadBin]() {
-            const int r = tbl->currentRow();
-            if (r < 0 || !tbl->item(r, 0)) return;
-            QString name = tbl->item(r, 0)->text();
-            QString orig = tbl->item(r, 1)->text();
-            QString srcPath = tbl->item(r, 0)->data(Qt::UserRole).toString();
-            QString dstDir = orig;
-            if (dstDir.isEmpty()) return;
-            QString ps = QString("Move-Item -LiteralPath '%1' -Destination '%2' -Force").arg(srcPath.replace("'", "''"), (dstDir + "\\" + name).replace("'", "''"));
-            QProcess::execute("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
-            loadBin();
-        });
-        connect(restoreToBtn, &QPushButton::clicked, &dlg, [&dlg, tbl, loadBin]() {
-            const int r = tbl->currentRow();
-            if (r < 0 || !tbl->item(r, 0)) return;
-            QString dstDir = QFileDialog::getExistingDirectory(&dlg, "Выберите папку для восстановления");
-            if (dstDir.isEmpty()) return;
-            QString name = tbl->item(r, 0)->text();
-            QString srcPath = tbl->item(r, 0)->data(Qt::UserRole).toString();
-            QString ps = QString("Move-Item -LiteralPath '%1' -Destination '%2' -Force").arg(srcPath.replace("'", "''"), QDir::toNativeSeparators(dstDir + "/" + name).replace("'", "''"));
-            QProcess::execute("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", ps});
-            loadBin();
-        });
-        connect(emptyBtn, &QPushButton::clicked, &dlg, [&dlg, loadBin]() {
-            if (QMessageBox::question(&dlg, "Очистить корзину", "Безвозвратно удалить все файлы из корзины?") != QMessageBox::Yes) return;
-            QProcess::execute("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"});
-            loadBin();
-        });
-        connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-        loadBin();
-        dlg.exec();
+            m_cleanupCats.clear();
+            refreshCleanerAndRam(false);
+        }
     });
-    boostTopRow->addStretch();
+
+    m_cleanerBinTrayCheck = new QCheckBox("Иконка в трее", boostCard);
+    m_cleanerBinTrayCheck->setChecked(QSettings("StereoTipLab", "StereoTweaker").value("RecycleBin/TrayEnabled", true).toBool());
+    m_cleanerBinTrayCheck->setToolTip("Показывать иконку Корзины в системном трее с уровнем заполнения и автоочисткой");
+    m_cleanerBinTrayCheck->setStyleSheet("color:#CFE9FF;font-size:11.5px;font-weight:600;border:none;background:transparent;");
+    connect(m_cleanerBinTrayCheck, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings st("StereoTipLab", "StereoTweaker");
+        st.setValue("RecycleBin/TrayEnabled", on);
+        st.sync();
+        if (m_recycleBinTray) {
+            if (on) {
+                refreshRecycleBinTray(true);
+                m_recycleBinTray->show();
+            } else {
+                m_recycleBinTray->hide();
+            }
+        }
+    });
+
+    m_cleanerBinTimerCombo = new QComboBox(boostCard);
+    m_cleanerBinTimerCombo->setToolTip("Таймер автоматической очистки Корзины");
+    m_cleanerBinTimerCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.07);color:#EAF4FF;border:1px solid rgba(96,205,255,0.30);border-radius:7px;padding:3px 8px;font-size:11.5px;}QComboBox QAbstractItemView{background:#1B212E;color:#FFFFFF;selection-background-color:rgba(96,205,255,0.32);}");
+    m_cleanerBinTimerCombo->addItem("⏱ Автоочистка: Выкл", 0);
+    m_cleanerBinTimerCombo->addItem("⏱ Каждые 15 мин", 15);
+    m_cleanerBinTimerCombo->addItem("⏱ Каждые 30 мин", 30);
+    m_cleanerBinTimerCombo->addItem("⏱ Каждый час", 60);
+    m_cleanerBinTimerCombo->addItem("⏱ Каждые 3 часа", 180);
+    m_cleanerBinTimerCombo->addItem("⏱ Каждые 6 часов", 360);
+    m_cleanerBinTimerCombo->addItem("⏱ Раз в день", 1440);
+    m_cleanerBinTimerCombo->addItem("⏱ Раз в неделю", 10080);
+    {
+        int curMin = QSettings("StereoTipLab", "StereoTweaker").value("RecycleBin/AutoCleanIntervalMin", 0).toInt();
+        int idx = m_cleanerBinTimerCombo->findData(curMin);
+        if (idx >= 0) m_cleanerBinTimerCombo->setCurrentIndex(idx);
+    }
+    connect(m_cleanerBinTimerCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (idx < 0 || !m_cleanerBinTimerCombo) return;
+        setRecycleBinAutoCleanInterval(m_cleanerBinTimerCombo->itemData(idx).toInt());
+    });
+
+    boostTopRow->addWidget(m_cleanerBinBadgeLbl);
     boostTopRow->addWidget(binBtn);
+    boostTopRow->addWidget(quickEmptyBinBtn);
+    boostTopRow->addStretch();
+    boostTopRow->addWidget(m_cleanerBinTrayCheck);
+    boostTopRow->addWidget(m_cleanerBinTimerCombo);
     boostRow->addLayout(boostTopRow);
 
     m_ramStatsLabel = new QLabel("Оперативная память...", boostCard);
@@ -3504,9 +3806,12 @@ void MainWindow::runCleanerScanAsync() {
 
         QMetaObject::invokeMethod(this, [this, cats]() {
             m_cleanupCats = cats;
+            QSet<QString> syncedSel;
             if (auto* orb = findChild<CleanupOrbWidget*>("cleanupOrbWidget")) {
                 orb->setCategories(m_cleanupCats);
                 orb->setSpinning(false);
+                const QStringList ids = orb->selectedIds();
+                syncedSel = QSet<QString>(ids.begin(), ids.end());
             }
             m_cleanupTable->setSortingEnabled(false);
             m_cleanupTable->blockSignals(true);
@@ -3519,11 +3824,15 @@ void MainWindow::runCleanerScanAsync() {
             }
             for (int i = 0; i < m_cleanupCats.size(); ++i) {
                 const auto& c = m_cleanupCats[i];
+                const bool isChecked = syncedSel.isEmpty() ? c.selectedByDefault : syncedSel.contains(c.id);
                 auto* chk = new NumericSortItem();
                 chk->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-                chk->setCheckState(c.selectedByDefault ? Qt::Checked : Qt::Unchecked);
+                chk->setCheckState(isChecked ? Qt::Checked : Qt::Unchecked);
                 chk->setData(Qt::UserRole, i);
-                chk->setData(Qt::UserRole + 1, c.selectedByDefault ? 1 : 0);
+                chk->setData(Qt::UserRole + 1, isChecked ? 1 : 0);
+
+                auto* szItem = new NumericSortItem();
+                szItem->setData(Qt::UserRole + 1, c.bytesSize);
 
                 auto* szBar = new FluentAnimatedProgressBar(c.bytesSize > 500LL * 1024 * 1024 ? QColor("#FCE100") : QColor("#60CDFF"), m_cleanupTable);
                 int pct = c.id == "dns_cache" ? 0 : qBound(0, static_cast<int>((c.bytesSize * 100) / maxBytes), 100);
@@ -3532,11 +3841,13 @@ void MainWindow::runCleanerScanAsync() {
 
                 m_cleanupTable->setItem(i, 0, chk);
                 m_cleanupTable->setItem(i, 1, new NumericSortItem(c.title));
+                m_cleanupTable->setItem(i, 2, szItem);
                 m_cleanupTable->setCellWidget(i, 2, szBar);
                 m_cleanupTable->setItem(i, 3, new NumericSortItem(c.description));
             }
             m_cleanupTable->blockSignals(false);
             m_cleanupTable->setSortingEnabled(true);
+            refreshRecycleBinTray(true);
 
             m_cleanerBusy = false;
             if (m_boostBtn) { m_boostBtn->setEnabled(true); m_boostBtn->setSpinning(false); } if (auto* orb = findChild<CleanupOrbWidget*>("cleanupOrbWidget")) orb->setSpinning(false);
@@ -3593,6 +3904,7 @@ void MainWindow::runCleanerExecAsync() {
                 m_cleanerFeedbackLabel->setText(QString("Очистка завершена! Освобождено: %1").arg(SystemCleaner::formatBytes(freed)));
             }
             m_cleanupCats.clear();
+            refreshRecycleBinTray(true);
             refreshCleanerAndRam(true);
         }, Qt::QueuedConnection);
     }).detach();
@@ -3600,6 +3912,22 @@ void MainWindow::runCleanerExecAsync() {
 
 void MainWindow::runPcBoostAsync() {
     if (m_cleanerBusy) return;
+
+    // Собираем выбранные категории из таблицы/орбиты — «Глубокая очистка» чистит И выбранные категории (включая Корзину), И ОЗУ!
+    QVector<CleanupCategory> snapshot = m_cleanupCats;
+    QVector<bool> flags;
+    if (!snapshot.isEmpty() && m_cleanupTable) {
+        flags.fill(false, snapshot.size());
+        for (int r = 0; r < m_cleanupTable->rowCount(); ++r) {
+            QTableWidgetItem* it = m_cleanupTable->item(r, 0);
+            if (!it) continue;
+            int idx = it->data(Qt::UserRole).toInt();
+            if (idx >= 0 && idx < flags.size()) {
+                flags[idx] = (it->checkState() == Qt::Checked);
+            }
+        }
+    }
+
     m_cleanerBusy = true;
     if (m_boostBtn) { m_boostBtn->setEnabled(false); m_boostBtn->setSpinning(true); } if (auto* orb = findChild<CleanupOrbWidget*>("cleanupOrbWidget")) orb->setSpinning(true);
     if (m_runCleanBtn) m_runCleanBtn->setEnabled(false);
@@ -3609,8 +3937,8 @@ void MainWindow::runPcBoostAsync() {
         m_cleanerProgressBar->setValue(5);
     }
 
-    std::thread([this]() {
-        QString report = SystemCleaner::runPcBoost(nullptr, nullptr, [this](int pct, const QString& st) {
+    std::thread([this, snapshot, flags]() mutable {
+        auto reportProgress = [this](int pct, const QString& st) {
             QMetaObject::invokeMethod(this, [this, pct, st]() {
                 if (m_cleanerProgressBar) m_cleanerProgressBar->setValue(pct);
                 if (m_cleanerFeedbackLabel) {
@@ -3618,7 +3946,38 @@ void MainWindow::runPcBoostAsync() {
                     m_cleanerFeedbackLabel->setText(st);
                 }
             }, Qt::QueuedConnection);
+        };
+
+        // Если категории ещё не просканированы — просканируем по умолчанию
+        if (snapshot.isEmpty()) {
+            reportProgress(5, "Сканирование категорий перед глубокой очисткой...");
+            snapshot = SystemCleaner::scanCleanupCategories();
+            flags.resize(snapshot.size());
+            for (int i = 0; i < snapshot.size(); ++i) flags[i] = snapshot[i].selectedByDefault;
+        }
+
+        // 1. Реальная очистка всех отмеченных категорий (Корзина, TEMP, кэши, логи и т.д.)
+        qint64 diskFreed = SystemCleaner::runCleanup(snapshot, flags, [&](int pct, const QString& st) {
+            reportProgress(qBound(5, (pct * 55) / 100, 60), st);
         });
+
+        // 2. Глубокая очистка ОЗУ (Working Sets + Standby/Modified List) + DNS
+        MemoryStatusSnapshot ramBefore = SystemCleaner::getMemorySnapshot();
+        int trimmedCount = 0;
+        int ntOk = SystemCleaner::purgeStandbyAndWorkingSets(true, &trimmedCount, [&](int pct, const QString& st) {
+            reportProgress(qBound(60, 60 + (pct * 38) / 100, 98), st);
+        });
+        SystemCleaner::flushDnsCache();
+        MemoryStatusSnapshot ramAfter = SystemCleaner::getMemorySnapshot();
+        double freedRamGb = qMax(0.0, ramAfter.freeGb - ramBefore.freeGb);
+
+        const QString report = QString("Глубокая очистка завершена! Диск: -%1  •  ОЗУ: %2% → %3% (освобождено %4 ГБ, процессов: %5%6)")
+            .arg(SystemCleaner::formatBytes(diskFreed))
+            .arg(ramBefore.usagePercent)
+            .arg(ramAfter.usagePercent)
+            .arg(freedRamGb, 0, 'f', 2)
+            .arg(trimmedCount)
+            .arg(ntOk > 0 ? QString(", Standby: %1/4").arg(ntOk) : QString());
 
         QMetaObject::invokeMethod(this, [this, report]() {
             m_cleanerBusy = false;
@@ -3631,6 +3990,7 @@ void MainWindow::runPcBoostAsync() {
                 m_cleanerFeedbackLabel->setText(report);
             }
             m_cleanupCats.clear();
+            refreshRecycleBinTray(true);
             refreshCleanerAndRam(true);
         }, Qt::QueuedConnection);
     }).detach();
@@ -9692,10 +10052,25 @@ QWidget* MainWindow::createAppSettingsTab() {
     chkStartMin->setChecked(QSettings("StereoTipLab", "StereoTweaker").value("App/StartMinimized", true).toBool());
     auto* chkCompact = new QCheckBox("Компактный вид таблиц и карточек", sysCard);
     chkCompact->setChecked(m_compactView);
+    auto* chkRbTray = new QCheckBox("🗑 Показывать иконку Корзины в системном трее (заполненность и автоочистка)", sysCard);
+    chkRbTray->setChecked(QSettings("StereoTipLab", "StereoTweaker").value("RecycleBin/TrayEnabled", true).toBool());
 
     sysL->addWidget(chkWinStart);
     sysL->addWidget(chkStartMin);
     sysL->addWidget(chkCompact);
+    sysL->addWidget(chkRbTray);
+
+    connect(chkRbTray, &QCheckBox::toggled, this, [this, feedbackLbl](bool on) {
+        if (m_cleanerBinTrayCheck) {
+            m_cleanerBinTrayCheck->setChecked(on);
+        } else {
+            QSettings st("StereoTipLab", "StereoTweaker");
+            st.setValue("RecycleBin/TrayEnabled", on);
+            st.sync();
+            if (m_recycleBinTray) on ? m_recycleBinTray->show() : m_recycleBinTray->hide();
+        }
+        feedbackLbl->setText(on ? "✓ Иконка Корзины включена в системном трее." : "Иконка Корзины скрыта из системного трея.");
+    });
 
     connect(chkWinStart, &QCheckBox::toggled, this, [setWinStartupEnabled, chkStartMin, feedbackLbl](bool on) {
         setWinStartupEnabled(on, chkStartMin->isChecked());

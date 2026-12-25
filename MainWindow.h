@@ -110,6 +110,10 @@ private:
     void reloadUninstallerTable(const QString& filter = QString());
     void reloadStartupTable();
     void reloadServicesTable();
+    void setupRecycleBinTray();
+    void refreshRecycleBinTray(bool forceIconUpdate = false);
+    void setRecycleBinAutoCleanInterval(int minutes);
+    void openRecycleBinPreviewDialog();
     void refreshCleanerAndRam(bool animateBar = false);
     void runCleanerScanAsync();
     void runCleanerExecAsync();
@@ -278,6 +282,17 @@ private:
     QLabel* m_svcFeedbackLabel = nullptr;
 
     // Вкладка "Очистка и ОЗУ"
+    QSystemTrayIcon* m_recycleBinTray = nullptr;
+    QAction* m_rbTrayStatusAct = nullptr;
+    QAction* m_rbTrayEmptyAct = nullptr;
+    class QActionGroup* m_rbTimerGroup = nullptr;
+    QTimer* m_rbPollTimer = nullptr;
+    QTimer* m_rbAutoCleanTimer = nullptr;
+    QLabel* m_cleanerBinBadgeLbl = nullptr;
+    QCheckBox* m_cleanerBinTrayCheck = nullptr;
+    QComboBox* m_cleanerBinTimerCombo = nullptr;
+    qint64 m_lastRbBytes = -1;
+    qint64 m_lastRbItems = -1;
     QProgressBar* m_ramBar = nullptr;
     QPropertyAnimation* m_ramAnim = nullptr;
     QLabel* m_ramStatsLabel = nullptr;

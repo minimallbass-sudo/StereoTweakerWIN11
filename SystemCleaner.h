@@ -1,6 +1,7 @@
 #pragma once
 #include <QString>
 #include <QVector>
+#include <QIcon>
 #include <QtGlobal>
 #include <functional>
 
@@ -9,6 +10,11 @@ struct MemoryStatusSnapshot {
     double totalGb = 0.0;
     double usedGb = 0.0;
     double freeGb = 0.0;
+};
+
+struct RecycleBinInfo {
+    qint64 bytes = 0;
+    qint64 itemCount = 0;
 };
 
 struct CleanupCategory {
@@ -28,6 +34,11 @@ public:
 
     static MemoryStatusSnapshot getMemorySnapshot();
     static QString formatBytes(qint64 bytes);
+
+    static RecycleBinInfo getRecycleBinInfo();
+    static bool emptyRecycleBin(qint64* freedBytesOut = nullptr);
+    static void openRecycleBinFolder();
+    static QIcon createRecycleBinTrayIcon(qint64 bytes, qint64 itemCount);
 
     static QVector<CleanupCategory> scanCleanupCategories(ProgressFn onProgress = nullptr);
     static qint64 runCleanup(const QVector<CleanupCategory>& categories,
