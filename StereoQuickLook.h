@@ -29,6 +29,8 @@ struct StereoQuickLookSettings {
     bool showWaveform = true;
     int defaultVolume = 85;       // 0..100
     int windowSizePreset = 1;     // 0=Компактный (580x440), 1=Обычный (720x540), 2=Крупный (900x660)
+    bool closeOnOutsideClick = true;   // Закрывать окно предпросмотра при клике вне окна
+    bool audioCompactPlayerOnly = true; // Аудио открывать только кнопками Play/Prev/Next на помощнике без окна
 };
 
 // Холст предпросмотра изображений с поворотом, зумом колёсиком, FFmpeg-декодером и экранной лупой
@@ -78,6 +80,7 @@ signals:
 protected:
     void keyPressEvent(QKeyEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
     void setupUi();
@@ -141,6 +144,7 @@ private:
     QLabel* m_otherInfoLbl = nullptr;
 
     QLabel* m_statusLbl = nullptr;
+    qint64 m_openedAtMs = 0;
 };
 
 // Глобальный движок Stereo Quick Look (горячая клавиша + наведение + автопоиск FFmpeg)
@@ -164,7 +168,11 @@ public:
 
     void previewFileAtCursor(const QString& filePath, const QPoint& cursorPos);
     bool isPopupVisible() const;
+    bool isAudioOverlayActive() const { return m_audioOverlayActive; }
     void closePopup();
+    void stopAudioOverlay();
+    QRect popupFrameGeometry() const;
+    qint64 popupOpenedAtMs() const { return m_popupOpenedAtMs; }
 
     static QString queryExplorerSelectedFile(bool onlyIfForegroundOrUnderCursor, const QPoint& cursorPos);
 
@@ -174,13 +182,29 @@ private:
 
     void installKeyboardHook();
     void uninstallKeyboardHook();
+    void installMouseHook();
+    void uninstallMouseHook();
     void pollHoverTrigger();
+    void startAudioOverlayFile(const QString& filePath, const QPoint& cursorPos);
+    void playAudioOverlayCurrent();
+    void stepAudioOverlay(int delta);
+    void toggleAudioOverlayPlayPause();
 
     StereoQuickLookSettings m_settings;
     StereoQuickLookPopup* m_popup = nullptr;
     QTimer* m_hoverTimer = nullptr;
     QPoint m_lastCursorPos;
     qint64 m_hoverStillSinceMs = 0;
+    qint64 m_popupOpenedAtMs = 0;
     QString m_lastHoveredFile;
     bool m_hoverTriggeredForCurrentStop = false;
+
+    // Встроенный компактный аудиоплеер без окна (кнопки на помощнике)
+    bool m_audioOverlayActive = false;
+    bool m_audioOverlayPlaying = false;
+    QStringList m_audioSiblings;
+    int m_audioIdx = -1;
+    QString m_audioMciAlias;
+    QString m_audioTempWav;
+    std::atomic<int> m_audioToken{0};
 };

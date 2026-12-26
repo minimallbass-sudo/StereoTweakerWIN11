@@ -118,6 +118,13 @@ public:
     void stopPomodoro();
     void flyToCursorForQuickLook(const QPoint& cursorPos, std::function<void()> onArrived);
     void returnFromQuickLook();
+    void startQuickLookAudioOverlay(const QPoint& cursorPos, const QString& trackTitle,
+                                    std::function<void()> onPlayPause,
+                                    std::function<void()> onPrev,
+                                    std::function<void()> onNext,
+                                    std::function<void()> onClose);
+    void updateQuickLookAudioOverlay(const QString& trackTitle, bool isPlaying);
+    void stopQuickLookAudioOverlay();
 
     static QString remindersFilePath();
     static QVector<StereoAgentReminder> loadReminders();
@@ -211,6 +218,11 @@ private:
     QRect m_collapsedRect;
     QRect m_quickLookReturnRect;
     bool m_quickLookActive = false;
+    bool m_qlAudioActive = false;
+    std::function<void()> m_qlAudioOnPlayPause;
+    std::function<void()> m_qlAudioOnPrev;
+    std::function<void()> m_qlAudioOnNext;
+    std::function<void()> m_qlAudioOnClose;
     QPixmap m_shot;
     QString m_winInfo;
     StereoAgentSettings m_settings;

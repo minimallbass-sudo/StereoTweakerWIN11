@@ -50,7 +50,11 @@
 
 namespace {
     HHOOK g_qlKeyHook = nullptr;
+    HHOOK g_qlMouseHook = nullptr;
     StereoQuickLookEngine* g_qlEnginePtr = nullptr;
+    std::atomic<bool> g_qlEnabled{true};
+    std::atomic<int>  g_qlHotkeyPreset{0};
+    std::atomic<bool> g_qlCloseOutside{true};
     QString g_cachedFfmpeg;
     QString g_cachedFfprobe;
     QString g_cachedFfplay;
@@ -81,40 +85,77 @@ namespace {
         if (nCode == HC_ACTION && g_qlEnginePtr && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
             auto* kb = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
             if (kb && !(kb->flags & LLKHF_INJECTED)) {
-                auto st = StereoQuickLookEngine::loadSettings();
-                if (st.enabled && st.hotkeyPreset != 4) {
-                    bool altDown   = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                    bool ctrlDown  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                    bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                    bool match = false;
-                    if (st.hotkeyPreset == 0 && kb->vkCode == VK_SPACE && !altDown && !ctrlDown && !shiftDown) match = true;
-                    else if (st.hotkeyPreset == 1 && kb->vkCode == VK_SPACE && altDown && !ctrlDown) match = true;
-                    else if (st.hotkeyPreset == 2 && kb->vkCode == VK_F3 && !altDown && !ctrlDown) match = true;
-                    else if (st.hotkeyPreset == 3 && kb->vkCode == 'Q' && ctrlDown && !altDown) match = true;
+                if (g_qlEnabled.load()) {
+                    const int preset = g_qlHotkeyPreset.load();
+                    if (kb->vkCode == VK_ESCAPE && (g_qlEnginePtr->isPopupVisible() || g_qlEnginePtr->isAudioOverlayActive())) {
+                        QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                            StereoQuickLookEngine::instance().closePopup();
+                            StereoQuickLookEngine::instance().stopAudioOverlay();
+                        }, Qt::QueuedConnection);
+                        return 1;
+                    }
+                    if (preset != 4) {
+                        bool altDown   = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                        bool ctrlDown  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                        bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                        bool match = false;
+                        if (preset == 0 && kb->vkCode == VK_SPACE && !altDown && !ctrlDown && !shiftDown) match = true;
+                        else if (preset == 1 && kb->vkCode == VK_SPACE && altDown && !ctrlDown) match = true;
+                        else if (preset == 2 && kb->vkCode == VK_F3 && !altDown && !ctrlDown) match = true;
+                        else if (preset == 3 && kb->vkCode == 'Q' && ctrlDown && !altDown) match = true;
 
-                    if (match) {
-                        if (g_qlEnginePtr->isPopupVisible()) {
-                            QMetaObject::invokeMethod(g_qlEnginePtr, []() {
-                                StereoQuickLookEngine::instance().closePopup();
-                            }, Qt::QueuedConnection);
-                            return 1;
-                        }
-                        HWND fg = GetForegroundWindow();
-                        if (isExplorerOrDesktopHwnd(fg) && !isEditingTextInForeground()) {
-                            QMetaObject::invokeMethod(g_qlEnginePtr, []() {
-                                QPoint cur = QCursor::pos();
-                                QString path = StereoQuickLookEngine::queryExplorerSelectedFile(true, cur);
-                                if (!path.isEmpty()) {
-                                    StereoQuickLookEngine::instance().previewFileAtCursor(path, cur);
-                                }
-                            }, Qt::QueuedConnection);
-                            return 1;
+                        if (match) {
+                            if (g_qlEnginePtr->isPopupVisible()) {
+                                QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                                    StereoQuickLookEngine::instance().closePopup();
+                                }, Qt::QueuedConnection);
+                                return 1;
+                            }
+                            if (g_qlEnginePtr->isAudioOverlayActive()) {
+                                QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                                    StereoQuickLookEngine::instance().stopAudioOverlay();
+                                }, Qt::QueuedConnection);
+                                return 1;
+                            }
+                            HWND fg = GetForegroundWindow();
+                            if (isExplorerOrDesktopHwnd(fg) && !isEditingTextInForeground()) {
+                                QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                                    QPoint cur = QCursor::pos();
+                                    QString path = StereoQuickLookEngine::queryExplorerSelectedFile(true, cur);
+                                    if (!path.isEmpty()) {
+                                        StereoQuickLookEngine::instance().previewFileAtCursor(path, cur);
+                                    }
+                                }, Qt::QueuedConnection);
+                                return 1;
+                            }
                         }
                     }
                 }
             }
         }
         return CallNextHookEx(g_qlKeyHook, nCode, wParam, lParam);
+    }
+
+    LRESULT CALLBACK quickLookMouseHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
+        if (nCode == HC_ACTION && g_qlEnginePtr && g_qlCloseOutside.load() &&
+            (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN || wParam == WM_MBUTTONDOWN)) {
+            if (g_qlEnginePtr->isPopupVisible()) {
+                qint64 now = QDateTime::currentMSecsSinceEpoch();
+                if (now - g_qlEnginePtr->popupOpenedAtMs() > 260) {
+                    auto* ms = reinterpret_cast<MSLLHOOKSTRUCT*>(lParam);
+                    if (ms) {
+                        QPoint pt(ms->pt.x, ms->pt.y);
+                        QRect gr = g_qlEnginePtr->popupFrameGeometry();
+                        if (!gr.contains(pt)) {
+                            QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                                StereoQuickLookEngine::instance().closePopup();
+                            }, Qt::QueuedConnection);
+                        }
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(g_qlMouseHook, nCode, wParam, lParam);
     }
 
     QString formatSizeRu(qint64 bytes) {
@@ -867,6 +908,7 @@ void StereoQuickLookPopup::openForFile(const QString& filePath, const QPoint& an
     QRect endRect(tx, ty, targetSz.width(), targetSz.height());
     QRect startRect(anchorPos.x() - 24, anchorPos.y() - 24, 48, 48);
 
+    m_openedAtMs = QDateTime::currentMSecsSinceEpoch();
     setGeometry(startRect);
     setWindowOpacity(0.0);
     show();
@@ -897,6 +939,15 @@ void StereoQuickLookPopup::closeEvent(QCloseEvent* event) {
     stopMedia();
     emit popupClosed();
     QWidget::closeEvent(event);
+}
+
+void StereoQuickLookPopup::changeEvent(QEvent* event) {
+    if (event && event->type() == QEvent::ActivationChange && isVisible() && !isActiveWindow()) {
+        if (g_qlCloseOutside.load() && (QDateTime::currentMSecsSinceEpoch() - m_openedAtMs > 320)) {
+            closeWithAnimation();
+        }
+    }
+    QWidget::changeEvent(event);
 }
 
 void StereoQuickLookPopup::keyPressEvent(QKeyEvent* event) {
@@ -1259,6 +1310,9 @@ StereoQuickLookEngine& StereoQuickLookEngine::instance() {
 StereoQuickLookEngine::StereoQuickLookEngine() {
     g_qlEnginePtr = this;
     m_settings = loadSettings();
+    g_qlEnabled.store(m_settings.enabled);
+    g_qlHotkeyPreset.store(m_settings.hotkeyPreset);
+    g_qlCloseOutside.store(m_settings.closeOnOutsideClick);
     m_hoverTimer = new QTimer(this);
     m_hoverTimer->setInterval(120);
     connect(m_hoverTimer, &QTimer::timeout, this, &StereoQuickLookEngine::pollHoverTrigger);
@@ -1273,18 +1327,20 @@ StereoQuickLookEngine::~StereoQuickLookEngine() {
 StereoQuickLookSettings StereoQuickLookEngine::loadSettings() {
     QSettings st("StereoTipLab", "StereoTweaker");
     StereoQuickLookSettings s;
-    s.enabled             = st.value("QuickLook/Enabled", true).toBool();
-    s.hotkeyPreset        = st.value("QuickLook/HotkeyPreset", 0).toInt();
-    s.hoverTriggerEnabled = st.value("QuickLook/HoverEnabled", true).toBool();
-    s.hoverDelayMs        = qBound(250, st.value("QuickLook/HoverDelayMs", 700).toInt(), 3000);
-    s.ffmpegPath          = st.value("QuickLook/FfmpegPath", "").toString();
-    s.useFfmpegForVideo   = st.value("QuickLook/UseFfmpegVideo", true).toBool();
-    s.useFfmpegForAudio   = st.value("QuickLook/UseFfmpegAudio", true).toBool();
-    s.useFfmpegForImages  = st.value("QuickLook/UseFfmpegImages", true).toBool();
-    s.autoPlayMedia       = st.value("QuickLook/AutoPlayMedia", true).toBool();
-    s.showWaveform        = st.value("QuickLook/ShowWaveform", true).toBool();
-    s.defaultVolume       = qBound(0, st.value("QuickLook/DefaultVolume", 85).toInt(), 100);
-    s.windowSizePreset    = qBound(0, st.value("QuickLook/WindowSizePreset", 1).toInt(), 2);
+    s.enabled                = st.value("QuickLook/Enabled", true).toBool();
+    s.hotkeyPreset           = st.value("QuickLook/HotkeyPreset", 0).toInt();
+    s.hoverTriggerEnabled    = st.value("QuickLook/HoverEnabled", true).toBool();
+    s.hoverDelayMs           = qBound(250, st.value("QuickLook/HoverDelayMs", 700).toInt(), 3000);
+    s.ffmpegPath             = st.value("QuickLook/FfmpegPath", "").toString();
+    s.useFfmpegForVideo      = st.value("QuickLook/UseFfmpegVideo", true).toBool();
+    s.useFfmpegForAudio      = st.value("QuickLook/UseFfmpegAudio", true).toBool();
+    s.useFfmpegForImages     = st.value("QuickLook/UseFfmpegImages", true).toBool();
+    s.autoPlayMedia          = st.value("QuickLook/AutoPlayMedia", true).toBool();
+    s.showWaveform           = st.value("QuickLook/ShowWaveform", true).toBool();
+    s.defaultVolume          = qBound(0, st.value("QuickLook/DefaultVolume", 85).toInt(), 100);
+    s.windowSizePreset       = qBound(0, st.value("QuickLook/WindowSizePreset", 1).toInt(), 2);
+    s.closeOnOutsideClick    = st.value("QuickLook/CloseOnOutsideClick", true).toBool();
+    s.audioCompactPlayerOnly = st.value("QuickLook/AudioCompactPlayerOnly", true).toBool();
     return s;
 }
 
@@ -1302,7 +1358,12 @@ void StereoQuickLookEngine::saveSettings(const StereoQuickLookSettings& s) {
     st.setValue("QuickLook/ShowWaveform", s.showWaveform);
     st.setValue("QuickLook/DefaultVolume", qBound(0, s.defaultVolume, 100));
     st.setValue("QuickLook/WindowSizePreset", qBound(0, s.windowSizePreset, 2));
+    st.setValue("QuickLook/CloseOnOutsideClick", s.closeOnOutsideClick);
+    st.setValue("QuickLook/AudioCompactPlayerOnly", s.audioCompactPlayerOnly);
     st.sync();
+    g_qlEnabled.store(s.enabled);
+    g_qlHotkeyPreset.store(s.hotkeyPreset);
+    g_qlCloseOutside.store(s.closeOnOutsideClick);
     g_cachedFfmpeg.clear();
     g_cachedFfprobe.clear();
     g_cachedFfplay.clear();
@@ -1360,8 +1421,10 @@ void StereoQuickLookEngine::start() {
 
 void StereoQuickLookEngine::stop() {
     uninstallKeyboardHook();
+    uninstallMouseHook();
     if (m_hoverTimer) m_hoverTimer->stop();
     closePopup();
+    stopAudioOverlay();
 }
 
 void StereoQuickLookEngine::installKeyboardHook() {
@@ -1377,31 +1440,189 @@ void StereoQuickLookEngine::uninstallKeyboardHook() {
     }
 }
 
+void StereoQuickLookEngine::installMouseHook() {
+    if (!g_qlMouseHook && m_settings.closeOnOutsideClick) {
+        g_qlMouseHook = SetWindowsHookExW(WH_MOUSE_LL, quickLookMouseHookProc, GetModuleHandleW(nullptr), 0);
+    }
+}
+
+void StereoQuickLookEngine::uninstallMouseHook() {
+    if (g_qlMouseHook) {
+        UnhookWindowsHookEx(g_qlMouseHook);
+        g_qlMouseHook = nullptr;
+    }
+}
+
 bool StereoQuickLookEngine::isPopupVisible() const {
     return m_popup && m_popup->isVisible();
 }
 
+QRect StereoQuickLookEngine::popupFrameGeometry() const {
+    return (m_popup && m_popup->isVisible()) ? m_popup->frameGeometry() : QRect();
+}
+
 void StereoQuickLookEngine::closePopup() {
+    uninstallMouseHook();
+    m_lastHoveredFile.clear();
     if (m_popup && m_popup->isVisible()) {
         m_popup->closeWithAnimation();
     }
 }
 
+void StereoQuickLookEngine::stopAudioOverlay() {
+    ++m_audioToken;
+    if (!m_audioMciAlias.isEmpty()) {
+        mciSendStringW(QString("stop %1").arg(m_audioMciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+        mciSendStringW(QString("close %1").arg(m_audioMciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+        m_audioMciAlias.clear();
+    }
+    if (!m_audioTempWav.isEmpty()) {
+        QFile::remove(m_audioTempWav);
+        m_audioTempWav.clear();
+    }
+    if (m_audioOverlayActive) {
+        m_audioOverlayActive = false;
+        m_audioOverlayPlaying = false;
+        m_lastHoveredFile.clear();
+        StereoAiWidget::instance().stopQuickLookAudioOverlay();
+    }
+}
+
+void StereoQuickLookEngine::startAudioOverlayFile(const QString& filePath, const QPoint& cursorPos) {
+    closePopup();
+    stopAudioOverlay();
+
+    QFileInfo fi(filePath);
+    QString nativePath = QDir::toNativeSeparators(fi.absoluteFilePath());
+    m_audioSiblings.clear();
+    const auto files = fi.absoluteDir().entryInfoList(QDir::Files, QDir::Name);
+    for (const auto& f : files) {
+        if (isAudioExt(f.suffix())) m_audioSiblings << QDir::toNativeSeparators(f.absoluteFilePath());
+    }
+    m_audioIdx = m_audioSiblings.indexOf(nativePath);
+    if (m_audioIdx < 0) {
+        m_audioSiblings << nativePath;
+        m_audioIdx = m_audioSiblings.size() - 1;
+    }
+
+    m_audioOverlayActive = true;
+    m_audioOverlayPlaying = true;
+    StereoAiWidget::instance().startQuickLookAudioOverlay(
+        cursorPos, fi.completeBaseName(),
+        [this]() { toggleAudioOverlayPlayPause(); },
+        [this]() { stepAudioOverlay(-1); },
+        [this]() { stepAudioOverlay(+1); },
+        [this]() { stopAudioOverlay(); }
+    );
+    playAudioOverlayCurrent();
+}
+
+void StereoQuickLookEngine::playAudioOverlayCurrent() {
+    if (!m_audioOverlayActive || m_audioIdx < 0 || m_audioIdx >= m_audioSiblings.size()) return;
+    int token = ++m_audioToken;
+    if (!m_audioMciAlias.isEmpty()) {
+        mciSendStringW(QString("stop %1").arg(m_audioMciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+        mciSendStringW(QString("close %1").arg(m_audioMciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+        m_audioMciAlias.clear();
+    }
+    if (!m_audioTempWav.isEmpty()) {
+        QFile::remove(m_audioTempWav);
+        m_audioTempWav.clear();
+    }
+
+    QString fp = m_audioSiblings[m_audioIdx];
+    QFileInfo fi(fp);
+    QString ext = fi.suffix().toLower();
+    QString displayTitle = fi.completeBaseName();
+    StereoAiWidget::instance().updateQuickLookAudioOverlay(displayTitle, true);
+
+    bool needFfmpeg = (ext != "mp3" && ext != "wav" && ext != "wma") && m_settings.useFfmpegForAudio;
+    int vol = m_settings.defaultVolume * 10;
+
+    std::thread([this, token, fp, displayTitle, needFfmpeg, vol]() {
+        MediaProbeInfo probe = probeMediaViaFfprobe(fp);
+        QString niceTitle = displayTitle;
+        if (!probe.artist.isEmpty() && !probe.title.isEmpty()) niceTitle = probe.artist + " — " + probe.title;
+        else if (!probe.title.isEmpty()) niceTitle = probe.title;
+
+        QString playPath = fp;
+        QString tmpWav;
+        if (needFfmpeg) {
+            tmpWav = decodeAudioToTempWav(fp);
+            if (!tmpWav.isEmpty()) playPath = tmpWav;
+        }
+
+        QMetaObject::invokeMethod(this, [this, token, playPath, tmpWav, niceTitle, vol]() {
+            if (!m_audioOverlayActive || m_audioToken.load() != token) {
+                if (!tmpWav.isEmpty()) QFile::remove(tmpWav);
+                return;
+            }
+            m_audioTempWav = tmpWav;
+            m_audioMciAlias = QString("ql_aud_%1").arg(QDateTime::currentMSecsSinceEpoch() % 100000);
+            QString openCmd = QString("open \"%1\" type mpegvideo alias %2").arg(playPath, m_audioMciAlias);
+            if (mciSendStringW(openCmd.toStdWString().c_str(), nullptr, 0, nullptr) == 0) {
+                mciSendStringW(QString("setaudio %1 volume to %2").arg(m_audioMciAlias).arg(vol).toStdWString().c_str(), nullptr, 0, nullptr);
+                mciSendStringW(QString("play %1").arg(m_audioMciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+                m_audioOverlayPlaying = true;
+                StereoAiWidget::instance().updateQuickLookAudioOverlay(niceTitle, true);
+            } else {
+                m_audioMciAlias.clear();
+                m_audioOverlayPlaying = false;
+                StereoAiWidget::instance().updateQuickLookAudioOverlay(niceTitle + " (ошибка)", false);
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void StereoQuickLookEngine::stepAudioOverlay(int delta) {
+    if (!m_audioOverlayActive || m_audioSiblings.isEmpty()) return;
+    m_audioIdx = (m_audioIdx + delta + m_audioSiblings.size()) % m_audioSiblings.size();
+    playAudioOverlayCurrent();
+}
+
+void StereoQuickLookEngine::toggleAudioOverlayPlayPause() {
+    if (!m_audioOverlayActive || m_audioMciAlias.isEmpty()) return;
+    if (m_audioOverlayPlaying) {
+        mciSendStringW(QString("pause %1").arg(m_audioMciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+        m_audioOverlayPlaying = false;
+    } else {
+        mciSendStringW(QString("resume %1").arg(m_audioMciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+        m_audioOverlayPlaying = true;
+    }
+    StereoAiWidget::instance().updateQuickLookAudioOverlay(QString(), m_audioOverlayPlaying);
+}
+
 void StereoQuickLookEngine::previewFileAtCursor(const QString& filePath, const QPoint& cursorPos) {
     if (filePath.isEmpty() || !QFileInfo::exists(filePath)) return;
+    QFileInfo fi(filePath);
+
+    // Аудиофайлы: сразу компактные летающие кнопки Play / Prev / Next + анимированное название + «✕» БЕЗ окна!
+    if (!fi.isDir() && isAudioExt(fi.suffix()) && m_settings.audioCompactPlayerOnly) {
+        startAudioOverlayFile(filePath, cursorPos);
+        return;
+    }
+
+    stopAudioOverlay();
     if (!m_popup) {
         m_popup = new StereoQuickLookPopup(nullptr);
-        connect(m_popup, &StereoQuickLookPopup::popupClosed, this, []() {
+        connect(m_popup, &StereoQuickLookPopup::popupClosed, this, [this]() {
+            uninstallMouseHook();
+            m_lastHoveredFile.clear();
             StereoAiWidget::instance().returnFromQuickLook();
         });
     }
+    m_popupOpenedAtMs = QDateTime::currentMSecsSinceEpoch();
     StereoAiWidget::instance().flyToCursorForQuickLook(cursorPos, [this, filePath, cursorPos]() {
-        if (m_popup) m_popup->openForFile(filePath, cursorPos);
+        if (m_popup) {
+            m_popupOpenedAtMs = QDateTime::currentMSecsSinceEpoch();
+            m_popup->openForFile(filePath, cursorPos);
+            installMouseHook();
+        }
     });
 }
 
 void StereoQuickLookEngine::pollHoverTrigger() {
-    if (!m_settings.enabled || !m_settings.hoverTriggerEnabled || isPopupVisible()) return;
+    if (!m_settings.enabled || !m_settings.hoverTriggerEnabled || isPopupVisible() || isAudioOverlayActive()) return;
     QPoint cur = QCursor::pos();
     qint64 now = QDateTime::currentMSecsSinceEpoch();
     if ((cur - m_lastCursorPos).manhattanLength() > 5) {
@@ -1431,42 +1652,67 @@ QString StereoQuickLookEngine::queryExplorerSelectedFile(bool onlyIfForegroundOr
         : GetAncestor(WindowFromPoint(POINT{cursorPos.x(), cursorPos.y()}), GA_ROOT);
     if (!isExplorerOrDesktopHwnd(targetRoot)) return {};
 
+    // В Windows 11 Проводнике активная вкладка имеет класс ShellTabWindowClass
+    HWND activeTabHwnd = FindWindowExW(targetRoot, nullptr, L"ShellTabWindowClass", nullptr);
+
     HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     QString foundPath;
+    QString fallbackPath;
 
     IShellWindows* psw = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&psw))) && psw) {
-        auto extractFromWebBrowser = [&](IWebBrowserApp* pwa) -> QString {
+        auto extractFromWebBrowser = [&](IWebBrowserApp* pwa, HWND* outTabHwnd = nullptr) -> QString {
             IServiceProvider* psp = nullptr;
             QString res;
             if (SUCCEEDED(pwa->QueryInterface(IID_PPV_ARGS(&psp))) && psp) {
                 IShellBrowser* psb = nullptr;
                 if (SUCCEEDED(psp->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&psb))) && psb) {
+                    if (outTabHwnd) psb->GetWindow(outTabHwnd);
                     IShellView* psv = nullptr;
                     if (SUCCEEDED(psb->QueryActiveShellView(&psv)) && psv) {
                         IFolderView* pfv = nullptr;
                         if (SUCCEEDED(psv->QueryInterface(IID_PPV_ARGS(&pfv))) && pfv) {
-                            int focusIdx = -1;
-                            if (SUCCEEDED(pfv->GetFocusedItem(&focusIdx)) && focusIdx >= 0) {
-                                LPITEMIDLIST pidlItem = nullptr;
-                                if (SUCCEEDED(pfv->Item(focusIdx, &pidlItem)) && pidlItem) {
-                                    IPersistFolder2* ppf2 = nullptr;
-                                    if (SUCCEEDED(pfv->GetFolder(IID_PPV_ARGS(&ppf2))) && ppf2) {
-                                        LPITEMIDLIST pidlFolder = nullptr;
-                                        if (SUCCEEDED(ppf2->GetCurFolder(&pidlFolder)) && pidlFolder) {
-                                            LPITEMIDLIST fullPidl = ILCombine(pidlFolder, pidlItem);
-                                            if (fullPidl) {
-                                                wchar_t buf[MAX_PATH * 2]{};
-                                                if (SHGetPathFromIDListW(fullPidl, buf)) {
-                                                    res = QString::fromWCharArray(buf);
-                                                }
-                                                CoTaskMemFree(fullPidl);
-                                            }
-                                            CoTaskMemFree(pidlFolder);
+                            // 1. Сначала пробуем SVGIO_SELECTION через IShellItemArray (надёжнее в Windows 11!)
+                            IShellItemArray* psia = nullptr;
+                            if (SUCCEEDED(pfv->Items(SVGIO_SELECTION, IID_PPV_ARGS(&psia))) && psia) {
+                                DWORD itemCount = 0;
+                                if (SUCCEEDED(psia->GetCount(&itemCount)) && itemCount > 0) {
+                                    IShellItem* psi = nullptr;
+                                    if (SUCCEEDED(psia->GetItemAt(0, &psi)) && psi) {
+                                        PWSTR pszPath = nullptr;
+                                        if (SUCCEEDED(psi->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                                            res = QString::fromWCharArray(pszPath);
+                                            CoTaskMemFree(pszPath);
                                         }
-                                        ppf2->Release();
+                                        psi->Release();
                                     }
-                                    CoTaskMemFree(pidlItem);
+                                }
+                                psia->Release();
+                            }
+                            // 2. Резерв: GetFocusedItem
+                            if (res.isEmpty()) {
+                                int focusIdx = -1;
+                                if (SUCCEEDED(pfv->GetFocusedItem(&focusIdx)) && focusIdx >= 0) {
+                                    LPITEMIDLIST pidlItem = nullptr;
+                                    if (SUCCEEDED(pfv->Item(focusIdx, &pidlItem)) && pidlItem) {
+                                        IPersistFolder2* ppf2 = nullptr;
+                                        if (SUCCEEDED(pfv->GetFolder(IID_PPV_ARGS(&ppf2))) && ppf2) {
+                                            LPITEMIDLIST pidlFolder = nullptr;
+                                            if (SUCCEEDED(ppf2->GetCurFolder(&pidlFolder)) && pidlFolder) {
+                                                LPITEMIDLIST fullPidl = ILCombine(pidlFolder, pidlItem);
+                                                if (fullPidl) {
+                                                    wchar_t buf[MAX_PATH * 2]{};
+                                                    if (SHGetPathFromIDListW(fullPidl, buf)) {
+                                                        res = QString::fromWCharArray(buf);
+                                                    }
+                                                    CoTaskMemFree(fullPidl);
+                                                }
+                                                CoTaskMemFree(pidlFolder);
+                                            }
+                                            ppf2->Release();
+                                        }
+                                        CoTaskMemFree(pidlItem);
+                                    }
                                 }
                             }
                             pfv->Release();
@@ -1490,7 +1736,12 @@ QString StereoQuickLookEngine::queryExplorerSelectedFile(bool onlyIfForegroundOr
                     if (SUCCEEDED(pdisp->QueryInterface(IID_PPV_ARGS(&pwa))) && pwa) {
                         SHANDLE_PTR hWndShell = 0;
                         if (SUCCEEDED(pwa->get_HWND(&hWndShell)) && reinterpret_cast<HWND>(hWndShell) == targetRoot) {
-                            foundPath = extractFromWebBrowser(pwa);
+                            HWND tabHwnd = nullptr;
+                            QString cand = extractFromWebBrowser(pwa, &tabHwnd);
+                            if (!cand.isEmpty()) {
+                                if (!activeTabHwnd || tabHwnd == activeTabHwnd) foundPath = cand;
+                                else if (fallbackPath.isEmpty()) fallbackPath = cand;
+                            }
                         }
                         pwa->Release();
                     }
@@ -1498,6 +1749,7 @@ QString StereoQuickLookEngine::queryExplorerSelectedFile(bool onlyIfForegroundOr
                 }
             }
         }
+        if (foundPath.isEmpty()) foundPath = fallbackPath;
 
         if (foundPath.isEmpty()) {
             VARIANT vEmpty; VariantInit(&vEmpty);

@@ -271,7 +271,7 @@ public:
         setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus);
         setMouseTracking(true);
         setCursor(Qt::PointingHandCursor);
-        resize(188, 98);
+        resize(228, 104);
     }
 
     qreal opacityFactor = 0.0;
@@ -280,21 +280,24 @@ public:
     qreal phase = 0.0;
     bool isPlaying = true;
     QString trackTitle;
-    int hoverBtn = 0;          // 0=none, 1=prev, 2=play, 3=next
+    int hoverBtn = 0;          // 0=none, 1=prev, 2=play, 3=next, 4=close
     int pressedBtn = 0;
 
     std::function<void()> onPrev;
     std::function<void()> onPlayPause;
     std::function<void()> onNext;
+    std::function<void()> onClose;
 
-    QRectF centerRect() const { return QRectF(66, 30, 56, 56); }
+    QRectF pillRect() const { return QRectF(6, 2, width() - 12, 24); }
+    QRectF closeRect() const { return QRectF(width() - 28, 4, 20, 20); }
+    QRectF centerRect() const { return QRectF(86, 34, 56, 56); }
     QRectF prevRect() const {
-        const qreal d = 46.0 * sideSlide;
-        return QRectF(75 - d, 39, 38, 38);
+        const qreal d = 48.0 * sideSlide;
+        return QRectF(95 - d, 43, 38, 38);
     }
     QRectF nextRect() const {
-        const qreal d = 46.0 * sideSlide;
-        return QRectF(75 + d, 39, 38, 38);
+        const qreal d = 48.0 * sideSlide;
+        return QRectF(95 + d, 43, 38, 38);
     }
 
 protected:
@@ -302,21 +305,61 @@ protected:
         if (opacityFactor <= 0.01) return;
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::TextAntialiasing, true);
         p.setOpacity(qBound(0.0, opacityFactor, 1.0));
 
-        // 0. Бегущая строка названия трека / плеера сверху
-        if (!trackTitle.trimmed().isEmpty()) {
-            const QRectF pill(8, 2, width() - 16, 22);
-            p.setBrush(QColor(12, 22, 44, 215));
-            p.setPen(QPen(QColor(96, 205, 255, 130), 1.1));
-            p.drawRoundedRect(pill, 11, 11);
-            p.setPen(QColor("#E8F6FF"));
-            QFont tf("Segoe UI", 8, QFont::DemiBold);
-            tf.setPixelSize(10);
+        // 0. Анимированная бегущая строка названия музыки + кнопка «✕» в стиле Windows 11
+        {
+            const QRectF pill = pillRect();
+            p.setBrush(QColor(32, 32, 32, 232));
+            p.setPen(QPen(QColor(255, 255, 255, 36), 1.0));
+            p.drawRoundedRect(pill, 12, 12);
+
+            // Пульсирующая нота слева
+            const qreal notePulse = 0.65 + 0.35 * qSin(phase * 2.2);
+            p.setPen(QColor(96, 205, 255, int(255 * notePulse)));
+            QFont nf("Segoe UI Variable", 9, QFont::Bold);
+            nf.setPixelSize(11);
+            p.setFont(nf);
+            p.drawText(QRectF(pill.left() + 7, pill.top(), 14, pill.height()), Qt::AlignCenter, "♪");
+
+            // Анимированный текст названия трека (плавный marquee)
+            const QRectF textClip(pill.left() + 22, pill.top(), pill.width() - 48, pill.height());
+            p.save();
+            p.setClipRect(textClip);
+            QFont tf("Segoe UI Variable", 8, QFont::DemiBold);
+            tf.setPixelSize(10.5);
             p.setFont(tf);
-            const QString txt = "♪ " + trackTitle;
+            p.setPen(QColor("#F3F3F3"));
+            const QString txt = trackTitle.trimmed().isEmpty() ? "Аудиоплеер" : trackTitle.trimmed();
             const QFontMetrics fm(tf);
-            p.drawText(pill.adjusted(8, 0, -8, 0), Qt::AlignCenter, fm.elidedText(txt, Qt::ElideRight, int(pill.width() - 16)));
+            const int tw = fm.horizontalAdvance(txt);
+            if (tw > int(textClip.width())) {
+                const int gap = 36;
+                const int cycle = tw + gap;
+                const qreal offset = std::fmod(phase * 14.0, qreal(cycle));
+                const qreal x1 = textClip.left() - offset;
+                p.drawText(QRectF(x1, textClip.top(), tw + 8, textClip.height()), Qt::AlignVCenter | Qt::AlignLeft, txt);
+                p.drawText(QRectF(x1 + cycle, textClip.top(), tw + 8, textClip.height()), Qt::AlignVCenter | Qt::AlignLeft, txt);
+            } else {
+                const qreal drift = 3.0 * qSin(phase * 0.9);
+                p.drawText(textClip.translated(drift, 0), Qt::AlignCenter, txt);
+            }
+            p.restore();
+
+            // Кнопка крестик «✕» справа
+            const QRectF cr = closeRect();
+            const bool hovClose = (hoverBtn == 4);
+            const bool prsClose = (pressedBtn == 4);
+            p.setBrush(prsClose ? QColor(196, 43, 28, 255)
+                     : hovClose ? QColor(196, 43, 28, 215)
+                                : QColor(255, 255, 255, 18));
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(cr);
+            p.setPen(QPen(hovClose ? QColor("#FFFFFF") : QColor(235, 235, 235, 210), 1.5, Qt::SolidLine, Qt::RoundCap));
+            const QPointF cc = cr.center();
+            p.drawLine(QPointF(cc.x() - 3.6, cc.y() - 3.6), QPointF(cc.x() + 3.6, cc.y() + 3.6));
+            p.drawLine(QPointF(cc.x() + 3.6, cc.y() - 3.6), QPointF(cc.x() - 3.6, cc.y() + 3.6));
         }
 
         // 1. Боковые кнопки Prev / Next
@@ -414,6 +457,7 @@ protected:
     }
 
     int hitTest(const QPointF& pos) const {
+        if (closeRect().contains(pos)) return 4;
         if (centerRect().contains(pos)) return 2;
         if (sideSlide > 0.2 && prevRect().contains(pos)) return 1;
         if (sideSlide > 0.2 && nextRect().contains(pos)) return 3;
@@ -440,6 +484,7 @@ protected:
             if (h == 1 && onPrev) onPrev();
             else if (h == 2 && onPlayPause) onPlayPause();
             else if (h == 3 && onNext) onNext();
+            else if (h == 4 && onClose) onClose();
         }
         update();
     }
@@ -885,23 +930,52 @@ StereoAiWidget::StereoAiWidget()
     m_geoAnim = new QPropertyAnimation(this, "geometry", this);
     m_geoAnim->setEasingCurve(QEasingCurve::InOutCubic);
 
-    // Независимая 3D-кнопка Play/Pause с плавным векторным переворотом + боковые Prev / Next (60 fps)
+    // Независимая 3D-кнопка Play/Pause с плавным векторным переворотом + боковые Prev / Next + крестик закрыть (60 fps)
     auto* mediaWin = new MediaFlipWidget(nullptr);
     mediaWin->onPrev = [this]{
+        if (m_qlAudioActive && m_qlAudioOnPrev) {
+            m_qlAudioOnPrev();
+            playCue(false);
+            return;
+        }
         keybd_event(VK_MEDIA_PREV_TRACK, 0, 0, 0);
         keybd_event(VK_MEDIA_PREV_TRACK, 0, KEYEVENTF_KEYUP, 0);
         playCue(false);
     };
     mediaWin->onNext = [this]{
+        if (m_qlAudioActive && m_qlAudioOnNext) {
+            m_qlAudioOnNext();
+            playCue(false);
+            return;
+        }
         keybd_event(VK_MEDIA_NEXT_TRACK, 0, 0, 0);
         keybd_event(VK_MEDIA_NEXT_TRACK, 0, KEYEVENTF_KEYUP, 0);
         playCue(false);
     };
     mediaWin->onPlayPause = [this]{
+        if (m_qlAudioActive && m_qlAudioOnPlayPause) {
+            m_qlAudioOnPlayPause();
+            m_flipping = true;
+            m_flipProgress = 0.0;
+            playCue(false);
+            return;
+        }
         sendPlayPauseKey();
         m_flipping = true;
         m_flipProgress = 0.0;
         playCue(false);
+    };
+    mediaWin->onClose = [this]{
+        if (m_qlAudioActive) {
+            auto cb = m_qlAudioOnClose;
+            stopQuickLookAudioOverlay();
+            if (cb) cb();
+            return;
+        }
+        m_mediaPinned = false;
+        m_mediaActive = false;
+        m_mediaDelaySec = 0.0;
+        update();
     };
     m_mediaBtnWin = mediaWin;
 
@@ -917,11 +991,11 @@ StereoAiWidget::StereoAiWidget()
                 m_orbitBannerProgress = 0.0;
             }
         }
-        const bool showPlayer = m_settings.mediaButtonEnabled && isVisible() && !m_expanded &&
-                                (m_mediaPinned || (m_mediaActive && m_mediaDelaySec >= 1.2));
+        const bool showPlayer = isVisible() && !m_expanded &&
+                                (m_qlAudioActive || (m_settings.mediaButtonEnabled && (m_mediaPinned || (m_mediaActive && m_mediaDelaySec >= 1.2))));
         const qreal targetSlide = showPlayer ? 1.0 : 0.0;
-        m_mediaSlide += (targetSlide - m_mediaSlide) * 0.095;
-        m_prevNextSlide += (targetSlide - m_prevNextSlide) * 0.08;
+        m_mediaSlide += (targetSlide - m_mediaSlide) * (m_qlAudioActive ? 0.16 : 0.095);
+        m_prevNextSlide += (targetSlide - m_prevNextSlide) * (m_qlAudioActive ? 0.14 : 0.08);
 
         // 3D-переворот центральной кнопки (гладкое сжатие -> смена иконки -> раскрытие)
         if (m_flipping) {
@@ -938,12 +1012,12 @@ StereoAiWidget::StereoAiWidget()
 
         if (m_mediaSlide > 0.02 && mediaWin) {
             // независимое мягкое парение рядом с шаром
-            const qreal floatX = 5.0 * qSin(m_phase * 0.9);
-            const qreal floatY = 5.0 * qCos(m_phase * 1.15);
+            const qreal floatX = 4.0 * qSin(m_phase * 0.9);
+            const qreal floatY = 4.0 * qCos(m_phase * 1.15);
             const bool rightSide = geometry().center().x() > QGuiApplication::primaryScreen()->availableGeometry().center().x();
-            int baseX = rightSide ? (geometry().left() - 190) : (geometry().right() + 2);
+            int baseX = rightSide ? (geometry().left() - 230) : (geometry().right() + 4);
             int targetX = int(baseX + floatX);
-            int targetY = int(geometry().center().y() - 48 + floatY);
+            int targetY = int(geometry().center().y() - 52 + floatY);
             mediaWin->move(targetX, targetY);
             mediaWin->opacityFactor = qBound(0.0, m_mediaSlide, 1.0);
             mediaWin->sideSlide = qBound(0.0, m_prevNextSlide, 1.0);
@@ -1651,6 +1725,38 @@ void StereoAiWidget::returnFromQuickLook() {
     if (m_quickLookReturnRect.isValid() && !m_expanded) {
         animateTo(m_quickLookReturnRect, 340);
     }
+}
+
+void StereoAiWidget::startQuickLookAudioOverlay(const QPoint& cursorPos, const QString& trackTitle,
+                                                std::function<void()> onPlayPause,
+                                                std::function<void()> onPrev,
+                                                std::function<void()> onNext,
+                                                std::function<void()> onClose) {
+    m_qlAudioActive = true;
+    m_qlAudioOnPlayPause = std::move(onPlayPause);
+    m_qlAudioOnPrev = std::move(onPrev);
+    m_qlAudioOnNext = std::move(onNext);
+    m_qlAudioOnClose = std::move(onClose);
+    m_mediaTrackTitle = trackTitle;
+    m_isPlaying = true;
+    flyToCursorForQuickLook(cursorPos, nullptr);
+}
+
+void StereoAiWidget::updateQuickLookAudioOverlay(const QString& trackTitle, bool isPlaying) {
+    if (!m_qlAudioActive) return;
+    if (!trackTitle.isEmpty()) m_mediaTrackTitle = trackTitle;
+    m_isPlaying = isPlaying;
+    update();
+}
+
+void StereoAiWidget::stopQuickLookAudioOverlay() {
+    if (!m_qlAudioActive) return;
+    m_qlAudioActive = false;
+    m_qlAudioOnPlayPause = nullptr;
+    m_qlAudioOnPrev = nullptr;
+    m_qlAudioOnNext = nullptr;
+    m_qlAudioOnClose = nullptr;
+    returnFromQuickLook();
 }
 
 void StereoAiWidget::snapToEdge() {

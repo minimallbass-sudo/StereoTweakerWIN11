@@ -676,7 +676,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.31", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.32", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -12273,10 +12273,17 @@ QWidget* MainWindow::createQuickLookTab() {
     rowDelay->addWidget(sizeCombo);
     rowDelay->addStretch();
 
+    auto* chkOutside = new QCheckBox("Закрывать окно предпросмотра автоматически при клике в любом месте вне окна", c1);
+    chkOutside->setChecked(s.closeOnOutsideClick);
+    auto* chkAudioCompact = new QCheckBox("Аудиофайлы открывать без окна — сразу вылетают кнопки Play / Пред. / След., анимированное название и крестик ✕", c1);
+    chkAudioCompact->setChecked(s.audioCompactPlayerOnly);
+
     l1->addWidget(chkOn);
     l1->addLayout(rowHk);
     l1->addWidget(chkHover);
     l1->addLayout(rowDelay);
+    l1->addWidget(chkOutside);
+    l1->addWidget(chkAudioCompact);
 
     // 2. Движок FFmpeg / FFprobe / FFplay
     auto [c2, l2] = makeWin11Card("Движок FFmpeg / FFprobe (видео, аудио и редкие форматы фото)");
@@ -12379,20 +12386,22 @@ QWidget* MainWindow::createQuickLookTab() {
         qlFeedback->setText("⏳ Запущена установка Gyan.FFmpeg через winget…");
         QProcess::startDetached("cmd.exe", {"/c", "winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements & pause"});
     });
-    connect(saveBtn, &QPushButton::clicked, this, [chkOn, hkCombo, chkHover, delaySpin, sizeCombo, ffPathEdit, chkFfVid, chkFfAud, chkFfImg, chkWave, chkAutoPlay, volSpin, ffStatusLbl, qlFeedback]() {
+    connect(saveBtn, &QPushButton::clicked, this, [chkOn, hkCombo, chkHover, delaySpin, sizeCombo, chkOutside, chkAudioCompact, ffPathEdit, chkFfVid, chkFfAud, chkFfImg, chkWave, chkAutoPlay, volSpin, ffStatusLbl, qlFeedback]() {
         StereoQuickLookSettings ns;
-        ns.enabled             = chkOn->isChecked();
-        ns.hotkeyPreset        = hkCombo->currentIndex();
-        ns.hoverTriggerEnabled = chkHover->isChecked();
-        ns.hoverDelayMs        = delaySpin->value();
-        ns.windowSizePreset    = sizeCombo->currentIndex();
-        ns.ffmpegPath          = ffPathEdit->text().trimmed();
-        ns.useFfmpegForVideo   = chkFfVid->isChecked();
-        ns.useFfmpegForAudio   = chkFfAud->isChecked();
-        ns.useFfmpegForImages  = chkFfImg->isChecked();
-        ns.showWaveform        = chkWave->isChecked();
-        ns.autoPlayMedia       = chkAutoPlay->isChecked();
-        ns.defaultVolume       = volSpin->value();
+        ns.enabled                = chkOn->isChecked();
+        ns.hotkeyPreset           = hkCombo->currentIndex();
+        ns.hoverTriggerEnabled    = chkHover->isChecked();
+        ns.hoverDelayMs           = delaySpin->value();
+        ns.windowSizePreset       = sizeCombo->currentIndex();
+        ns.closeOnOutsideClick    = chkOutside->isChecked();
+        ns.audioCompactPlayerOnly = chkAudioCompact->isChecked();
+        ns.ffmpegPath             = ffPathEdit->text().trimmed();
+        ns.useFfmpegForVideo      = chkFfVid->isChecked();
+        ns.useFfmpegForAudio      = chkFfAud->isChecked();
+        ns.useFfmpegForImages     = chkFfImg->isChecked();
+        ns.showWaveform           = chkWave->isChecked();
+        ns.autoPlayMedia          = chkAutoPlay->isChecked();
+        ns.defaultVolume          = volSpin->value();
         StereoQuickLookEngine::instance().applySettings(ns);
         ffStatusLbl->setText(StereoQuickLookEngine::ffmpegVersionSummary());
         qlFeedback->setText("✓ Все настройки Stereo Quick Look и FFmpeg сохранены и применены.");
