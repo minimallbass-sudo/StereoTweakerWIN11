@@ -94,6 +94,7 @@ private:
     QWidget* createProcessesTab();
     QWidget* createModsTab();
     QWidget* createStereoOptimaizerTab();
+    QWidget* createQuickLookTab();
     QWidget* createAppSettingsTab();
     QWidget* createAiTab();
 

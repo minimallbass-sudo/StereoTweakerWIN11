@@ -325,18 +325,25 @@ void MainWindow::setupUi() {
 
     auto* central = new QWidget(this);
     central->setStyleSheet(
-        "QWidget { background: transparent; font-family: 'Segoe UI Variable', 'Segoe UI', sans-serif; }"
-        "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 0; }"
-        "QScrollBar::handle:vertical { background: rgba(255,255,255,0.22); border-radius: 4px; min-height: 28px; }"
-        "QScrollBar::handle:vertical:hover { background: rgba(96,205,255,0.55); }"
+        "QWidget { background: transparent; font-family: 'Segoe UI Variable', 'Segoe UI', sans-serif; color: #F3F3F3; }"
+        "QScrollBar:vertical { background: transparent; width: 6px; margin: 2px 0; }"
+        "QScrollBar::handle:vertical { background: rgba(255,255,255,0.22); border-radius: 3px; min-height: 28px; }"
+        "QScrollBar::handle:vertical:hover { background: rgba(255,255,255,0.42); }"
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-        "QScrollBar:horizontal { background: transparent; height: 8px; margin: 0 2px; }"
-        "QScrollBar::handle:horizontal { background: rgba(255,255,255,0.22); border-radius: 4px; min-width: 28px; }"
-        "QScrollBar::handle:horizontal:hover { background: rgba(96,205,255,0.55); }"
+        "QScrollBar:horizontal { background: transparent; height: 6px; margin: 0 2px; }"
+        "QScrollBar::handle:horizontal { background: rgba(255,255,255,0.22); border-radius: 3px; min-width: 28px; }"
+        "QScrollBar::handle:horizontal:hover { background: rgba(255,255,255,0.42); }"
         "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
-        "QHeaderView::section { background-color: rgba(255,255,255,0.075); color: rgba(255,255,255,0.88); font-weight: 600; border: none; border-right: 1px solid rgba(255,255,255,0.08); padding: 6px 8px; }"
-        "QHeaderView::section:hover { background-color: rgba(96,205,255,0.16); color: #FFFFFF; }"
-        "QToolTip { background-color: #1F242D; color: #FFFFFF; border: 1px solid rgba(96,205,255,0.4); border-radius: 6px; padding: 5px 8px; font-size: 11.5px; }"
+        "QHeaderView::section { background-color: rgba(255,255,255,0.045); color: rgba(255,255,255,0.86); font-weight: 600; border: none; border-bottom: 1px solid rgba(255,255,255,0.08); border-right: 1px solid rgba(255,255,255,0.06); padding: 6px 8px; }"
+        "QHeaderView::section:hover { background-color: rgba(255,255,255,0.09); color: #FFFFFF; }"
+        "QLineEdit, QSpinBox, QComboBox { background-color: rgba(255,255,255,0.055); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.09); border-bottom: 1px solid rgba(255,255,255,0.28); border-radius: 5px; padding: 4px 8px; }"
+        "QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-bottom: 2px solid #60CDFF; background-color: rgba(32,32,32,0.88); }"
+        "QComboBox QAbstractItemView { background-color: #2C2C2C; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; selection-background-color: rgba(96,205,255,0.22); }"
+        "QCheckBox { spacing: 8px; color: #F3F3F3; }"
+        "QCheckBox::indicator { width: 17px; height: 17px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.36); background: rgba(255,255,255,0.04); }"
+        "QCheckBox::indicator:hover { border-color: #60CDFF; }"
+        "QCheckBox::indicator:checked { background: #60CDFF; border-color: #60CDFF; }"
+        "QToolTip { background-color: #2C2C2C; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 5px 9px; font-size: 11.5px; }"
     );
     setCentralWidget(central);
 
@@ -344,13 +351,13 @@ void MainWindow::setupUi() {
     shellLayout->setContentsMargins(12, 12, 14, 12);
     shellLayout->setSpacing(12);
 
-    // --- Левая навигационная панель (Windows 11 Fluent) ---
+    // --- Левая навигационная панель (Windows 11 Fluent 2) ---
     m_sidebar = new QFrame(central);
     m_sidebar->setMinimumWidth(216);
     m_sidebar->setMaximumWidth(216);
     m_sidebar->setStyleSheet(
-        "QFrame#sidebar { background-color: rgba(255, 255, 255, 0.045); "
-        "border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 12px; }"
+        "QFrame#sidebar { background-color: rgba(32, 32, 32, 0.72); "
+        "border: 1px solid rgba(255, 255, 255, 0.075); border-radius: 10px; }"
     );
     m_sidebar->setObjectName("sidebar");
 
@@ -403,17 +410,17 @@ void MainWindow::setupUi() {
     auto makeTabStyle = [](bool active) {
         if (active) {
             return QString(
-                "QPushButton { text-align: left; background-color: rgba(96, 205, 255, 0.17); color: #FFFFFF; "
-                "border: none; border-left: 3px solid #60CDFF; border-radius: 7px; "
-                "padding: 8px 10px; font-size: 12.5px; font-weight: 600; }"
-                "QPushButton:hover { background-color: rgba(96, 205, 255, 0.24); }"
+                "QPushButton { text-align: left; background-color: rgba(255, 255, 255, 0.075); color: #FFFFFF; "
+                "border: none; border-left: 3px solid #60CDFF; border-radius: 6px; "
+                "padding: 7px 10px; font-size: 12.5px; font-weight: 600; }"
+                "QPushButton:hover { background-color: rgba(255, 255, 255, 0.11); }"
             );
         }
         return QString(
             "QPushButton { text-align: left; background: transparent; color: rgba(255, 255, 255, 0.78); "
-            "border: none; border-left: 3px solid transparent; border-radius: 7px; "
-            "padding: 8px 10px; font-size: 12.5px; font-weight: 500; }"
-            "QPushButton:hover { background-color: rgba(255, 255, 255, 0.08); color: #FFFFFF; }"
+            "border: none; border-left: 3px solid transparent; border-radius: 6px; "
+            "padding: 7px 10px; font-size: 12.5px; font-weight: 500; }"
+            "QPushButton:hover { background-color: rgba(255, 255, 255, 0.06); color: #FFFFFF; }"
         );
     };
 
@@ -433,13 +440,15 @@ void MainWindow::setupUi() {
         "StereoTalk",
         "Stereo Partition Disk",
         "Stereo Switcher",
-        "Stereo Tree"
+        "Stereo Tree",
+        "Stereo Quick Look"
     };
     const QStringList tabGlyphs = {
         "\uE713", "\uE8FD", "\uE71D", "\uE74D",
         "\uE7E8", "\uE9F9", "\uE74C", "\uE9D9",
         "\uE895", "\uE719", "\uE950", "\uE99A",
-        "\uE720", "\uEDA2", "\uE765", "\uE8B7"
+        "\uE720", "\uEDA2", "\uE765", "\uE8B7",
+        "\uE890"
     };
 
     m_navButtons.resize(tabNames.size());
@@ -465,7 +474,7 @@ void MainWindow::setupUi() {
         {"Система",        "\uE9D9", "#6CCB5F", {0, 4, 5, 7, 8}},
         {"Память",         "\uEDA2", "#F59E0B", {13, 15, 6}},
         {"Программы Win",  "\uE71D", "#B4A0FF", {2, 3, 9}},
-        {"Помощник",       "\uE99A", "#24D37F", {11, 12, 14}}
+        {"Помощник",       "\uE99A", "#24D37F", {11, 12, 14, 16}}
     };
 
     auto groupBtns = std::make_shared<QVector<QPushButton*>>();
@@ -627,7 +636,7 @@ void MainWindow::setupUi() {
         "QPushButton:hover { background-color: rgba(96, 205, 255, 0.26); color: #FFFFFF; }"
     );
     connect(appSettingsSideBtn, &QPushButton::clicked, this, [this, makeTabStyle, tabGlyphs]() {
-        switchTab(16);
+        switchTab(17);
         if (m_pageHeaderTitle) m_pageHeaderTitle->setText("Настройки программы");
         for (int k = 0; k < m_navButtons.size(); ++k) {
             m_navButtons[k]->setStyleSheet(makeTabStyle(false));
@@ -667,7 +676,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.30", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.31", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -1084,6 +1093,7 @@ void MainWindow::setupUi() {
     m_stack->addWidget(createStereoOptimaizerTab());
     m_stack->addWidget(m_stereoSwitcherWidget);
     m_stack->addWidget(m_stereoTreeWidget);
+    m_stack->addWidget(createQuickLookTab());
     m_stack->addWidget(createAppSettingsTab());
     m_tabLoadingOverlay = new CircularLoadingOverlay(m_stack);
     m_stack->installEventFilter(m_tabLoadingOverlay);
@@ -12191,6 +12201,214 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     QMainWindow::closeEvent(event);
 }
 
+QWidget* MainWindow::createQuickLookTab() {
+    auto* page = new QWidget(this);
+    page->setStyleSheet("background: transparent;");
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 4, 0, 0);
+    root->setSpacing(10);
+
+    auto* titleLbl = new QLabel("Stereo Quick Look", page);
+    titleLbl->setStyleSheet("color:#FFFFFF;font-size:19px;font-weight:600;");
+    auto* subLbl = new QLabel("Мгновенный предпросмотр файлов в стиле Windows 11 от летающего помощника на базе FFmpeg / FFprobe: фото, видео с перемоткой, аудио с волной, архивы и текст.", page);
+    subLbl->setWordWrap(true);
+    subLbl->setStyleSheet("color:rgba(255,255,255,0.68);font-size:12px;");
+    root->addWidget(titleLbl);
+    root->addWidget(subLbl);
+
+    auto* scroll = new QScrollArea(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setStyleSheet("QScrollArea{background:transparent;border:none;}");
+    auto* host = new QWidget(scroll);
+    host->setStyleSheet("background:transparent;");
+    auto* lay = new QVBoxLayout(host);
+    lay->setContentsMargins(0, 0, 8, 12);
+    lay->setSpacing(10);
+
+    auto makeWin11Card = [&](const QString& hdr) -> QPair<QFrame*, QVBoxLayout*> {
+        auto* c = new QFrame(host);
+        c->setStyleSheet("QFrame{background-color:rgba(43,43,43,0.78);border:1px solid rgba(255,255,255,0.08);border-radius:8px;}");
+        auto* cl = new QVBoxLayout(c);
+        cl->setContentsMargins(16, 13, 16, 13);
+        cl->setSpacing(9);
+        auto* hl = new QLabel(hdr, c);
+        hl->setStyleSheet("color:#FFFFFF;font-size:13.5px;font-weight:600;border:none;background:transparent;");
+        cl->addWidget(hl);
+        lay->addWidget(c);
+        return {c, cl};
+    };
+
+    StereoQuickLookSettings s = StereoQuickLookEngine::loadSettings();
+
+    // 1. Активация и триггеры
+    auto [c1, l1] = makeWin11Card("Активация, горячие клавиши и размер окна");
+    auto* chkOn = new QCheckBox("Включить Stereo Quick Look (летающий помощник подлетает к курсору и раскрывает предпросмотр)", c1);
+    chkOn->setChecked(s.enabled);
+
+    auto* rowHk = new QHBoxLayout();
+    auto* hkCombo = new QComboBox(c1);
+    hkCombo->addItems({"Пробел (Space)", "Alt + Пробел", "F3", "Ctrl + Q", "Отключено (только наведение)"});
+    hkCombo->setCurrentIndex(qBound(0, s.hotkeyPreset, 4));
+    rowHk->addWidget(new QLabel("Горячая клавиша в Проводнике / на Рабочем столе:", c1));
+    rowHk->addWidget(hkCombo);
+    rowHk->addStretch();
+
+    auto* chkHover = new QCheckBox("Открывать автоматически при наведении курсора на файл (без нажатия клавиши)", c1);
+    chkHover->setChecked(s.hoverTriggerEnabled);
+
+    auto* rowDelay = new QHBoxLayout();
+    auto* delaySpin = new QSpinBox(c1);
+    delaySpin->setRange(250, 3000);
+    delaySpin->setSingleStep(50);
+    delaySpin->setValue(s.hoverDelayMs);
+    delaySpin->setSuffix(" мс");
+    rowDelay->addWidget(new QLabel("Задержка перед открытием при наведении:", c1));
+    rowDelay->addWidget(delaySpin);
+    rowDelay->addSpacing(18);
+    auto* sizeCombo = new QComboBox(c1);
+    sizeCombo->addItems({"Компактный (580×440)", "Обычный Windows 11 (720×540)", "Крупный (900×660)"});
+    sizeCombo->setCurrentIndex(qBound(0, s.windowSizePreset, 2));
+    rowDelay->addWidget(new QLabel("Размер окна:", c1));
+    rowDelay->addWidget(sizeCombo);
+    rowDelay->addStretch();
+
+    l1->addWidget(chkOn);
+    l1->addLayout(rowHk);
+    l1->addWidget(chkHover);
+    l1->addLayout(rowDelay);
+
+    // 2. Движок FFmpeg / FFprobe / FFplay
+    auto [c2, l2] = makeWin11Card("Движок FFmpeg / FFprobe (видео, аудио и редкие форматы фото)");
+    auto* ffStatusLbl = new QLabel(StereoQuickLookEngine::ffmpegVersionSummary(), c2);
+    ffStatusLbl->setWordWrap(true);
+    ffStatusLbl->setStyleSheet("color:#6CCB5F;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:6px;padding:8px 10px;font-family:'Cascadia Mono','Consolas',monospace;font-size:11.5px;");
+    if (StereoQuickLookEngine::findFfmpegPath().isEmpty()) {
+        ffStatusLbl->setStyleSheet("color:#FCE100;background:rgba(252,225,0,0.08);border:1px solid rgba(252,225,0,0.28);border-radius:6px;padding:8px 10px;font-size:11.5px;");
+    }
+
+    auto* ffPathRow = new QHBoxLayout();
+    auto* ffPathEdit = new QLineEdit(s.ffmpegPath, c2);
+    ffPathEdit->setPlaceholderText("Автопоиск на дисках и в PATH (оставьте пустым или укажите ffmpeg.exe)");
+    auto* ffBrowseBtn = new QPushButton("Обзор…", c2);
+    auto* ffRescanBtn = new QPushButton("🔍 Найти на дисках", c2);
+    auto* ffInstallBtn = new QPushButton("⬇ Установить FFmpeg (winget)", c2);
+    for (auto* b : {ffBrowseBtn, ffRescanBtn, ffInstallBtn}) {
+        b->setCursor(Qt::PointingHandCursor);
+        b->setStyleSheet("QPushButton{background:rgba(255,255,255,0.07);color:#FFFFFF;border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:5px 11px;font-size:12px;}QPushButton:hover{background:rgba(255,255,255,0.13);}");
+    }
+    ffPathRow->addWidget(ffPathEdit, 1);
+    ffPathRow->addWidget(ffBrowseBtn);
+    ffPathRow->addWidget(ffRescanBtn);
+    ffPathRow->addWidget(ffInstallBtn);
+
+    auto* chkFfVid = new QCheckBox("Использовать FFmpeg для видео (MP4, MKV, AVI, MOV, WebM — кадры, перемотка, снятие PNG, экспорт MP3/GIF)", c2);
+    chkFfVid->setChecked(s.useFfmpegForVideo);
+    auto* chkFfAud = new QCheckBox("Использовать FFmpeg для аудио (MP3, FLAC, OGG, OPUS, M4A — декодирование, теги и обложка)", c2);
+    chkFfAud->setChecked(s.useFfmpegForAudio);
+    auto* chkFfImg = new QCheckBox("Использовать FFmpeg для редких изображений (HEIC, AVIF, PSD, TGA, WebP)", c2);
+    chkFfImg->setChecked(s.useFfmpegForImages);
+    auto* chkWave = new QCheckBox("Строить визуальную волну звука (Waveform), если у трека нет обложки", c2);
+    chkWave->setChecked(s.showWaveform);
+    auto* chkAutoPlay = new QCheckBox("Автоматически начинать воспроизведение аудио и видео при открытии", c2);
+    chkAutoPlay->setChecked(s.autoPlayMedia);
+
+    auto* volRow = new QHBoxLayout();
+    auto* volSpin = new QSpinBox(c2);
+    volSpin->setRange(0, 100);
+    volSpin->setValue(s.defaultVolume);
+    volSpin->setSuffix(" %");
+    volRow->addWidget(new QLabel("Громкость плеера по умолчанию:", c2));
+    volRow->addWidget(volSpin);
+    volRow->addStretch();
+
+    l2->addWidget(ffStatusLbl);
+    l2->addLayout(ffPathRow);
+    l2->addWidget(chkFfVid);
+    l2->addWidget(chkFfAud);
+    l2->addWidget(chkFfImg);
+    l2->addWidget(chkWave);
+    l2->addWidget(chkAutoPlay);
+    l2->addLayout(volRow);
+
+    // 3. Инструменты и тест
+    auto [c3, l3] = makeWin11Card("Поддерживаемые инструменты предпросмотра");
+    auto* featLbl = new QLabel(
+        "• Фото и анимации: перелистывание ←/→ по папке, поворот ±90°, экранная лупа 2.8x, зум колёсиком, копирование в буфер, кнопка «Изменить (Фото Win 11)», кнопка «Распознать ИИ».\n"
+        "• Видео (FFmpeg): чтение кодека/FPS/разрешения через FFprobe, перемотка по таймлайну и ±10с, «Снять кадр PNG», «Извлечь MP3», «Сделать GIF (5с)», запуск FFplay.\n"
+        "• Аудио (FFmpeg): MP3, WAV, FLAC, OGG, OPUS, M4A, AAC — обложка альбома / волна сигнала, полная перемотка и регулировка громкости.\n"
+        "• Архивы, текст и папки: просмотр списка файлов в ZIP/7z/TAR, чтение кода и логов с копированием, обзор содержимого папок.", c3);
+    featLbl->setWordWrap(true);
+    featLbl->setStyleSheet("color:rgba(255,255,255,0.78);font-size:12px;border:none;background:transparent;");
+    l3->addWidget(featLbl);
+
+    auto* qlFeedback = new QLabel("", host);
+    qlFeedback->setStyleSheet("color:#6CCB5F;font-size:12px;font-weight:600;");
+
+    auto* actRow = new QHBoxLayout();
+    auto* saveBtn = new QPushButton("💾 Сохранить и применить настройки", host);
+    saveBtn->setCursor(Qt::PointingHandCursor);
+    saveBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:6px;padding:7px 16px;font-size:12.5px;font-weight:600;}QPushButton:hover{background:#7CD6FF;}");
+    auto* testBtn = new QPushButton("👁 Протестировать на файле…", host);
+    testBtn->setCursor(Qt::PointingHandCursor);
+    testBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.14);border-radius:6px;padding:7px 14px;font-size:12.5px;font-weight:500;}QPushButton:hover{background:rgba(255,255,255,0.14);}");
+    actRow->addWidget(saveBtn);
+    actRow->addWidget(testBtn);
+    actRow->addStretch();
+    lay->addLayout(actRow);
+    lay->addWidget(qlFeedback);
+    lay->addStretch();
+
+    connect(ffBrowseBtn, &QPushButton::clicked, this, [this, ffPathEdit]() {
+        QString p = QFileDialog::getOpenFileName(this, "Укажите ffmpeg.exe", "", "FFmpeg (ffmpeg.exe);;Все файлы (*.*)");
+        if (!p.isEmpty()) ffPathEdit->setText(QDir::toNativeSeparators(p));
+    });
+    connect(ffRescanBtn, &QPushButton::clicked, this, [ffPathEdit, ffStatusLbl, qlFeedback]() {
+        StereoQuickLookSettings cur = StereoQuickLookEngine::loadSettings();
+        cur.ffmpegPath = ffPathEdit->text().trimmed();
+        StereoQuickLookEngine::saveSettings(cur);
+        QString sum = StereoQuickLookEngine::ffmpegVersionSummary();
+        ffStatusLbl->setText(sum);
+        bool ok = !StereoQuickLookEngine::findFfmpegPath().isEmpty();
+        ffStatusLbl->setStyleSheet(ok
+            ? "color:#6CCB5F;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:6px;padding:8px 10px;font-family:'Cascadia Mono','Consolas',monospace;font-size:11.5px;"
+            : "color:#FCE100;background:rgba(252,225,0,0.08);border:1px solid rgba(252,225,0,0.28);border-radius:6px;padding:8px 10px;font-size:11.5px;");
+        qlFeedback->setText(ok ? "✓ Модули FFmpeg обнаружены и подключены." : "⚠ FFmpeg не найден — нажмите «Установить FFmpeg (winget)».");
+    });
+    connect(ffInstallBtn, &QPushButton::clicked, this, [qlFeedback]() {
+        qlFeedback->setText("⏳ Запущена установка Gyan.FFmpeg через winget…");
+        QProcess::startDetached("cmd.exe", {"/c", "winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements & pause"});
+    });
+    connect(saveBtn, &QPushButton::clicked, this, [chkOn, hkCombo, chkHover, delaySpin, sizeCombo, ffPathEdit, chkFfVid, chkFfAud, chkFfImg, chkWave, chkAutoPlay, volSpin, ffStatusLbl, qlFeedback]() {
+        StereoQuickLookSettings ns;
+        ns.enabled             = chkOn->isChecked();
+        ns.hotkeyPreset        = hkCombo->currentIndex();
+        ns.hoverTriggerEnabled = chkHover->isChecked();
+        ns.hoverDelayMs        = delaySpin->value();
+        ns.windowSizePreset    = sizeCombo->currentIndex();
+        ns.ffmpegPath          = ffPathEdit->text().trimmed();
+        ns.useFfmpegForVideo   = chkFfVid->isChecked();
+        ns.useFfmpegForAudio   = chkFfAud->isChecked();
+        ns.useFfmpegForImages  = chkFfImg->isChecked();
+        ns.showWaveform        = chkWave->isChecked();
+        ns.autoPlayMedia       = chkAutoPlay->isChecked();
+        ns.defaultVolume       = volSpin->value();
+        StereoQuickLookEngine::instance().applySettings(ns);
+        ffStatusLbl->setText(StereoQuickLookEngine::ffmpegVersionSummary());
+        qlFeedback->setText("✓ Все настройки Stereo Quick Look и FFmpeg сохранены и применены.");
+    });
+    connect(testBtn, &QPushButton::clicked, this, [this]() {
+        QString f = QFileDialog::getOpenFileName(this, "Выберите файл (фото, видео, аудио, архив, текст) для Stereo Quick Look");
+        if (!f.isEmpty()) {
+            StereoQuickLookEngine::instance().previewFileAtCursor(f, QCursor::pos());
+        }
+    });
+
+    scroll->setWidget(host);
+    root->addWidget(scroll, 1);
+    return page;
+}
+
 QWidget* MainWindow::createAppSettingsTab() {
     auto* page = new QWidget(this);
     page->setStyleSheet("background: transparent;");
@@ -12361,68 +12579,21 @@ QWidget* MainWindow::createAppSettingsTab() {
         feedbackLbl->setText("✓ Настройки Stereo Agent применены (задержка скрытия: " + QString::number(s.autoHideSeconds) + " сек).");
     });
 
-    // === 2.5 Настройки Stereo Quick Look (предпросмотр файлов от летающего помощника) ===
-    auto [qlCard, qlL] = makeCard("👁 Stereo Quick Look (Предпросмотр файлов от летающего помощника)", "rgba(180,160,255,0.36)");
-    StereoQuickLookSettings qlSt = StereoQuickLookEngine::loadSettings();
-    auto* chkQlOn = new QCheckBox("Включить Stereo Quick Look (помощник подлетает к файлу и раскрывает предпросмотр фото, аудио, видео и текста)", qlCard);
-    chkQlOn->setChecked(qlSt.enabled);
-
-    auto* qlRow1 = new QHBoxLayout();
-    auto* qlHkCombo = new QComboBox(qlCard);
-    qlHkCombo->addItems({"Пробел (Space)", "Alt + Пробел", "F3", "Ctrl + Q", "Отключено (только наведение)"});
-    qlHkCombo->setCurrentIndex(qBound(0, qlSt.hotkeyPreset, 4));
-    qlHkCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:4px 8px;}");
-    qlRow1->addWidget(new QLabel("Горячая клавиша в Проводнике / на Рабочем столе:", qlCard));
-    qlRow1->addWidget(qlHkCombo);
-    qlRow1->addStretch();
-
-    auto* chkQlHover = new QCheckBox("Открывать автоматически при наведении курсора на файл (без нажатия клавиши)", qlCard);
-    chkQlHover->setChecked(qlSt.hoverTriggerEnabled);
-
-    auto* qlRow2 = new QHBoxLayout();
-    auto* qlDelaySpin = new QSpinBox(qlCard);
-    qlDelaySpin->setRange(250, 3000);
-    qlDelaySpin->setSingleStep(50);
-    qlDelaySpin->setValue(qlSt.hoverDelayMs);
-    qlDelaySpin->setSuffix(" мс");
-    qlDelaySpin->setStyleSheet("QSpinBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:4px 8px;}");
-    qlRow2->addWidget(new QLabel("Время удержания курсора при наведении:", qlCard));
-    qlRow2->addWidget(qlDelaySpin);
-    qlRow2->addStretch();
-
-    auto* qlBtnRow = new QHBoxLayout();
-    auto* qlSaveBtn = new QPushButton("💾 Применить настройки Quick Look", qlCard);
-    qlSaveBtn->setCursor(Qt::PointingHandCursor);
-    qlSaveBtn->setStyleSheet("QPushButton{background:rgba(180,160,255,0.22);color:#FFFFFF;border:1px solid rgba(180,160,255,0.50);border-radius:7px;padding:6px 14px;font-weight:700;}QPushButton:hover{background:rgba(180,160,255,0.36);}");
-    auto* qlTestBtn = new QPushButton("👁 Тест предпросмотра (выбрать файл)", qlCard);
-    qlTestBtn->setCursor(Qt::PointingHandCursor);
-    qlTestBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#60CDFF;border:1px solid rgba(96,205,255,0.42);border-radius:7px;padding:6px 14px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.32);color:#fff;}");
-    qlBtnRow->addWidget(qlSaveBtn);
-    qlBtnRow->addWidget(qlTestBtn);
-    qlBtnRow->addStretch();
-
-    qlL->addWidget(chkQlOn);
-    qlL->addLayout(qlRow1);
-    qlL->addWidget(chkQlHover);
-    qlL->addLayout(qlRow2);
-    qlL->addLayout(qlBtnRow);
-
-    connect(qlSaveBtn, &QPushButton::clicked, this, [chkQlOn, qlHkCombo, chkQlHover, qlDelaySpin, feedbackLbl]() {
-        StereoQuickLookSettings s;
-        s.enabled = chkQlOn->isChecked();
-        s.hotkeyPreset = qlHkCombo->currentIndex();
-        s.hoverTriggerEnabled = chkQlHover->isChecked();
-        s.hoverDelayMs = qlDelaySpin->value();
-        StereoQuickLookEngine::instance().applySettings(s);
-        feedbackLbl->setText(QString("✓ Stereo Quick Look сохранён (клавиша: %1, наведение: %2, %3 мс).")
-            .arg(qlHkCombo->currentText(), s.hoverTriggerEnabled ? "вкл" : "выкл").arg(s.hoverDelayMs));
+    // === 2.5 Ссылка на Stereo Quick Look (перенесён в категорию «Помощник») ===
+    auto [qlCard, qlL] = makeCard("👁 Stereo Quick Look (FFmpeg предпросмотр файлов)", "rgba(96,205,255,0.28)");
+    auto* qlMoveRow = new QHBoxLayout();
+    auto* qlMoveLbl = new QLabel("Все настройки Stereo Quick Look (FFmpeg/FFprobe, триггеры, медиа, лупа, ИИ Vision) находятся в разделе «Помощник → Stereo Quick Look».", qlCard);
+    qlMoveLbl->setWordWrap(true);
+    qlMoveLbl->setStyleSheet("color:rgba(255,255,255,0.75);font-size:12px;");
+    auto* qlOpenTabBtn = new QPushButton("Открыть Stereo Quick Look →", qlCard);
+    qlOpenTabBtn->setCursor(Qt::PointingHandCursor);
+    qlOpenTabBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:6px;padding:6px 14px;font-weight:600;}QPushButton:hover{background:#7CD6FF;}");
+    connect(qlOpenTabBtn, &QPushButton::clicked, this, [this]() {
+        if (m_navButtons.size() > 16) m_navButtons[16]->click();
     });
-    connect(qlTestBtn, &QPushButton::clicked, this, [this]() {
-        QString f = QFileDialog::getOpenFileName(this, "Выберите файл для теста Stereo Quick Look");
-        if (!f.isEmpty()) {
-            StereoQuickLookEngine::instance().previewFileAtCursor(f, QCursor::pos());
-        }
-    });
+    qlMoveRow->addWidget(qlMoveLbl, 1);
+    qlMoveRow->addWidget(qlOpenTabBtn);
+    qlL->addLayout(qlMoveRow);
 
     // === 3. Настройки переводчика А⇄Я ===
     auto [trCard, trL] = makeCard("🌐 Переводчик выделенного текста (А⇄Я)", "rgba(52,211,153,0.32)");

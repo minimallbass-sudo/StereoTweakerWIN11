@@ -1,6 +1,7 @@
 #include "StereoQuickLook.h"
 #include "StereoAiWidget.h"
 #include "AiAssistant.h"
+#include "Win11Backdrop.h"
 #include <windows.h>
 #include <mmsystem.h>
 #include <shellapi.h>
@@ -30,6 +31,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileIconProvider>
 #include <QDateTime>
 #include <QSettings>
@@ -41,12 +43,17 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QApplication>
+#include <QStandardPaths>
+#include <QCoreApplication>
 #include <thread>
 #include <cmath>
 
 namespace {
     HHOOK g_qlKeyHook = nullptr;
     StereoQuickLookEngine* g_qlEnginePtr = nullptr;
+    QString g_cachedFfmpeg;
+    QString g_cachedFfprobe;
+    QString g_cachedFfplay;
 
     bool isExplorerOrDesktopHwnd(HWND hwnd) {
         if (!hwnd) return false;
@@ -76,8 +83,8 @@ namespace {
             if (kb && !(kb->flags & LLKHF_INJECTED)) {
                 auto st = StereoQuickLookEngine::loadSettings();
                 if (st.enabled && st.hotkeyPreset != 4) {
-                    bool altDown  = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                    bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    bool altDown   = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                    bool ctrlDown  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                     bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
                     bool match = false;
                     if (st.hotkeyPreset == 0 && kb->vkCode == VK_SPACE && !altDown && !ctrlDown && !shiftDown) match = true;
@@ -90,7 +97,7 @@ namespace {
                             QMetaObject::invokeMethod(g_qlEnginePtr, []() {
                                 StereoQuickLookEngine::instance().closePopup();
                             }, Qt::QueuedConnection);
-                            return 1; // проглатываем Space при закрытии
+                            return 1;
                         }
                         HWND fg = GetForegroundWindow();
                         if (isExplorerOrDesktopHwnd(fg) && !isEditingTextInForeground()) {
@@ -120,30 +127,240 @@ namespace {
     QString formatTimeMs(qint64 ms) {
         if (ms < 0) ms = 0;
         qint64 sec = ms / 1000;
+        if (sec >= 3600) {
+            return QString("%1:%2:%3").arg(sec / 3600).arg((sec % 3600) / 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0'));
+        }
         return QString("%1:%2").arg(sec / 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0'));
     }
 
     bool isImageExt(const QString& ext) {
-        static const QStringList exts = {"png", "jpg", "jpeg", "bmp", "webp", "gif", "ico", "tif", "tiff"};
+        static const QStringList exts = {
+            "png", "jpg", "jpeg", "bmp", "webp", "gif", "ico", "tif", "tiff",
+            "heic", "heif", "avif", "tga", "psd", "dds", "svg"
+        };
         return exts.contains(ext.toLower());
     }
     bool isAudioExt(const QString& ext) {
-        static const QStringList exts = {"mp3", "wav", "wma", "m4a", "flac", "ogg", "aac"};
+        static const QStringList exts = {"mp3", "wav", "wma", "m4a", "flac", "ogg", "opus", "aac", "aiff", "alac"};
         return exts.contains(ext.toLower());
     }
     bool isVideoExt(const QString& ext) {
-        static const QStringList exts = {"mp4", "avi", "wmv", "mov", "mkv", "webm", "m4v"};
+        static const QStringList exts = {"mp4", "avi", "wmv", "mov", "mkv", "webm", "m4v", "flv", "ts", "3gp", "mpeg", "mpg"};
+        return exts.contains(ext.toLower());
+    }
+    bool isArchiveExt(const QString& ext) {
+        static const QStringList exts = {"zip", "7z", "tar", "gz", "tgz", "rar"};
         return exts.contains(ext.toLower());
     }
     bool isTextExt(const QString& ext) {
         static const QStringList exts = {
             "txt", "md", "json", "xml", "ini", "log", "csv", "cpp", "h", "hpp", "c", "py",
-            "js", "ts", "html", "css", "bat", "ps1", "cfg", "yml", "yaml", "reg", "sql"
+            "js", "ts", "html", "css", "bat", "ps1", "cfg", "yml", "yaml", "reg", "sql", "cmake", "sh"
         };
         return exts.contains(ext.toLower());
     }
 
-    // Отправка картинки base64 в настроенный OpenAI-совместимый Vision API или локальный Ollama
+    QString findToolExe(const QString& exeName, const QString& customFfmpegPath) {
+        if (!customFfmpegPath.isEmpty()) {
+            QFileInfo cfi(customFfmpegPath);
+            if (exeName.compare("ffmpeg.exe", Qt::CaseInsensitive) == 0 && cfi.exists()) return cfi.absoluteFilePath();
+            QString sibling = cfi.absolutePath() + "/" + exeName;
+            if (QFileInfo::exists(sibling)) return QDir::toNativeSeparators(sibling);
+        }
+        QString inPath = QStandardPaths::findExecutable(exeName);
+        if (!inPath.isEmpty() && QFileInfo::exists(inPath)) return QDir::toNativeSeparators(inPath);
+
+        const QString appDir = QCoreApplication::applicationDirPath();
+        const QString local = qEnvironmentVariable("LOCALAPPDATA");
+        const QStringList directCandidates = {
+            appDir + "/bin/" + exeName,
+            appDir + "/" + exeName,
+            "C:/ffmpeg/bin/" + exeName,
+            "C:/Program Files/ffmpeg/bin/" + exeName,
+            "C:/Program Files/digiKam/" + exeName,
+            "C:/Program Files/Softdeluxe/Free Download Manager/" + exeName
+        };
+        for (const QString& c : directCandidates) {
+            if (QFileInfo::exists(c)) return QDir::toNativeSeparators(c);
+        }
+
+        // Поиск в WinGet, Hermes и пользовательских папках на дисках
+        auto scanSub = [&](const QString& rootDir, int maxDepth) -> QString {
+            QDir root(rootDir);
+            if (!root.exists()) return {};
+            QList<QPair<QString, int>> queue = {{rootDir, 0}};
+            while (!queue.isEmpty()) {
+                auto [cur, depth] = queue.takeFirst();
+                QString direct = cur + "/" + exeName;
+                if (QFileInfo::exists(direct)) return QDir::toNativeSeparators(direct);
+                if (depth >= maxDepth) continue;
+                QDir d(cur);
+                const auto subs = d.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+                for (const auto& s : subs) {
+                    QString nm = s.fileName().toLower();
+                    if (depth == 0 && rootDir.contains("WinGet", Qt::CaseInsensitive) && !nm.contains("ffmpeg")) continue;
+                    queue.append({s.absoluteFilePath(), depth + 1});
+                }
+            }
+            return {};
+        };
+
+        const QStringList rootsToScan = {
+            local + "/Microsoft/WinGet/Packages",
+            local + "/hermes/tools",
+            "E:/Мои приложения",
+            "D:/ffmpeg",
+            "E:/ffmpeg"
+        };
+        for (const QString& r : rootsToScan) {
+            QString found = scanSub(r, 3);
+            if (!found.isEmpty()) return found;
+        }
+        return {};
+    }
+
+    QByteArray runProcessCapture(const QString& exe, const QStringList& args, int timeoutMs = 15000) {
+        if (exe.isEmpty()) return {};
+        QProcess proc;
+        proc.start(exe, args);
+        if (!proc.waitForStarted(4000)) return {};
+        if (!proc.waitForFinished(timeoutMs)) {
+            proc.kill();
+            proc.waitForFinished(1500);
+            return {};
+        }
+        return proc.readAllStandardOutput();
+    }
+
+    QImage decodeImageViaFfmpeg(const QString& filePath) {
+        QString ff = StereoQuickLookEngine::findFfmpegPath();
+        if (ff.isEmpty()) return {};
+        QByteArray png = runProcessCapture(ff, {
+            "-hide_banner", "-loglevel", "error",
+            "-i", filePath, "-frames:v", "1",
+            "-f", "image2pipe", "-vcodec", "png", "-"
+        }, 12000);
+        if (png.isEmpty()) return {};
+        QImage img;
+        img.loadFromData(png, "PNG");
+        return img;
+    }
+
+    struct MediaProbeInfo {
+        qint64 durationMs = 0;
+        int width = 0;
+        int height = 0;
+        QString videoCodec;
+        QString audioCodec;
+        QString fpsText;
+        QString bitrateText;
+        QString artist;
+        QString title;
+        QString album;
+    };
+
+    MediaProbeInfo probeMediaViaFfprobe(const QString& filePath) {
+        MediaProbeInfo info;
+        QString fp = StereoQuickLookEngine::findFfprobePath();
+        if (fp.isEmpty()) return info;
+        QByteArray raw = runProcessCapture(fp, {
+            "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", filePath
+        }, 8000);
+        if (raw.isEmpty()) return info;
+        QJsonDocument doc = QJsonDocument::fromJson(raw);
+        QJsonObject root = doc.object();
+        QJsonObject fmt = root["format"].toObject();
+        double durSec = fmt["duration"].toString().toDouble();
+        if (durSec > 0.0) info.durationMs = static_cast<qint64>(durSec * 1000.0);
+        qint64 br = fmt["bit_rate"].toString().toLongLong();
+        if (br > 0) info.bitrateText = QString("%1 кбит/с").arg(br / 1000);
+        QJsonObject tags = fmt["tags"].toObject();
+        info.artist = tags["artist"].toString(tags["ARTIST"].toString());
+        info.title  = tags["title"].toString(tags["TITLE"].toString());
+        info.album  = tags["album"].toString(tags["ALBUM"].toString());
+
+        const QJsonArray streams = root["streams"].toArray();
+        for (const auto& sv : streams) {
+            QJsonObject s = sv.toObject();
+            QString ct = s["codec_type"].toString();
+            if (ct == "video" && info.videoCodec.isEmpty()) {
+                info.videoCodec = s["codec_name"].toString().toUpper();
+                info.width = s["width"].toInt();
+                info.height = s["height"].toInt();
+                QString fr = s["avg_frame_rate"].toString();
+                if (fr.contains('/')) {
+                    auto parts = fr.split('/');
+                    double den = parts.value(1).toDouble();
+                    if (den > 0) info.fpsText = QString::number(parts.value(0).toDouble() / den, 'f', 1) + " FPS";
+                }
+            } else if (ct == "audio" && info.audioCodec.isEmpty()) {
+                info.audioCodec = s["codec_name"].toString().toUpper();
+            }
+        }
+        return info;
+    }
+
+    QImage extractVideoFrameFfmpeg(const QString& filePath, qint64 posMs, int maxWidth = 840) {
+        QString ff = StereoQuickLookEngine::findFfmpegPath();
+        if (ff.isEmpty()) return {};
+        QString ss = QString::number(qMax<qint64>(0, posMs) / 1000.0, 'f', 2);
+        QByteArray png = runProcessCapture(ff, {
+            "-hide_banner", "-loglevel", "error",
+            "-ss", ss, "-i", filePath,
+            "-frames:v", "1",
+            "-vf", QString("scale='min(%1,iw)':-2").arg(maxWidth),
+            "-f", "image2pipe", "-vcodec", "png", "-"
+        }, 9000);
+        if (png.isEmpty()) return {};
+        QImage img;
+        img.loadFromData(png, "PNG");
+        return img;
+    }
+
+    QImage extractAudioVisualFfmpeg(const QString& filePath, bool wantWaveform) {
+        QString ff = StereoQuickLookEngine::findFfmpegPath();
+        if (ff.isEmpty()) return {};
+        // 1. Пробуем вытащить встроенную обложку альбома
+        QByteArray cover = runProcessCapture(ff, {
+            "-hide_banner", "-loglevel", "error",
+            "-i", filePath, "-an", "-vcodec", "png", "-frames:v", "1",
+            "-f", "image2pipe", "-"
+        }, 5000);
+        if (!cover.isEmpty()) {
+            QImage img;
+            if (img.loadFromData(cover, "PNG") && !img.isNull()) return img;
+        }
+        if (!wantWaveform) return {};
+        // 2. Генерируем стильную волну Windows 11 Fluent (#60CDFF)
+        QByteArray wave = runProcessCapture(ff, {
+            "-hide_banner", "-loglevel", "error",
+            "-i", filePath, "-t", "120",
+            "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=660x180:colors=#60CDFF",
+            "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"
+        }, 10000);
+        if (!wave.isEmpty()) {
+            QImage img;
+            if (img.loadFromData(wave, "PNG") && !img.isNull()) return img;
+        }
+        return {};
+    }
+
+    QString decodeAudioToTempWav(const QString& filePath) {
+        QString ff = StereoQuickLookEngine::findFfmpegPath();
+        if (ff.isEmpty()) return {};
+        QString tmpDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/StereoQuickLook";
+        QDir().mkpath(tmpDir);
+        QString outWav = QDir::toNativeSeparators(tmpDir + QString("/ql_%1.wav").arg(QDateTime::currentMSecsSinceEpoch() % 1000000));
+        QProcess proc;
+        proc.start(ff, {
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-i", filePath, "-vn", "-ac", "2", "-ar", "44100", "-acodec", "pcm_s16le", outWav
+        });
+        if (!proc.waitForStarted(4000)) return {};
+        if (!proc.waitForFinished(20000)) { proc.kill(); proc.waitForFinished(1500); return {}; }
+        return (QFileInfo::exists(outWav) && QFileInfo(outWav).size() > 128) ? outWav : QString();
+    }
+
     QString callVisionAi(const QImage& img, const QString& filePath) {
         QImage scaled = img.scaled(768, 768, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         QByteArray jpegBytes;
@@ -190,7 +407,6 @@ namespace {
             return QString::fromUtf8(resp);
         };
 
-        // 1. Пробуем облачный OpenAI-совместимый Vision API, если указан ключ
         if (!apiUrl.isEmpty() && !apiKey.isEmpty()) {
             QJsonObject textPart{{"type", "text"}, {"text", "Подробно опиши это изображение на русском языке: что на нём изображено, детали, цвета, текст (если есть)."}};
             QJsonObject imgPart{{"type", "image_url"}, {"image_url", QJsonObject{{"url", "data:image/jpeg;base64," + b64}}}};
@@ -201,8 +417,6 @@ namespace {
             QString txt = doc.object()["choices"].toArray().first().toObject()["message"].toObject()["content"].toString().trimmed();
             if (!txt.isEmpty()) return txt;
         }
-
-        // 2. Пробуем локальный Ollama Vision (llava / llama3.2-vision / minicpm-v)
         {
             QJsonObject req{
                 {"model", "llava"},
@@ -216,7 +430,6 @@ namespace {
             if (!txt.isEmpty()) return txt;
         }
 
-        // 3. Локальный умный анализ характеристик изображения + подсказка для Vision API
         qint64 sumR = 0, sumG = 0, sumB = 0, cnt = 0;
         QImage small = img.scaled(48, 48, Qt::IgnoreAspectRatio, Qt::FastTransformation).convertToFormat(QImage::Format_RGB32);
         for (int y = 0; y < small.height(); ++y) {
@@ -237,13 +450,13 @@ namespace {
             "• Разрешение: %2 × %3 px (%4)\n"
             "• Освещённость: %5 (средний цвет RGB %6, %7, %8)\n"
             "• Размер файла: %9\n\n"
-            "💡 Для полного ИИ-описания объектов и текста на фото подключите Vision-модель (например, OpenAI/OpenRouter/Groq в «Stereo Agent → Модели» или локальную Ollama `llava`)."
+            "💡 Для полного ИИ-описания объектов и текста подключите Vision-модель в «Stereo Agent → Модели» или локальную Ollama (llava)."
         ).arg(fi.fileName()).arg(img.width()).arg(img.height()).arg(orient, tone).arg(avgR).arg(avgG).arg(avgB).arg(formatSizeRu(fi.size()));
     }
 }
 
 // ============================================================
-// QuickLookImageCanvas (фото + поворот + зум + интерактивная лупа)
+// QuickLookImageCanvas
 // ============================================================
 QuickLookImageCanvas::QuickLookImageCanvas(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
@@ -267,7 +480,21 @@ void QuickLookImageCanvas::setImagePath(const QString& path) {
         }
         delete m_movie; m_movie = nullptr;
     }
-    m_origImg.load(path);
+    if (!m_origImg.load(path)) {
+        // Фолбэк через FFmpeg (HEIC, AVIF, PSD, TGA, WebP и т.д.)
+        auto st = StereoQuickLookEngine::loadSettings();
+        if (st.useFfmpegForImages) {
+            m_origImg = decodeImageViaFfmpeg(path);
+        }
+    }
+    update();
+}
+
+void QuickLookImageCanvas::setDirectImage(const QImage& img) {
+    if (m_movie) { m_movie->stop(); delete m_movie; m_movie = nullptr; }
+    m_rotDeg = 0;
+    m_zoom = 1.0;
+    m_origImg = img;
     update();
 }
 
@@ -324,7 +551,7 @@ void QuickLookImageCanvas::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    p.fillRect(rect(), QColor("#0E131D"));
+    p.fillRect(rect(), QColor("#181818"));
 
     QImage img = currentRenderedImage();
     if (img.isNull()) {
@@ -338,10 +565,9 @@ void QuickLookImageCanvas::paintEvent(QPaintEvent*) {
     QRectF targetRect((width() - drawSz.width()) / 2.0, (height() - drawSz.height()) / 2.0, drawSz.width(), drawSz.height());
     p.drawImage(targetRect, img);
 
-    // Интерактивная круглая лупа 2.6x вокруг курсора
     if (m_loupeOn && m_mouseInside && targetRect.contains(m_mousePos)) {
-        const double r = 68.0;
-        const double mag = 2.6;
+        const double r = 72.0;
+        const double mag = 2.8;
         double u = (m_mousePos.x() - targetRect.left()) / targetRect.width();
         double v = (m_mousePos.y() - targetRect.top()) / targetRect.height();
         double srcW = (r * 2.0 / mag) * (img.width() / targetRect.width());
@@ -353,25 +579,26 @@ void QuickLookImageCanvas::paintEvent(QPaintEvent*) {
         QPainterPath clip;
         clip.addEllipse(loupeRect);
         p.setClipPath(clip);
-        p.fillRect(loupeRect, QColor("#0B0F18"));
+        p.fillRect(loupeRect, QColor("#141414"));
         p.drawImage(loupeRect, img, srcRect);
         p.restore();
 
-        p.setPen(QPen(QColor("#60CDFF"), 2.5));
+        p.setPen(QPen(QColor("#60CDFF"), 2.0));
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(loupeRect);
     }
 }
 
 // ============================================================
-// StereoQuickLookPopup
+// StereoQuickLookPopup (Windows 11 Fluent 2 + FFmpeg)
 // ============================================================
 StereoQuickLookPopup::StereoQuickLookPopup(QWidget* parent)
     : QWidget(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool) {
     setAttribute(Qt::WA_TranslucentBackground);
     setFocusPolicy(Qt::StrongFocus);
-    resize(640, 490);
+    resize(720, 540);
     setupUi();
+    Win11Backdrop::applyToWidget(this, Win11Backdrop::Material::Acrylic, true);
 }
 
 StereoQuickLookPopup::~StereoQuickLookPopup() {
@@ -385,29 +612,31 @@ void StereoQuickLookPopup::setupUi() {
     auto* card = new QFrame(this);
     card->setObjectName("QuickLookCard");
     card->setStyleSheet(
-        "QFrame#QuickLookCard{background:rgba(16,22,34,0.96);border:1.5px solid rgba(96,205,255,0.52);border-radius:14px;}"
-        "QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:4px 9px;font-size:11.5px;font-weight:600;}"
-        "QPushButton:hover{background:rgba(96,205,255,0.24);border-color:#60CDFF;}"
-        "QPushButton:checked{background:rgba(96,205,255,0.34);border-color:#60CDFF;}"
+        "QFrame#QuickLookCard{background:rgba(32,32,32,0.95);border:1px solid rgba(255,255,255,0.11);border-radius:12px;}"
+        "QPushButton{background:rgba(255,255,255,0.06);color:#F3F3F3;border:1px solid rgba(255,255,255,0.09);border-radius:6px;padding:5px 10px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:11.5px;font-weight:500;}"
+        "QPushButton:hover{background:rgba(255,255,255,0.11);border-color:rgba(255,255,255,0.18);}"
+        "QPushButton:pressed{background:rgba(255,255,255,0.04);}"
+        "QPushButton:checked{background:rgba(96,205,255,0.22);color:#FFFFFF;border-color:#60CDFF;}"
     );
     auto* vl = new QVBoxLayout(card);
-    vl->setContentsMargins(12, 10, 12, 10);
-    vl->setSpacing(8);
+    vl->setContentsMargins(14, 12, 14, 10);
+    vl->setSpacing(9);
 
-    // Шапка
+    // Шапка Windows 11
     auto* head = new QHBoxLayout();
-    auto* badge = new QLabel("👁 Stereo Quick Look", card);
-    badge->setStyleSheet("color:#60CDFF;font-size:11px;font-weight:700;background:rgba(96,205,255,0.15);border-radius:5px;padding:2px 7px;");
+    head->setSpacing(8);
+    auto* badge = new QLabel("Stereo Quick Look", card);
+    badge->setStyleSheet("color:#60CDFF;font-size:11px;font-weight:600;background:rgba(96,205,255,0.14);border:1px solid rgba(96,205,255,0.28);border-radius:5px;padding:2px 8px;");
     m_headerTitle = new QLabel("Файл", card);
-    m_headerTitle->setStyleSheet("color:#FFFFFF;font-size:13.5px;font-weight:700;background:transparent;");
+    m_headerTitle->setStyleSheet("color:#FFFFFF;font-size:13.5px;font-weight:600;background:transparent;");
     m_headerMeta = new QLabel("", card);
     m_headerMeta->setStyleSheet("color:rgba(255,255,255,0.62);font-size:11px;background:transparent;");
-    auto* openBtn = new QPushButton("▶ Открыть", card);
-    openBtn->setStyleSheet("QPushButton{background:#38BDF8;color:#001F2A;border:none;border-radius:6px;padding:4px 11px;font-weight:700;}QPushButton:hover{background:#7DD3FC;}");
-    auto* dirBtn = new QPushButton("📂 Папка", card);
+    auto* openBtn = new QPushButton("Открыть", card);
+    openBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:6px;padding:5px 12px;font-weight:600;}QPushButton:hover{background:#7CD6FF;}");
+    auto* dirBtn = new QPushButton("Папка", card);
     auto* closeBtn = new QPushButton("✕", card);
-    closeBtn->setFixedWidth(28);
-    closeBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.20);color:#FF99A4;border:1px solid rgba(255,110,125,0.45);border-radius:6px;}");
+    closeBtn->setFixedSize(30, 26);
+    closeBtn->setStyleSheet("QPushButton{background:transparent;color:rgba(255,255,255,0.78);border:none;border-radius:6px;font-size:12px;}QPushButton:hover{background:#C42B1C;color:#FFFFFF;}");
 
     connect(openBtn, &QPushButton::clicked, this, [this]() {
         if (!m_filePath.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_filePath));
@@ -431,35 +660,43 @@ void StereoQuickLookPopup::setupUi() {
     auto* imgPage = new QWidget(m_stack);
     auto* il = new QVBoxLayout(imgPage);
     il->setContentsMargins(0, 0, 0, 0);
-    il->setSpacing(6);
+    il->setSpacing(7);
 
     m_imgCanvas = new QuickLookImageCanvas(imgPage);
     il->addWidget(m_imgCanvas, 1);
 
     m_aiResultBox = new QTextBrowser(imgPage);
-    m_aiResultBox->setMaximumHeight(110);
+    m_aiResultBox->setMaximumHeight(112);
     m_aiResultBox->setVisible(false);
-    m_aiResultBox->setStyleSheet("QTextBrowser{background:rgba(96,205,255,0.08);color:#E2E8F0;border:1px solid rgba(96,205,255,0.32);border-radius:7px;padding:6px;font-size:11.5px;}");
+    m_aiResultBox->setStyleSheet("QTextBrowser{background:#272727;color:#F3F3F3;border:1px solid rgba(255,255,255,0.10);border-radius:8px;padding:8px;font-size:11.5px;}");
     il->addWidget(m_aiResultBox);
 
     auto* imgTools = new QHBoxLayout();
-    imgTools->setSpacing(5);
+    imgTools->setSpacing(6);
     m_prevImgBtn = new QPushButton("‹ Пред.", imgPage);
     m_nextImgBtn = new QPushButton("След. ›", imgPage);
     auto* rotLBtn = new QPushButton("↺ -90°", imgPage);
     auto* rotRBtn = new QPushButton("↻ +90°", imgPage);
     m_loupeBtn = new QPushButton("🔍 Лупа", imgPage);
     m_loupeBtn->setCheckable(true);
-    auto* editPhotosBtn = new QPushButton("✏ Изменить (Фото Win 11)", imgPage);
-    editPhotosBtn->setToolTip("Открыть в приложении «Фотографии Windows 11» для редактирования");
+    auto* copyImgBtn = new QPushButton("📋 Копировать", imgPage);
+    auto* editPhotosBtn = new QPushButton("✏ Изменить (Фото)", imgPage);
+    editPhotosBtn->setToolTip("Открыть в приложении «Фотографии Windows 11»");
     m_aiVisionBtn = new QPushButton("🤖 Распознать ИИ", imgPage);
-    m_aiVisionBtn->setStyleSheet("QPushButton{background:rgba(180,160,255,0.22);color:#E9D5FF;border:1px solid rgba(180,160,255,0.50);border-radius:6px;padding:4px 9px;font-weight:700;}QPushButton:hover{background:rgba(180,160,255,0.36);}");
+    m_aiVisionBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.40);border-radius:6px;padding:5px 10px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.28);color:#FFFFFF;}");
 
     connect(m_prevImgBtn, &QPushButton::clicked, this, [this]() { stepSiblingImage(-1); });
     connect(m_nextImgBtn, &QPushButton::clicked, this, [this]() { stepSiblingImage(+1); });
     connect(rotLBtn, &QPushButton::clicked, this, [this]() { m_imgCanvas->rotateBy(-90); });
     connect(rotRBtn, &QPushButton::clicked, this, [this]() { m_imgCanvas->rotateBy(+90); });
-    connect(m_loupeBtn, &QPushButton::toggled, this, [this](bool on) { m_imgCanvas->setLoupeEnabled(on); });
+    connect(m_loupeBtn, &QPushButton::clicked, this, [this](bool on) { m_imgCanvas->setLoupeEnabled(on); });
+    connect(copyImgBtn, &QPushButton::clicked, this, [this]() {
+        QImage im = m_imgCanvas->currentRenderedImage();
+        if (!im.isNull()) {
+            QApplication::clipboard()->setImage(im);
+            m_statusLbl->setText("✓ Изображение скопировано в буфер обмена.");
+        }
+    });
     connect(editPhotosBtn, &QPushButton::clicked, this, &StereoQuickLookPopup::openInWin11PhotosEdit);
     connect(m_aiVisionBtn, &QPushButton::clicked, this, &StereoQuickLookPopup::recognizeImageWithAi);
 
@@ -468,52 +705,51 @@ void StereoQuickLookPopup::setupUi() {
     imgTools->addWidget(rotLBtn);
     imgTools->addWidget(rotRBtn);
     imgTools->addWidget(m_loupeBtn);
+    imgTools->addWidget(copyImgBtn);
     imgTools->addStretch();
     imgTools->addWidget(editPhotosBtn);
     imgTools->addWidget(m_aiVisionBtn);
     il->addLayout(imgTools);
     m_stack->addWidget(imgPage);
 
-    // === Страница 1: Аудио и Видео с полосой перемотки ===
+    // === Страница 1: Аудио и Видео (FFmpeg + FFprobe + перемотка) ===
     auto* mediaPage = new QWidget(m_stack);
     auto* ml = new QVBoxLayout(mediaPage);
     ml->setContentsMargins(0, 0, 0, 0);
     ml->setSpacing(8);
 
-    m_videoHost = new QWidget(mediaPage);
-    m_videoHost->setMinimumHeight(250);
-    m_videoHost->setAttribute(Qt::WA_NativeWindow);
-    m_videoHost->setStyleSheet("background:#080B12;border:1px solid rgba(255,255,255,0.10);border-radius:8px;");
-    auto* vhl = new QVBoxLayout(m_videoHost);
-    m_mediaArtLbl = new QLabel("🎵 Аудио / Видео", m_videoHost);
-    m_mediaArtLbl->setAlignment(Qt::AlignCenter);
-    m_mediaArtLbl->setStyleSheet("color:#60CDFF;font-size:20px;font-weight:700;background:transparent;");
-    vhl->addWidget(m_mediaArtLbl);
-    ml->addWidget(m_videoHost, 1);
+    m_mediaPreviewLbl = new QLabel("🎬 Загрузка медиа через FFmpeg…", mediaPage);
+    m_mediaPreviewLbl->setMinimumHeight(280);
+    m_mediaPreviewLbl->setAlignment(Qt::AlignCenter);
+    m_mediaPreviewLbl->setStyleSheet("QLabel{background:#181818;color:rgba(255,255,255,0.75);border:1px solid rgba(255,255,255,0.08);border-radius:8px;font-size:13px;}");
+    ml->addWidget(m_mediaPreviewLbl, 1);
+
+    m_mediaInfoLbl = new QLabel("", mediaPage);
+    m_mediaInfoLbl->setStyleSheet("color:rgba(255,255,255,0.68);font-size:11px;background:transparent;");
+    ml->addWidget(m_mediaInfoLbl);
 
     auto* seekRow = new QHBoxLayout();
+    seekRow->setSpacing(6);
     m_playPauseBtn = new QPushButton("▶", mediaPage);
     m_playPauseBtn->setFixedWidth(36);
-    auto* back10Btn = new QPushButton("⏪ -10с", mediaPage);
-    auto* fwd10Btn  = new QPushButton("⏩ +10с", mediaPage);
+    auto* back10Btn = new QPushButton("-10с", mediaPage);
+    auto* fwd10Btn  = new QPushButton("+10с", mediaPage);
     m_seekSlider = new QSlider(Qt::Horizontal, mediaPage);
     m_seekSlider->setRange(0, 1000);
-    m_seekSlider->setStyleSheet("QSlider::groove:horizontal{height:6px;background:rgba(255,255,255,0.16);border-radius:3px;}QSlider::sub-page:horizontal{background:#38BDF8;border-radius:3px;}QSlider::handle:horizontal{background:#60CDFF;width:14px;height:14px;margin:-4px 0;border-radius:7px;}");
+    m_seekSlider->setStyleSheet("QSlider::groove:horizontal{height:4px;background:rgba(255,255,255,0.18);border-radius:2px;}QSlider::sub-page:horizontal{background:#60CDFF;border-radius:2px;}QSlider::handle:horizontal{background:#FFFFFF;border:2px solid #60CDFF;width:14px;height:14px;margin:-6px 0;border-radius:8px;}");
     m_timeLbl = new QLabel("00:00 / 00:00", mediaPage);
-    m_timeLbl->setStyleSheet("color:#E2E8F0;font-size:11.5px;font-family:'Consolas',monospace;");
+    m_timeLbl->setStyleSheet("color:#F3F3F3;font-size:11.5px;font-family:'Consolas',monospace;");
     m_volSlider = new QSlider(Qt::Horizontal, mediaPage);
     m_volSlider->setRange(0, 1000);
-    m_volSlider->setValue(850);
+    m_volSlider->setValue(StereoQuickLookEngine::loadSettings().defaultVolume * 10);
     m_volSlider->setFixedWidth(74);
 
     connect(m_playPauseBtn, &QPushButton::clicked, this, &StereoQuickLookPopup::togglePlayPause);
     connect(back10Btn, &QPushButton::clicked, this, [this]() {
-        qint64 cur = (m_mediaDurationMs * m_seekSlider->value()) / 1000;
-        seekMediaMs(qMax<qint64>(0, cur - 10000));
+        seekMediaMs(qMax<qint64>(0, m_currentPosMs - 10000));
     });
     connect(fwd10Btn, &QPushButton::clicked, this, [this]() {
-        qint64 cur = (m_mediaDurationMs * m_seekSlider->value()) / 1000;
-        seekMediaMs(qMin(m_mediaDurationMs, cur + 10000));
+        seekMediaMs(qMin(m_mediaDurationMs > 0 ? m_mediaDurationMs : m_currentPosMs + 10000, m_currentPosMs + 10000));
     });
     connect(m_seekSlider, &QSlider::sliderPressed, this, [this]() { m_seekingByUser = true; });
     connect(m_seekSlider, &QSlider::sliderReleased, this, [this]() {
@@ -535,23 +771,52 @@ void StereoQuickLookPopup::setupUi() {
     seekRow->addWidget(new QLabel("🔊", mediaPage));
     seekRow->addWidget(m_volSlider);
     ml->addLayout(seekRow);
+
+    auto* mediaActions = new QHBoxLayout();
+    mediaActions->setSpacing(6);
+    m_snapFrameBtn = new QPushButton("📸 Снять кадр PNG", mediaPage);
+    m_convMp3Btn   = new QPushButton("🎵 Извлечь MP3", mediaPage);
+    m_convGifBtn   = new QPushButton("🎞 Сделать GIF (5с)", mediaPage);
+    m_ffplayBtn    = new QPushButton("▶ Полный плеер (FFplay)", mediaPage);
+    connect(m_snapFrameBtn, &QPushButton::clicked, this, &StereoQuickLookPopup::saveCurrentVideoFrame);
+    connect(m_convMp3Btn, &QPushButton::clicked, this, [this]() { quickConvertMedia("mp3"); });
+    connect(m_convGifBtn, &QPushButton::clicked, this, [this]() { quickConvertMedia("gif"); });
+    connect(m_ffplayBtn, &QPushButton::clicked, this, [this]() {
+        QString fp = StereoQuickLookEngine::findFfplayPath();
+        if (!fp.isEmpty() && !m_filePath.isEmpty()) {
+            stopMedia();
+            QProcess::startDetached(fp, {"-autoexit", "-window_title", "Stereo Quick Look — " + QFileInfo(m_filePath).fileName(), m_filePath});
+        }
+    });
+    mediaActions->addWidget(m_snapFrameBtn);
+    mediaActions->addWidget(m_convMp3Btn);
+    mediaActions->addWidget(m_convGifBtn);
+    mediaActions->addStretch();
+    mediaActions->addWidget(m_ffplayBtn);
+    ml->addLayout(mediaActions);
     m_stack->addWidget(mediaPage);
 
-    // === Страница 2: Текст / Код ===
+    // === Страница 2: Текст / Код / Архивы ===
     auto* txtPage = new QWidget(m_stack);
     auto* tl = new QVBoxLayout(txtPage);
     tl->setContentsMargins(0, 0, 0, 0);
     tl->setSpacing(6);
     m_textEdit = new QPlainTextEdit(txtPage);
     m_textEdit->setReadOnly(true);
-    m_textEdit->setStyleSheet("QPlainTextEdit{background:#0E131D;color:#E2E8F0;border:1px solid rgba(255,255,255,0.12);border-radius:8px;font-family:'Consolas',monospace;font-size:12px;}");
+    m_textEdit->setStyleSheet("QPlainTextEdit{background:#1B1B1B;color:#F3F3F3;border:1px solid rgba(255,255,255,0.09);border-radius:8px;padding:8px;font-family:'Cascadia Mono','Consolas',monospace;font-size:12px;}");
     auto* txtBtns = new QHBoxLayout();
     auto* copyTxtBtn = new QPushButton("📋 Копировать текст", txtPage);
+    auto* copyPathBtn = new QPushButton("🔗 Копировать путь", txtPage);
     connect(copyTxtBtn, &QPushButton::clicked, this, [this]() {
         QApplication::clipboard()->setText(m_textEdit->toPlainText());
         m_statusLbl->setText("✓ Текст скопирован в буфер обмена.");
     });
+    connect(copyPathBtn, &QPushButton::clicked, this, [this]() {
+        QApplication::clipboard()->setText(m_filePath);
+        m_statusLbl->setText("✓ Путь к файлу скопирован.");
+    });
     txtBtns->addWidget(copyTxtBtn);
+    txtBtns->addWidget(copyPathBtn);
     txtBtns->addStretch();
     tl->addWidget(m_textEdit, 1);
     tl->addLayout(txtBtns);
@@ -565,7 +830,7 @@ void StereoQuickLookPopup::setupUi() {
     m_otherInfoLbl = new QLabel(otherPage);
     m_otherInfoLbl->setWordWrap(true);
     m_otherInfoLbl->setAlignment(Qt::AlignCenter);
-    m_otherInfoLbl->setStyleSheet("color:#E2E8F0;font-size:12.5px;");
+    m_otherInfoLbl->setStyleSheet("color:#F3F3F3;font-size:12.5px;");
     ol->addStretch();
     ol->addWidget(m_otherIconLbl);
     ol->addWidget(m_otherInfoLbl);
@@ -575,7 +840,7 @@ void StereoQuickLookPopup::setupUi() {
     vl->addWidget(m_stack, 1);
 
     m_statusLbl = new QLabel("Esc / Пробел — закрыть предпросмотр", card);
-    m_statusLbl->setStyleSheet("color:rgba(255,255,255,0.55);font-size:10.5px;");
+    m_statusLbl->setStyleSheet("color:rgba(255,255,255,0.52);font-size:10.5px;");
     vl->addWidget(m_statusLbl);
 
     outer->addWidget(card);
@@ -593,7 +858,10 @@ void StereoQuickLookPopup::openForFile(const QString& filePath, const QPoint& an
     if (!scr) scr = QGuiApplication::primaryScreen();
     QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
 
-    QSize targetSz(650, 500);
+    auto st = StereoQuickLookEngine::loadSettings();
+    QSize targetSz = (st.windowSizePreset == 0) ? QSize(580, 440)
+                   : (st.windowSizePreset == 2) ? QSize(900, 660)
+                                                : QSize(720, 540);
     int tx = qBound(avail.left() + 14, anchorPos.x() + 18, avail.right() - targetSz.width() - 14);
     int ty = qBound(avail.top() + 14, anchorPos.y() - targetSz.height() / 2, avail.bottom() - targetSz.height() - 14);
     QRect endRect(tx, ty, targetSz.width(), targetSz.height());
@@ -606,14 +874,14 @@ void StereoQuickLookPopup::openForFile(const QString& filePath, const QPoint& an
     activateWindow();
 
     auto* geoAnim = new QPropertyAnimation(this, "geometry", this);
-    geoAnim->setDuration(230);
+    geoAnim->setDuration(220);
     geoAnim->setStartValue(startRect);
     geoAnim->setEndValue(endRect);
-    geoAnim->setEasingCurve(QEasingCurve::OutBack);
+    geoAnim->setEasingCurve(QEasingCurve::OutCubic);
     geoAnim->start(QAbstractAnimation::DeleteWhenStopped);
 
     auto* opAnim = new QPropertyAnimation(this, "windowOpacity", this);
-    opAnim->setDuration(190);
+    opAnim->setDuration(180);
     opAnim->setStartValue(0.0);
     opAnim->setEndValue(1.0);
     opAnim->start(QAbstractAnimation::DeleteWhenStopped);
@@ -640,12 +908,16 @@ void StereoQuickLookPopup::keyPressEvent(QKeyEvent* event) {
     if (m_stack->currentIndex() == 0) {
         if (event->key() == Qt::Key_Left) { stepSiblingImage(-1); event->accept(); return; }
         if (event->key() == Qt::Key_Right) { stepSiblingImage(+1); event->accept(); return; }
+    } else if (m_stack->currentIndex() == 1) {
+        if (event->key() == Qt::Key_Left) { seekMediaMs(qMax<qint64>(0, m_currentPosMs - 5000)); event->accept(); return; }
+        if (event->key() == Qt::Key_Right) { seekMediaMs(qMin(m_mediaDurationMs, m_currentPosMs + 5000)); event->accept(); return; }
     }
     QWidget::keyPressEvent(event);
 }
 
 void StereoQuickLookPopup::loadCurrentFile() {
     stopMedia();
+    int token = ++m_loadToken;
     m_aiResultBox->setVisible(false);
     m_aiResultBox->clear();
 
@@ -660,7 +932,6 @@ void StereoQuickLookPopup::loadCurrentFile() {
         m_imgCanvas->setLoupeEnabled(false);
         m_imgCanvas->setImagePath(m_filePath);
 
-        // Собираем соседние картинки в папке для перелистывания
         m_siblingImages.clear();
         QDir dir = fi.absoluteDir();
         const auto files = dir.entryInfoList(QDir::Files, QDir::Name);
@@ -679,38 +950,116 @@ void StereoQuickLookPopup::loadCurrentFile() {
     if (!fi.isDir() && (isAudioExt(ext) || isVideoExt(ext))) {
         m_stack->setCurrentIndex(1);
         m_mediaIsVideo = isVideoExt(ext);
-        m_mciAlias = QString("ql_media_%1").arg(QDateTime::currentMSecsSinceEpoch() % 100000);
-        QString nat = m_filePath;
-        QString openCmd;
-        if (m_mediaIsVideo) {
-            m_mediaArtLbl->setVisible(false);
-            openCmd = QString("open \"%1\" type mpegvideo alias %2 parent %3 style child")
-                .arg(nat, m_mciAlias).arg(reinterpret_cast<quintptr>(m_videoHost->winId()));
-        } else {
-            m_mediaArtLbl->setVisible(true);
-            m_mediaArtLbl->setText("🎵 " + fi.fileName());
-            openCmd = QString("open \"%1\" type mpegvideo alias %2").arg(nat, m_mciAlias);
-        }
-        if (mciSendStringW(openCmd.toStdWString().c_str(), nullptr, 0, nullptr) == 0) {
-            mciSendStringW(QString("set %1 time format milliseconds").arg(m_mciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
-            if (m_mediaIsVideo) {
-                QString putCmd = QString("put %1 window at 0 0 %2 %3").arg(m_mciAlias).arg(m_videoHost->width()).arg(m_videoHost->height());
-                mciSendStringW(putCmd.toStdWString().c_str(), nullptr, 0, nullptr);
+        m_currentPosMs = 0;
+        m_mediaDurationMs = 0;
+        m_lastVideoFrame = QImage();
+        m_lastFrameFetchMs = -10000;
+        m_seekSlider->setValue(0);
+        m_timeLbl->setText("00:00 / 00:00");
+        m_snapFrameBtn->setVisible(m_mediaIsVideo);
+        m_convMp3Btn->setVisible(m_mediaIsVideo);
+        m_convGifBtn->setVisible(m_mediaIsVideo);
+        m_ffplayBtn->setVisible(!StereoQuickLookEngine::findFfplayPath().isEmpty());
+        m_mediaPreviewLbl->setPixmap(QPixmap());
+        m_mediaPreviewLbl->setText(m_mediaIsVideo ? "🎬 Декодирование видео через FFmpeg…" : "🎵 Анализ аудио через FFmpeg…");
+        m_mediaInfoLbl->setText("Чтение метаданных FFprobe…");
+
+        auto st = StereoQuickLookEngine::loadSettings();
+        QString fp = m_filePath;
+        bool isVid = m_mediaIsVideo;
+        QPointer<StereoQuickLookPopup> self(this);
+
+        std::thread([self, token, fp, isVid, st, ext]() {
+            MediaProbeInfo probe = probeMediaViaFfprobe(fp);
+            QImage visual;
+            if (isVid && st.useFfmpegForVideo) {
+                visual = extractVideoFrameFfmpeg(fp, probe.durationMs > 3000 ? 1500 : 0, 840);
+            } else if (!isVid && st.useFfmpegForAudio) {
+                visual = extractAudioVisualFfmpeg(fp, st.showWaveform);
             }
-            wchar_t lenBuf[64]{};
-            mciSendStringW(QString("status %1 length").arg(m_mciAlias).toStdWString().c_str(), lenBuf, 64, nullptr);
-            m_mediaDurationMs = QString::fromWCharArray(lenBuf).toLongLong();
-            mciSendStringW(QString("play %1").arg(m_mciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
-            m_mediaPlaying = true;
-            m_playPauseBtn->setText("⏸");
-            m_mediaTimer->start();
-            m_statusLbl->setText("Перематывайте ползунком или кнопками ±10с  •  Esc/Пробел — закрыть");
-        } else {
-            m_mciAlias.clear();
-            m_mediaArtLbl->setVisible(true);
-            m_mediaArtLbl->setText("🎬 " + fi.fileName() + "\n(Нажмите «▶ Открыть» для внешнего плеера)");
-            m_statusLbl->setText("Кодек контейнера требует внешнего плеера.");
-        }
+
+            // Подготовка звука для воспроизведения через MCI (если формат не MP3/WAV или видео)
+            QString playPath = fp;
+            QString tempWav;
+            bool needDecode = isVid || (ext != "mp3" && ext != "wav" && ext != "wma");
+            if (needDecode && ((isVid && st.useFfmpegForVideo) || (!isVid && st.useFfmpegForAudio))) {
+                tempWav = decodeAudioToTempWav(fp);
+                if (!tempWav.isEmpty()) playPath = tempWav;
+            }
+
+            QMetaObject::invokeMethod(qApp, [self, token, probe, visual, playPath, tempWav, isVid, st]() {
+                if (!self || self->m_loadToken.load() != token) {
+                    if (!tempWav.isEmpty()) QFile::remove(tempWav);
+                    return;
+                }
+                self->m_tempAudioWav = tempWav;
+                self->m_mediaDurationMs = probe.durationMs;
+
+                QStringList metaParts;
+                if (probe.width > 0 && probe.height > 0) metaParts << QString("%1×%2").arg(probe.width).arg(probe.height);
+                if (!probe.videoCodec.isEmpty()) metaParts << probe.videoCodec;
+                if (!probe.fpsText.isEmpty()) metaParts << probe.fpsText;
+                if (!probe.audioCodec.isEmpty()) metaParts << ("Аудио: " + probe.audioCodec);
+                if (!probe.bitrateText.isEmpty()) metaParts << probe.bitrateText;
+                if (!probe.artist.isEmpty() || !probe.title.isEmpty()) {
+                    metaParts << QString("%1 — %2").arg(probe.artist, probe.title);
+                }
+                self->m_mediaInfoLbl->setText(metaParts.isEmpty() ? "FFmpeg готов к воспроизведению" : metaParts.join("  •  "));
+
+                if (!visual.isNull()) {
+                    self->m_lastVideoFrame = visual;
+                    QPixmap pm = QPixmap::fromImage(visual).scaled(self->m_mediaPreviewLbl->size() - QSize(8, 8), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                    self->m_mediaPreviewLbl->setPixmap(pm);
+                } else {
+                    self->m_mediaPreviewLbl->setText(isVid ? "🎬 Видео готово к воспроизведению" : "🎵 " + QFileInfo(self->m_filePath).fileName());
+                }
+
+                // Открываем аудиодорожку в MCI для плавного звука и перемотки
+                self->m_mciAlias = QString("ql_m_%1").arg(QDateTime::currentMSecsSinceEpoch() % 100000);
+                QString openCmd = QString("open \"%1\" type mpegvideo alias %2").arg(playPath, self->m_mciAlias);
+                if (mciSendStringW(openCmd.toStdWString().c_str(), nullptr, 0, nullptr) == 0) {
+                    mciSendStringW(QString("set %1 time format milliseconds").arg(self->m_mciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+                    mciSendStringW(QString("setaudio %1 volume to %2").arg(self->m_mciAlias).arg(self->m_volSlider->value()).toStdWString().c_str(), nullptr, 0, nullptr);
+                    if (self->m_mediaDurationMs <= 0) {
+                        wchar_t lenBuf[64]{};
+                        mciSendStringW(QString("status %1 length").arg(self->m_mciAlias).toStdWString().c_str(), lenBuf, 64, nullptr);
+                        self->m_mediaDurationMs = QString::fromWCharArray(lenBuf).toLongLong();
+                    }
+                    self->m_timeLbl->setText("00:00 / " + formatTimeMs(self->m_mediaDurationMs));
+                    if (st.autoPlayMedia) {
+                        mciSendStringW(QString("play %1").arg(self->m_mciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
+                        self->m_mediaPlaying = true;
+                        self->m_playPauseBtn->setText("⏸");
+                        self->m_mediaTimer->start();
+                    } else {
+                        self->m_mediaPlaying = false;
+                        self->m_playPauseBtn->setText("▶");
+                    }
+                    self->m_statusLbl->setText("FFmpeg активен • Перематывайте ползунком или ←/→ (±5с) • Esc/Пробел — закрыть");
+                } else {
+                    self->m_mciAlias.clear();
+                    self->m_statusLbl->setText("Кадр загружен через FFmpeg. Для полного плеера нажмите «FFplay» или «Открыть».");
+                }
+            }, Qt::QueuedConnection);
+        }).detach();
+        return;
+    }
+
+    if (!fi.isDir() && isArchiveExt(ext)) {
+        m_stack->setCurrentIndex(2);
+        m_textEdit->setPlainText("Чтение содержимого архива…");
+        QString fp = m_filePath;
+        QPointer<StereoQuickLookPopup> self(this);
+        std::thread([self, token, fp]() {
+            QByteArray out = runProcessCapture("tar.exe", {"-tf", fp}, 8000);
+            QString txt = QString::fromUtf8(out).trimmed();
+            if (txt.isEmpty()) txt = "Архив пуст или формат требует внешнего архиватора (нажмите «Открыть»).";
+            QMetaObject::invokeMethod(qApp, [self, token, txt]() {
+                if (!self || self->m_loadToken.load() != token) return;
+                self->m_textEdit->setPlainText(txt);
+                self->m_statusLbl->setText(QString("Файлов в архиве: %1").arg(txt.count('\n') + 1));
+            }, Qt::QueuedConnection);
+        }).detach();
         return;
     }
 
@@ -728,7 +1077,6 @@ void StereoQuickLookPopup::loadCurrentFile() {
         return;
     }
 
-    // Прочие файлы и папки
     m_stack->setCurrentIndex(3);
     static QFileIconProvider iconProv;
     m_otherIconLbl->setPixmap(iconProv.icon(fi).pixmap(72, 72));
@@ -736,7 +1084,7 @@ void StereoQuickLookPopup::loadCurrentFile() {
         QDir d(m_filePath);
         auto entries = d.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name);
         QStringList previewNames;
-        for (int i = 0; i < qMin(12, entries.size()); ++i) previewNames << (entries[i].isDir() ? "📁 " : "📄 ") + entries[i].fileName();
+        for (int i = 0; i < qMin(14, entries.size()); ++i) previewNames << (entries[i].isDir() ? "📁 " : "📄 ") + entries[i].fileName();
         m_otherInfoLbl->setText(QString("<b>Папка (%1 элементов)</b><br><br>%2")
             .arg(entries.size()).arg(previewNames.join("<br>")));
     } else {
@@ -746,14 +1094,20 @@ void StereoQuickLookPopup::loadCurrentFile() {
 }
 
 void StereoQuickLookPopup::stopMedia() {
+    ++m_loadToken;
     if (m_mediaTimer) m_mediaTimer->stop();
     if (!m_mciAlias.isEmpty()) {
         mciSendStringW(QString("stop %1").arg(m_mciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
         mciSendStringW(QString("close %1").arg(m_mciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
         m_mciAlias.clear();
     }
+    if (!m_tempAudioWav.isEmpty()) {
+        QFile::remove(m_tempAudioWav);
+        m_tempAudioWav.clear();
+    }
     m_mediaPlaying = false;
     m_mediaDurationMs = 0;
+    m_currentPosMs = 0;
 }
 
 void StereoQuickLookPopup::togglePlayPause() {
@@ -766,15 +1120,44 @@ void StereoQuickLookPopup::togglePlayPause() {
         mciSendStringW(QString("resume %1").arg(m_mciAlias).toStdWString().c_str(), nullptr, 0, nullptr);
         m_mediaPlaying = true;
         m_playPauseBtn->setText("⏸");
+        if (m_mediaTimer && !m_mediaTimer->isActive()) m_mediaTimer->start();
     }
 }
 
 void StereoQuickLookPopup::seekMediaMs(qint64 ms) {
-    if (m_mciAlias.isEmpty()) return;
-    QString cmd = QString("play %1 from %2").arg(m_mciAlias).arg(qBound<qint64>(0, ms, m_mediaDurationMs));
-    mciSendStringW(cmd.toStdWString().c_str(), nullptr, 0, nullptr);
-    m_mediaPlaying = true;
-    m_playPauseBtn->setText("⏸");
+    m_currentPosMs = qBound<qint64>(0, ms, m_mediaDurationMs > 0 ? m_mediaDurationMs : ms);
+    if (!m_mciAlias.isEmpty()) {
+        QString cmd = QString("play %1 from %2").arg(m_mciAlias).arg(m_currentPosMs);
+        mciSendStringW(cmd.toStdWString().c_str(), nullptr, 0, nullptr);
+        m_mediaPlaying = true;
+        m_playPauseBtn->setText("⏸");
+        if (m_mediaTimer && !m_mediaTimer->isActive()) m_mediaTimer->start();
+    }
+    if (m_mediaDurationMs > 0) {
+        m_seekSlider->setValue(qBound(0, static_cast<int>((m_currentPosMs * 1000) / m_mediaDurationMs), 1000));
+        m_timeLbl->setText(formatTimeMs(m_currentPosMs) + " / " + formatTimeMs(m_mediaDurationMs));
+    }
+    if (m_mediaIsVideo) requestVideoFrameAtMs(m_currentPosMs);
+}
+
+void StereoQuickLookPopup::requestVideoFrameAtMs(qint64 ms) {
+    if (!m_mediaIsVideo || m_frameFetchBusy || m_filePath.isEmpty()) return;
+    m_frameFetchBusy = true;
+    m_lastFrameFetchMs = ms;
+    int token = m_loadToken.load();
+    QString fp = m_filePath;
+    QPointer<StereoQuickLookPopup> self(this);
+    std::thread([self, token, fp, ms]() {
+        QImage frame = extractVideoFrameFfmpeg(fp, ms, 840);
+        QMetaObject::invokeMethod(qApp, [self, token, frame]() {
+            if (!self) return;
+            self->m_frameFetchBusy = false;
+            if (self->m_loadToken.load() != token || frame.isNull()) return;
+            self->m_lastVideoFrame = frame;
+            QPixmap pm = QPixmap::fromImage(frame).scaled(self->m_mediaPreviewLbl->size() - QSize(8, 8), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            self->m_mediaPreviewLbl->setPixmap(pm);
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void StereoQuickLookPopup::updateMediaTick() {
@@ -782,11 +1165,53 @@ void StereoQuickLookPopup::updateMediaTick() {
     wchar_t posBuf[64]{};
     if (mciSendStringW(QString("status %1 position").arg(m_mciAlias).toStdWString().c_str(), posBuf, 64, nullptr) == 0) {
         qint64 posMs = QString::fromWCharArray(posBuf).toLongLong();
+        m_currentPosMs = posMs;
         if (m_mediaDurationMs > 0) {
             m_seekSlider->setValue(qBound(0, static_cast<int>((posMs * 1000) / m_mediaDurationMs), 1000));
         }
         m_timeLbl->setText(formatTimeMs(posMs) + " / " + formatTimeMs(m_mediaDurationMs));
+        // Синхронное обновление видеокадра через FFmpeg каждые ~1.2 сек во время воспроизведения
+        if (m_mediaIsVideo && m_mediaPlaying && qAbs(posMs - m_lastFrameFetchMs) >= 1200) {
+            requestVideoFrameAtMs(posMs);
+        }
     }
+}
+
+void StereoQuickLookPopup::saveCurrentVideoFrame() {
+    if (m_lastVideoFrame.isNull()) return;
+    QFileInfo fi(m_filePath);
+    QString outPath = fi.absolutePath() + "/" + fi.completeBaseName() + QString("_frame_%1s.png").arg(m_currentPosMs / 1000);
+    if (m_lastVideoFrame.save(outPath, "PNG")) {
+        m_statusLbl->setText("✓ Кадр сохранён: " + QDir::toNativeSeparators(outPath));
+    }
+}
+
+void StereoQuickLookPopup::quickConvertMedia(const QString& targetExt) {
+    QString ff = StereoQuickLookEngine::findFfmpegPath();
+    if (ff.isEmpty() || m_filePath.isEmpty()) return;
+    QFileInfo fi(m_filePath);
+    QString outPath = QDir::toNativeSeparators(fi.absolutePath() + "/" + fi.completeBaseName() + "_stereo." + targetExt);
+    m_statusLbl->setText("⏳ FFmpeg конвертирует в " + targetExt.toUpper() + "…");
+    QString fp = m_filePath;
+    qint64 startMs = m_currentPosMs;
+    QPointer<StereoQuickLookPopup> self(this);
+    std::thread([self, ff, fp, outPath, targetExt, startMs]() {
+        QStringList args = {"-hide_banner", "-loglevel", "error", "-y"};
+        if (targetExt == "gif") {
+            args << "-ss" << QString::number(startMs / 1000.0, 'f', 2)
+                 << "-t" << "5" << "-i" << fp
+                 << "-vf" << "fps=12,scale=480:-1:flags=lanczos" << outPath;
+        } else {
+            args << "-i" << fp << "-vn" << "-ab" << "192k" << outPath;
+        }
+        QProcess proc;
+        proc.start(ff, args);
+        bool ok = proc.waitForStarted(4000) && proc.waitForFinished(60000) && proc.exitCode() == 0;
+        QMetaObject::invokeMethod(qApp, [self, ok, outPath]() {
+            if (!self) return;
+            self->m_statusLbl->setText(ok ? ("✓ Готово: " + outPath) : "⚠ Ошибка конвертации FFmpeg.");
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void StereoQuickLookPopup::stepSiblingImage(int delta) {
@@ -798,13 +1223,9 @@ void StereoQuickLookPopup::stepSiblingImage(int delta) {
 
 void StereoQuickLookPopup::openInWin11PhotosEdit() {
     if (m_filePath.isEmpty()) return;
-    // Открываем изображение в приложении «Фотографии Windows 11» (редактирование/просмотр)
-    std::wstring wp = m_filePath.toStdWString();
-    HINSTANCE res = ShellExecuteW(nullptr, L"open", L"ms-photos:viewer", nullptr, nullptr, SW_SHOWNORMAL);
-    Q_UNUSED(res);
-    // Также напрямую открываем файл через ShellExecuteW("edit") или стандартный просмотрщик Фото Win 11
+    ShellExecuteW(nullptr, L"open", L"ms-photos:viewer", nullptr, nullptr, SW_SHOWNORMAL);
     QProcess::startDetached("explorer.exe", {m_filePath});
-    m_statusLbl->setText("✏ Открыто для редактирования в «Фотографии Windows 11».");
+    m_statusLbl->setText("✏ Открыто в «Фотографии Windows 11».");
 }
 
 void StereoQuickLookPopup::recognizeImageWithAi() {
@@ -818,7 +1239,7 @@ void StereoQuickLookPopup::recognizeImageWithAi() {
     QString fp = m_filePath;
     std::thread([self, img, fp]() {
         QString ans = callVisionAi(img, fp);
-        QMetaObject::invokeMethod(self, [self, ans]() {
+        QMetaObject::invokeMethod(qApp, [self, ans]() {
             if (!self) return;
             self->m_aiVisionBtn->setEnabled(true);
             self->m_aiResultBox->setVisible(true);
@@ -852,10 +1273,18 @@ StereoQuickLookEngine::~StereoQuickLookEngine() {
 StereoQuickLookSettings StereoQuickLookEngine::loadSettings() {
     QSettings st("StereoTipLab", "StereoTweaker");
     StereoQuickLookSettings s;
-    s.enabled = st.value("QuickLook/Enabled", true).toBool();
-    s.hotkeyPreset = st.value("QuickLook/HotkeyPreset", 0).toInt();
+    s.enabled             = st.value("QuickLook/Enabled", true).toBool();
+    s.hotkeyPreset        = st.value("QuickLook/HotkeyPreset", 0).toInt();
     s.hoverTriggerEnabled = st.value("QuickLook/HoverEnabled", true).toBool();
-    s.hoverDelayMs = qBound(250, st.value("QuickLook/HoverDelayMs", 700).toInt(), 3000);
+    s.hoverDelayMs        = qBound(250, st.value("QuickLook/HoverDelayMs", 700).toInt(), 3000);
+    s.ffmpegPath          = st.value("QuickLook/FfmpegPath", "").toString();
+    s.useFfmpegForVideo   = st.value("QuickLook/UseFfmpegVideo", true).toBool();
+    s.useFfmpegForAudio   = st.value("QuickLook/UseFfmpegAudio", true).toBool();
+    s.useFfmpegForImages  = st.value("QuickLook/UseFfmpegImages", true).toBool();
+    s.autoPlayMedia       = st.value("QuickLook/AutoPlayMedia", true).toBool();
+    s.showWaveform        = st.value("QuickLook/ShowWaveform", true).toBool();
+    s.defaultVolume       = qBound(0, st.value("QuickLook/DefaultVolume", 85).toInt(), 100);
+    s.windowSizePreset    = qBound(0, st.value("QuickLook/WindowSizePreset", 1).toInt(), 2);
     return s;
 }
 
@@ -865,7 +1294,51 @@ void StereoQuickLookEngine::saveSettings(const StereoQuickLookSettings& s) {
     st.setValue("QuickLook/HotkeyPreset", s.hotkeyPreset);
     st.setValue("QuickLook/HoverEnabled", s.hoverTriggerEnabled);
     st.setValue("QuickLook/HoverDelayMs", qBound(250, s.hoverDelayMs, 3000));
+    st.setValue("QuickLook/FfmpegPath", s.ffmpegPath.trimmed());
+    st.setValue("QuickLook/UseFfmpegVideo", s.useFfmpegForVideo);
+    st.setValue("QuickLook/UseFfmpegAudio", s.useFfmpegForAudio);
+    st.setValue("QuickLook/UseFfmpegImages", s.useFfmpegForImages);
+    st.setValue("QuickLook/AutoPlayMedia", s.autoPlayMedia);
+    st.setValue("QuickLook/ShowWaveform", s.showWaveform);
+    st.setValue("QuickLook/DefaultVolume", qBound(0, s.defaultVolume, 100));
+    st.setValue("QuickLook/WindowSizePreset", qBound(0, s.windowSizePreset, 2));
     st.sync();
+    g_cachedFfmpeg.clear();
+    g_cachedFfprobe.clear();
+    g_cachedFfplay.clear();
+}
+
+QString StereoQuickLookEngine::findFfmpegPath(bool forceRescan) {
+    if (!forceRescan && !g_cachedFfmpeg.isEmpty() && QFileInfo::exists(g_cachedFfmpeg)) return g_cachedFfmpeg;
+    auto s = loadSettings();
+    g_cachedFfmpeg = findToolExe("ffmpeg.exe", s.ffmpegPath);
+    return g_cachedFfmpeg;
+}
+
+QString StereoQuickLookEngine::findFfprobePath(bool forceRescan) {
+    if (!forceRescan && !g_cachedFfprobe.isEmpty() && QFileInfo::exists(g_cachedFfprobe)) return g_cachedFfprobe;
+    auto s = loadSettings();
+    g_cachedFfprobe = findToolExe("ffprobe.exe", s.ffmpegPath.isEmpty() ? findFfmpegPath(forceRescan) : s.ffmpegPath);
+    return g_cachedFfprobe;
+}
+
+QString StereoQuickLookEngine::findFfplayPath(bool forceRescan) {
+    if (!forceRescan && !g_cachedFfplay.isEmpty() && QFileInfo::exists(g_cachedFfplay)) return g_cachedFfplay;
+    auto s = loadSettings();
+    g_cachedFfplay = findToolExe("ffplay.exe", s.ffmpegPath.isEmpty() ? findFfmpegPath(forceRescan) : s.ffmpegPath);
+    return g_cachedFfplay;
+}
+
+QString StereoQuickLookEngine::ffmpegVersionSummary() {
+    QString ff = findFfmpegPath(true);
+    if (ff.isEmpty()) return "FFmpeg не найден на дисках (нажмите «Установить FFmpeg»)";
+    QByteArray out = runProcessCapture(ff, {"-version"}, 4000);
+    QString firstLine = QString::fromUtf8(out).section('\n', 0, 0).trimmed();
+    QString fp = findFfprobePath();
+    QString pl = findFfplayPath();
+    return QString("✓ %1\nПуть: %2\nМодули: ffmpeg %3 • ffprobe %4 • ffplay %5")
+        .arg(firstLine.isEmpty() ? "FFmpeg обнаружен" : firstLine, ff,
+             "✓", fp.isEmpty() ? "—" : "✓", pl.isEmpty() ? "—" : "✓");
 }
 
 void StereoQuickLookEngine::applySettings(const StereoQuickLookSettings& s) {
@@ -922,7 +1395,6 @@ void StereoQuickLookEngine::previewFileAtCursor(const QString& filePath, const Q
             StereoAiWidget::instance().returnFromQuickLook();
         });
     }
-    // Летающий помощник плавно подлетает к курсору и раскрывается в Stereo Quick Look!
     StereoAiWidget::instance().flyToCursorForQuickLook(cursorPos, [this, filePath, cursorPos]() {
         if (m_popup) m_popup->openForFile(filePath, cursorPos);
     });
@@ -1008,7 +1480,6 @@ QString StereoQuickLookEngine::queryExplorerSelectedFile(bool onlyIfForegroundOr
             return res;
         };
 
-        // 1. Ищем окно Проводника по HWND
         long count = 0;
         if (SUCCEEDED(psw->get_Count(&count))) {
             for (long i = 0; i < count && foundPath.isEmpty(); ++i) {
@@ -1028,7 +1499,6 @@ QString StereoQuickLookEngine::queryExplorerSelectedFile(bool onlyIfForegroundOr
             }
         }
 
-        // 2. Если это Рабочий стол (Progman / WorkerW) — SWC_DESKTOP
         if (foundPath.isEmpty()) {
             VARIANT vEmpty; VariantInit(&vEmpty);
             long lHwnd = 0;

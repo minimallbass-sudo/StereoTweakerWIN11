@@ -799,13 +799,13 @@ StereoAiWidget::StereoAiWidget()
 
     auto* hdrRow = new QHBoxLayout();
     m_ctxLbl = new QLabel("Stereo Agent готов", this);
-    m_ctxLbl->setStyleSheet("color:#9fd8ff;font-size:11px;font-weight:600;");
+    m_ctxLbl->setStyleSheet("color:#F3F3F3;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:12px;font-weight:600;");
     m_ctxLbl->setWordWrap(true);
     m_hermesToggle = new QPushButton(this);
     m_hermesToggle->setCheckable(true);
     m_hermesToggle->setChecked(HermesAgentBridge::isChatHermesModeEnabled());
     m_hermesToggle->setCursor(Qt::PointingHandCursor);
-    m_hermesToggle->setFixedHeight(24);
+    m_hermesToggle->setFixedHeight(26);
     auto updateHermesBtn = [this](bool on) {
         if (!m_hermesToggle) return;
         m_hermesToggle->setText(on ? "⚡ Hermes" : "💬 Чат");
@@ -813,8 +813,8 @@ StereoAiWidget::StereoAiWidget()
             ? "Автономный режим Hermes Agent (без прав админа). Нажмите для возврата в быстрый чат."
             : "Быстрый чат Stereo Agent. Нажмите, чтобы переключиться на Hermes Agent.");
         m_hermesToggle->setStyleSheet(on
-            ? "QPushButton{background:rgba(139,92,246,0.34);color:#EFE8FF;border:1px solid rgba(167,139,250,0.75);border-radius:12px;padding:2px 9px;font-size:11px;font-weight:700;}QPushButton:hover{background:rgba(139,92,246,0.52);}"
-            : "QPushButton{background:rgba(255,255,255,0.08);color:#B9DCFF;border:1px solid rgba(96,205,255,0.28);border-radius:12px;padding:2px 9px;font-size:11px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.22);}");
+            ? "QPushButton{background:rgba(139,92,246,0.28);color:#F3F3F3;border:1px solid rgba(167,139,250,0.65);border-radius:6px;padding:2px 10px;font-size:11px;font-weight:600;}QPushButton:hover{background:rgba(139,92,246,0.44);}"
+            : "QPushButton{background:rgba(255,255,255,0.06);color:#F3F3F3;border:1px solid rgba(255,255,255,0.10);border-radius:6px;padding:2px 10px;font-size:11px;font-weight:500;}QPushButton:hover{background:rgba(255,255,255,0.12);}");
     };
     updateHermesBtn(m_hermesToggle->isChecked());
     connect(m_hermesToggle, &QPushButton::toggled, this, [this, updateHermesBtn](bool on){
@@ -822,11 +822,11 @@ StereoAiWidget::StereoAiWidget()
         updateHermesBtn(on);
         playEventSound(AgentSoundEvent::Select);
     });
-    auto* closeBtn = new QPushButton("×", this);
-    closeBtn->setFixedSize(26, 26);
+    auto* closeBtn = new QPushButton("✕", this);
+    closeBtn->setFixedSize(28, 26);
     closeBtn->setCursor(Qt::PointingHandCursor);
     closeBtn->setToolTip("Свернуть (Esc)");
-    closeBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#cfe9ff;border:none;border-radius:13px;font-size:15px;font-weight:700;}QPushButton:hover{background:rgba(96,205,255,0.3);}");
+    closeBtn->setStyleSheet("QPushButton{background:transparent;color:rgba(255,255,255,0.78);border:none;border-radius:6px;font-size:12px;}QPushButton:hover{background:#C42B1C;color:#FFFFFF;}");
     hdrRow->addWidget(m_ctxLbl, 1);
     hdrRow->addWidget(m_hermesToggle);
     hdrRow->addWidget(closeBtn);
@@ -836,30 +836,33 @@ StereoAiWidget::StereoAiWidget()
     m_out->setOpenExternalLinks(true);
     m_out->setPlaceholderText(
         "Как пользоваться Stereo Agent:\n\n"
-        "Перетащите этот виджет на нужное окно — я сразу раскроюсь, "
-        "увижу, что в нём открыто, и отвечу по его содержимому.\n\n"
-        "ПКМ по шару — быстрые капсулы с программами.\n"
-        "Esc — свернуть.");
+        "• Двойной клик по шару или перетаскивание на окно — открыть чат.\n"
+        "• Пробел или наведение в Проводнике — Stereo Quick Look.\n"
+        "• ПКМ по шару — быстрые капсулы с программами.\n"
+        "• Esc — свернуть.");
     m_out->setStyleSheet(
-        "QTextBrowser{background:rgba(255,255,255,0.06);color:#fff;border:1px solid rgba(96,205,255,0.16);border-radius:12px;padding:8px;font-size:13px;}");
+        "QTextBrowser{background:#1B1B1B;color:#F3F3F3;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:13px;}");
 
     m_input = new QLineEdit(this);
     m_input->setPlaceholderText("Спросите про это окно или что угодно…");
     m_input->setStyleSheet(
-        "QLineEdit{background:rgba(255,255,255,0.10);color:#fff;border:1px solid rgba(96,205,255,0.4);border-radius:14px;padding:7px 12px;}");
+        "QLineEdit{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(255,255,255,0.10);border-bottom:2px solid #60CDFF;border-radius:6px;padding:7px 11px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:12.5px;}"
+        "QLineEdit:focus{background:#282828;}");
 
     auto* row = new QHBoxLayout();
     auto* micBtn = new AnimatedMicButton(this);
     auto* go = new QPushButton("Отправить", this);
     go->setToolTip("Отправить запрос Stereo Agent");
+    go->setCursor(Qt::PointingHandCursor);
+    go->setStyleSheet(
+        "QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:6px;padding:7px 13px;font-weight:600;}"
+        "QPushButton:hover{background:#7CD6FF;}");
     auto* gg = new QPushButton("Google", this);
     gg->setToolTip("Найти в Google и показать результаты прямо здесь");
-    for (auto* b : {go, gg}) {
-        b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet(
-            "QPushButton{background:rgba(96,205,255,0.22);color:#fff;border:none;border-radius:14px;padding:7px 12px;font-weight:600;}"
-            "QPushButton:hover{background:rgba(96,205,255,0.42);}");
-    }
+    gg->setCursor(Qt::PointingHandCursor);
+    gg->setStyleSheet(
+        "QPushButton{background:rgba(255,255,255,0.07);color:#F3F3F3;border:1px solid rgba(255,255,255,0.10);border-radius:6px;padding:7px 11px;font-weight:500;}"
+        "QPushButton:hover{background:rgba(255,255,255,0.14);}");
     row->addWidget(micBtn);
     row->addWidget(m_input, 1);
     row->addWidget(go);
@@ -1977,9 +1980,9 @@ void StereoAiWidget::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::TextAntialiasing);
     if (m_expanded) {
-        p.setBrush(QColor(18, 24, 38, 238));
-        p.setPen(QColor(96, 205, 255, 110));
-        p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 22, 22);
+        p.setBrush(QColor(32, 32, 32, 244));
+        p.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
+        p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 12, 12);
     }
     QRectF orb = m_expanded ? QRectF(width() - 78, 6, 70, 52) : QRectF(rect()).adjusted(2, 2, -2, -2);
     if (m_expanded && m_collapsedRect.center().x() < QGuiApplication::primaryScreen()->availableGeometry().center().x())

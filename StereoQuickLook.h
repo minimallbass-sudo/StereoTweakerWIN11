@@ -5,6 +5,7 @@
 #include <QPoint>
 #include <QImage>
 #include <QTimer>
+#include <atomic>
 
 class QLabel;
 class QPushButton;
@@ -20,14 +21,23 @@ struct StereoQuickLookSettings {
     int hotkeyPreset = 0;         // 0=Пробел (Space), 1=Alt+Пробел, 2=F3, 3=Ctrl+Q, 4=Отключено
     bool hoverTriggerEnabled = true;
     int hoverDelayMs = 700;       // 250..3000 мс задержки при наведении на файл
+    QString ffmpegPath;           // Пусто = автопоиск ffmpeg.exe на дисках и в PATH
+    bool useFfmpegForVideo = true;
+    bool useFfmpegForAudio = true;
+    bool useFfmpegForImages = true;
+    bool autoPlayMedia = true;
+    bool showWaveform = true;
+    int defaultVolume = 85;       // 0..100
+    int windowSizePreset = 1;     // 0=Компактный (580x440), 1=Обычный (720x540), 2=Крупный (900x660)
 };
 
-// Холст предпросмотра изображений с поворотом, зумом колёсиком и интерактивной экранной лупой
+// Холст предпросмотра изображений с поворотом, зумом колёсиком, FFmpeg-декодером и экранной лупой
 class QuickLookImageCanvas : public QWidget {
     Q_OBJECT
 public:
     explicit QuickLookImageCanvas(QWidget* parent = nullptr);
     void setImagePath(const QString& path);
+    void setDirectImage(const QImage& img);
     void rotateBy(int deltaDeg);
     void setLoupeEnabled(bool on);
     bool isLoupeEnabled() const { return m_loupeOn; }
@@ -52,7 +62,7 @@ private:
     QPoint m_mousePos;
 };
 
-// Всплывающее окно предпросмотра Stereo Quick Look, раскрывающееся прямо из подлетевшего помощника
+// Всплывающее окно предпросмотра Stereo Quick Look (Windows 11 Fluent 2 + FFmpeg)
 class StereoQuickLookPopup : public QWidget {
     Q_OBJECT
 public:
@@ -76,6 +86,9 @@ private:
     void togglePlayPause();
     void seekMediaMs(qint64 ms);
     void updateMediaTick();
+    void requestVideoFrameAtMs(qint64 ms);
+    void saveCurrentVideoFrame();
+    void quickConvertMedia(const QString& targetExt);
     void stepSiblingImage(int delta);
     void openInWin11PhotosEdit();
     void recognizeImageWithAi();
@@ -83,6 +96,7 @@ private:
     QString m_filePath;
     QStringList m_siblingImages;
     int m_siblingIdx = -1;
+    std::atomic<int> m_loadToken{0};
 
     QLabel* m_headerTitle = nullptr;
     QLabel* m_headerMeta = nullptr;
@@ -96,21 +110,30 @@ private:
     QPushButton* m_aiVisionBtn = nullptr;
     QTextBrowser* m_aiResultBox = nullptr;
 
-    // 1: Аудио / Видео (с полосой перемотки MCI)
-    QWidget* m_videoHost = nullptr;
-    QLabel* m_mediaArtLbl = nullptr;
+    // 1: Аудио / Видео (FFmpeg + FFprobe + MCI)
+    QLabel* m_mediaPreviewLbl = nullptr;
+    QLabel* m_mediaInfoLbl = nullptr;
     QPushButton* m_playPauseBtn = nullptr;
+    QPushButton* m_snapFrameBtn = nullptr;
+    QPushButton* m_convMp3Btn = nullptr;
+    QPushButton* m_convGifBtn = nullptr;
+    QPushButton* m_ffplayBtn = nullptr;
     QSlider* m_seekSlider = nullptr;
     QLabel* m_timeLbl = nullptr;
     QSlider* m_volSlider = nullptr;
     QTimer* m_mediaTimer = nullptr;
     QString m_mciAlias;
+    QString m_tempAudioWav;
+    QImage m_lastVideoFrame;
     qint64 m_mediaDurationMs = 0;
+    qint64 m_currentPosMs = 0;
+    qint64 m_lastFrameFetchMs = -10000;
     bool m_mediaPlaying = false;
     bool m_mediaIsVideo = false;
     bool m_seekingByUser = false;
+    bool m_frameFetchBusy = false;
 
-    // 2: Текст / Код
+    // 2: Текст / Код / Архивы
     QPlainTextEdit* m_textEdit = nullptr;
 
     // 3: Прочие файлы / Папки
@@ -120,7 +143,7 @@ private:
     QLabel* m_statusLbl = nullptr;
 };
 
-// Глобальный движок Stereo Quick Look (горячая клавиша Space/F3/... + наведение на файл в Проводнике/Рабочем столе)
+// Глобальный движок Stereo Quick Look (горячая клавиша + наведение + автопоиск FFmpeg)
 class StereoQuickLookEngine : public QObject {
     Q_OBJECT
 public:
@@ -129,16 +152,20 @@ public:
     static StereoQuickLookSettings loadSettings();
     static void saveSettings(const StereoQuickLookSettings& s);
 
+    // Автопоиск FFmpeg / FFprobe / FFplay на дисках системы и в PATH
+    static QString findFfmpegPath(bool forceRescan = false);
+    static QString findFfprobePath(bool forceRescan = false);
+    static QString findFfplayPath(bool forceRescan = false);
+    static QString ffmpegVersionSummary();
+
     void applySettings(const StereoQuickLookSettings& s);
     void start();
     void stop();
 
-    // Открыть предпросмотр для конкретного файла (с плавным подлётом помощника к курсору)
     void previewFileAtCursor(const QString& filePath, const QPoint& cursorPos);
     bool isPopupVisible() const;
     void closePopup();
 
-    // Получить путь к текущему выделенному файлу в Проводнике Windows или на Рабочем столе
     static QString queryExplorerSelectedFile(bool onlyIfForegroundOrUnderCursor, const QPoint& cursorPos);
 
 private:
@@ -148,7 +175,6 @@ private:
     void installKeyboardHook();
     void uninstallKeyboardHook();
     void pollHoverTrigger();
-    void handleHotkeyTrigger();
 
     StereoQuickLookSettings m_settings;
     StereoQuickLookPopup* m_popup = nullptr;
