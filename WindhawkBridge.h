@@ -47,6 +47,17 @@ struct SystemModItem {
     QVector<ModSettingField> detailedSettings;
 };
 
+struct ModConflictIssue {
+    QString severity;       // "critical", "warning", "broken"
+    QString title;          // краткий заголовок проблемы
+    QStringList modIds;     // ID участвующих модов
+    QString processName;    // общий целевой процесс
+    QString explanation;    // подробная расшифровка, почему конфликтуют / не применяются
+    QString recommendation; // конкретная рекомендация по устранению
+    QString disableModId;   // опционально: какой мод предложить отключить в 1 клик
+    bool canAutoRepair = false; // можно ли починить автоматически (напр. ; -> |)
+};
+
 struct WindhawkCatalogMod {
     QString id;
     QString name;
@@ -99,6 +110,9 @@ static QStringList defenderExclusionPaths();
     static QVector<WindhawkCatalogMod> fetchOfficialCatalog(bool forceRefresh = false, QString* statusOut = nullptr);
     static QString fetchModSourceToCache(const QString& modId);
     static bool installOrUpdateModFromCatalog(const QString& modId, QString* messageOut = nullptr);
+    static int repairBrokenModRegistries(QString* summaryOut = nullptr);
+    static QVector<ModConflictIssue> analyzeModConflicts();
+    static bool restartStartMenuHost();
 
     static QStringList categories();
     static QVector<ModCategoryDef> loadModCategories();

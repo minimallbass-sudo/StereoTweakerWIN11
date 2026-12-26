@@ -663,7 +663,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.18", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.19", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -5418,11 +5418,22 @@ QWidget* MainWindow::createModsTab() {
         m_onlyFavoritesCheck->setChecked(false);
     });
 
+    auto* conflictsBtn = new QPushButton("🛡 Конфликты", page);
+    conflictsBtn->setCursor(Qt::PointingHandCursor);
+    conflictsBtn->setToolTip("Проверить включённые моды на конфликты, сломанные привязки и получить рекомендации по исправлению");
+    conflictsBtn->setStyleSheet(
+        "QPushButton { background-color: rgba(252,225,0,0.14); color: #FCE100; "
+        "border: 1px solid rgba(252,225,0,0.42); border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 600; }"
+        "QPushButton:hover { background-color: rgba(252,225,0,0.28); color: #FFFFFF; }"
+    );
+    connect(conflictsBtn, &QPushButton::clicked, this, [this]() { openModConflictsDialog(); });
+
     filterRow->addWidget(m_modsCategoryCombo);
     filterRow->addWidget(m_modsStateFilterCombo);
     filterRow->addWidget(m_modsSortCombo);
     filterRow->addWidget(m_modsSearchEdit, 1);
     filterRow->addWidget(m_onlyFavoritesCheck);
+    filterRow->addWidget(conflictsBtn);
     filterRow->addWidget(resetFiltersBtn);
     layout->addLayout(filterRow);
 
@@ -6178,8 +6189,215 @@ void MainWindow::showSendModToCategoryMenu(const QString& modId, const QString& 
     menu.exec(globalPos);
 }
 
+void MainWindow::openModConflictsDialog() {
+    QDialog dlg(this);
+    dlg.setWindowTitle("Диагностика и конфликты модов Windhawk");
+    dlg.setMinimumSize(720, 520);
+    dlg.setStyleSheet(
+        "QDialog{background:#101624;color:#FFFFFF;}"
+        "QLabel{color:#E4EEF8;font-size:12px;}"
+        "QScrollArea{background:transparent;border:none;}"
+        "QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.18);border-radius:7px;padding:6px 12px;font-size:12px;}"
+        "QPushButton:hover{background:rgba(96,205,255,0.22);border-color:rgba(96,205,255,0.55);}"
+    );
+    auto* root = new QVBoxLayout(&dlg);
+    root->setContentsMargins(16, 14, 16, 14);
+    root->setSpacing(10);
+
+    auto* hdr = new QLabel(
+        "<b style='font-size:15px;color:#FFFFFF;'>🛡 Проверка конфликтов и привязки модов Windhawk</b><br>"
+        "<span style='color:#9BB4D4;font-size:12px;'>Сканирует все включённые моды в реестре Windhawk, находит сломанные привязки процессов, дубликаты и прямые XAML/DWM-конфликты.</span>",
+        &dlg);
+    hdr->setWordWrap(true);
+    root->addWidget(hdr);
+
+    auto* topActions = new QHBoxLayout();
+    auto* summaryLbl = new QLabel(&dlg);
+    summaryLbl->setStyleSheet("color:#60CDFF;font-size:12px;font-weight:600;");
+    auto* repairAllBtn = new QPushButton("🔧 Починить привязки", &dlg);
+    repairAllBtn->setCursor(Qt::PointingHandCursor);
+    repairAllBtn->setStyleSheet("QPushButton{background:rgba(36,211,127,0.20);color:#8AF0B8;border:1px solid rgba(36,211,127,0.55);border-radius:7px;padding:6px 12px;font-weight:700;}QPushButton:hover{background:rgba(36,211,127,0.35);color:#FFFFFF;}");
+    auto* restartStartBtn = new QPushButton("🔄 Перезапустить «Пуск»", &dlg);
+    restartStartBtn->setCursor(Qt::PointingHandCursor);
+    restartStartBtn->setToolTip("Мягко перезапускает StartMenuExperienceHost.exe, чтобы темы меню «Пуск» применились мгновенно");
+    auto* rescanBtn = new QPushButton("↻ Пересканировать", &dlg);
+    rescanBtn->setCursor(Qt::PointingHandCursor);
+    topActions->addWidget(summaryLbl, 1);
+    topActions->addWidget(repairAllBtn);
+    topActions->addWidget(restartStartBtn);
+    topActions->addWidget(rescanBtn);
+    root->addLayout(topActions);
+
+    auto* scroll = new QScrollArea(&dlg);
+    scroll->setWidgetResizable(true);
+    auto* host = new QWidget(scroll);
+    host->setStyleSheet("background:transparent;");
+    auto* listLay = new QVBoxLayout(host);
+    listLay->setContentsMargins(2, 2, 6, 2);
+    listLay->setSpacing(9);
+    scroll->setWidget(host);
+    root->addWidget(scroll, 1);
+
+    std::function<void()> rebuildList;
+    rebuildList = [&]() {
+        while (QLayoutItem* ch = listLay->takeAt(0)) {
+            if (QWidget* w = ch->widget()) { w->hide(); w->deleteLater(); }
+            delete ch;
+        }
+        const auto issues = WindhawkBridge::analyzeModConflicts();
+        int brokenCnt = 0, critCnt = 0, warnCnt = 0;
+        for (const auto& is : issues) {
+            if (is.severity == "broken") ++brokenCnt;
+            else if (is.severity == "critical") ++critCnt;
+            else ++warnCnt;
+        }
+        if (issues.isEmpty()) {
+            summaryLbl->setStyleSheet("color:#6CCB5F;font-size:12.5px;font-weight:700;");
+            summaryLbl->setText("✓ Конфликтов и сломанных привязок не обнаружено!");
+            auto* okCard = new QFrame(host);
+            okCard->setStyleSheet("QFrame{background:rgba(36,211,127,0.10);border:1px solid rgba(36,211,127,0.38);border-radius:10px;}");
+            auto* ol = new QVBoxLayout(okCard);
+            ol->setContentsMargins(14, 12, 14, 12);
+            auto* olbl = new QLabel("Все включённые моды Windhawk зарегистрированы корректно и не имеют известных прямых конфликтов.", okCard);
+            olbl->setWordWrap(true);
+            olbl->setStyleSheet("color:#C7F9DD;font-size:12.5px;border:none;background:transparent;");
+            ol->addWidget(olbl);
+            listLay->addWidget(okCard);
+            listLay->addStretch();
+            return;
+        }
+
+        summaryLbl->setStyleSheet("color:#FCE100;font-size:12px;font-weight:700;");
+        summaryLbl->setText(QString("Найдено проблем: %1 (сломанных: %2 • конфликтов: %3 • предупреждений: %4)")
+                                .arg(issues.size()).arg(brokenCnt).arg(critCnt).arg(warnCnt));
+
+        for (const auto& iss : issues) {
+            QString borderCol = (iss.severity == "critical") ? "rgba(255,105,125,0.55)"
+                                : (iss.severity == "broken" ? "rgba(251,146,60,0.60)" : "rgba(252,225,0,0.45)");
+            QString bgCol = (iss.severity == "critical") ? "rgba(255,105,125,0.09)"
+                            : (iss.severity == "broken" ? "rgba(251,146,60,0.10)" : "rgba(252,225,0,0.07)");
+            QString badge = (iss.severity == "critical") ? "🔴 КОНФЛИКТ"
+                            : (iss.severity == "broken" ? "🟠 НЕ ПРИМЕНЯЕТСЯ" : "🟡 ВНИМАНИЕ");
+            QString badgeCol = (iss.severity == "critical") ? "#FF99A4"
+                               : (iss.severity == "broken" ? "#FDBA74" : "#FCE100");
+
+            auto* card = new QFrame(host);
+            card->setStyleSheet(QString("QFrame{background:%1;border:1px solid %2;border-radius:10px;}QLabel{border:none;background:transparent;}").arg(bgCol, borderCol));
+            auto* cl = new QVBoxLayout(card);
+            cl->setContentsMargins(12, 10, 12, 10);
+            cl->setSpacing(6);
+
+            auto* headLbl = new QLabel(
+                QString("<span style='color:%1;font-weight:700;'>%2</span>  •  <b style='color:#FFFFFF;font-size:13px;'>%3</b><br>"
+                        "<span style='color:#9BB4D4;font-size:11.5px;'>Моды: <code>%4</code>  |  Процесс: <code>%5</code></span>")
+                    .arg(badgeCol, badge, iss.title.toHtmlEscaped(),
+                         iss.modIds.join(", ").toHtmlEscaped(),
+                         iss.processName.toHtmlEscaped()),
+                card);
+            headLbl->setWordWrap(true);
+            cl->addWidget(headLbl);
+
+            auto* expLbl = new QLabel("<b>Причина:</b> " + iss.explanation.toHtmlEscaped(), card);
+            expLbl->setWordWrap(true);
+            expLbl->setStyleSheet("color:#DCE8F7;font-size:12px;");
+            cl->addWidget(expLbl);
+
+            auto* recLbl = new QLabel("<b>Рекомендация:</b> " + iss.recommendation.toHtmlEscaped(), card);
+            recLbl->setWordWrap(true);
+            recLbl->setStyleSheet("color:#A7F3D0;font-size:12px;");
+            cl->addWidget(recLbl);
+
+            auto* actRow = new QHBoxLayout();
+            actRow->setSpacing(8);
+            if (iss.canAutoRepair) {
+                auto* fixBtn = new QPushButton("🔧 Починить привязку сейчас", card);
+                fixBtn->setCursor(Qt::PointingHandCursor);
+                fixBtn->setStyleSheet("QPushButton{background:#24D37F;color:#052113;border:none;border-radius:7px;padding:5px 12px;font-weight:700;}QPushButton:hover{background:#4ADE80;}");
+                connect(fixBtn, &QPushButton::clicked, &dlg, [&]() {
+                    QString sum;
+                    WindhawkBridge::repairBrokenModRegistries(&sum);
+                    if (m_modsFeedbackLabel) {
+                        m_modsFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+                        m_modsFeedbackLabel->setText(sum);
+                    }
+                    reloadModsTable();
+                    rebuildList();
+                });
+                actRow->addWidget(fixBtn);
+            }
+            if (!iss.disableModId.isEmpty()) {
+                auto* disBtn = new QPushButton(QString("⏸ Отключить «%1»").arg(iss.disableModId), card);
+                disBtn->setCursor(Qt::PointingHandCursor);
+                disBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.22);color:#FFC0C8;border:1px solid rgba(255,110,125,0.55);border-radius:7px;padding:5px 12px;font-weight:600;}QPushButton:hover{background:rgba(255,110,125,0.40);color:#FFFFFF;}");
+                const QString targetDisId = iss.disableModId;
+                connect(disBtn, &QPushButton::clicked, &dlg, [&, targetDisId]() {
+                    SystemModItem tmp;
+                    tmp.id = targetDisId;
+                    tmp.windhawkModId = targetDisId;
+                    QString err;
+                    if (!WindhawkBridge::setModEnabled(tmp, false, &err)) {
+                        QMessageBox::warning(&dlg, "Отключение мода", err.isEmpty() ? "Не удалось отключить мод (нужны права администратора)." : err);
+                        return;
+                    }
+                    reloadModsTable();
+                    rebuildList();
+                });
+                actRow->addWidget(disBtn);
+
+                if (iss.severity == "broken") {
+                    auto* delBtn = new QPushButton(QString("🗑 Удалить ключ «%1»").arg(iss.disableModId), card);
+                    delBtn->setCursor(Qt::PointingHandCursor);
+                    connect(delBtn, &QPushButton::clicked, &dlg, [&, targetDisId]() {
+                        QString err;
+                        if (!WindhawkBridge::uninstallMod(targetDisId, &err)) {
+                            QMessageBox::warning(&dlg, "Удаление", err);
+                            return;
+                        }
+                        reloadModsTable();
+                        rebuildList();
+                    });
+                    actRow->addWidget(delBtn);
+                }
+            }
+            actRow->addStretch();
+            cl->addLayout(actRow);
+            listLay->addWidget(card);
+        }
+        listLay->addStretch();
+    };
+
+    connect(repairAllBtn, &QPushButton::clicked, &dlg, [&]() {
+        QString sum;
+        int n = WindhawkBridge::repairBrokenModRegistries(&sum);
+        QMessageBox::information(&dlg, "Починка привязок Windhawk", sum);
+        if (n > 0) reloadModsTable();
+        rebuildList();
+    });
+    connect(restartStartBtn, &QPushButton::clicked, &dlg, [&]() {
+        WindhawkBridge::restartStartMenuHost();
+        if (m_modsFeedbackLabel) {
+            m_modsFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+            m_modsFeedbackLabel->setText("StartMenuExperienceHost.exe перезапущен — откройте меню «Пуск», чтобы увидеть стиль.");
+        }
+    });
+    connect(rescanBtn, &QPushButton::clicked, &dlg, [&]() { rebuildList(); });
+
+    rebuildList();
+
+    auto* closeRow = new QHBoxLayout();
+    closeRow->addStretch();
+    auto* closeBtn = new QPushButton("Закрыть", &dlg);
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    closeRow->addWidget(closeBtn);
+    root->addLayout(closeRow);
+
+    dlg.exec();
+}
+
 void MainWindow::reloadModsTable() {
     if (!m_modsTable) return;
+    WindhawkBridge::repairBrokenModRegistries();
     updateWindhawkEngineBadge();
     m_mods = WindhawkBridge::loadMods();
 

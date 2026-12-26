@@ -137,6 +137,7 @@ private:
     void syncModCategoryComboAndRail(const QString& selectCatName = QString());
     void openModCategoryDialog(const QString& editCatId = QString(), const QString& autoAssignModId = QString());
     void showSendModToCategoryMenu(const QString& modId, const QString& modTitle, const QString& currentCat, const QPoint& globalPos);
+    void openModConflictsDialog();
     void loadWindhawkCatalogAsync(bool forceRefresh = false);
     void populateCatalogTable();
     void rebuildCatalogModInspector(int catalogIdx);

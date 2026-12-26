@@ -2993,13 +2993,28 @@ bool WindhawkBridge::installOrUpdateModFromCatalog(const QString& modId, QString
     };
     setRegSz(L"LibraryFileName", dllFileName);
     setRegSz(L"Version", modVersion);
-    setRegSz(L"Include", includes.join(";"));
-    setRegSz(L"Exclude", excludes.join(";"));
-    setRegSz(L"Architecture", archs.join(";"));
+    setRegSz(L"Include", includes.join("|"));
+    setRegSz(L"Exclude", excludes.join("|"));
+    setRegSz(L"Architecture", archs.join("|"));
     RegSetValueExW(hKey, L"Disabled", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&disabledVal), sizeof(disabledVal));
     DWORD changeTs = static_cast<DWORD>(QDateTime::currentSecsSinceEpoch());
     RegSetValueExW(hKey, L"SettingsChangeTime", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&changeTs), sizeof(changeTs));
+
+    // Создаём подраздел Settings, если его ещё нет (Windhawk отслеживает его наличие)
+    HKEY hSet = nullptr;
+    if (RegCreateKeyExW(hKey, L"Settings", 0, nullptr, REG_OPTION_NON_VOLATILE,
+                        KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, nullptr, &hSet, nullptr) == ERROR_SUCCESS && hSet) {
+        RegCloseKey(hSet);
+    }
     RegCloseKey(hKey);
+
+    // Если мод относится к меню «Пуск», мягко перезапускаем StartMenuExperienceHost, чтобы тема применилась сразу
+    for (const QString& inc : includes) {
+        if (inc.contains("StartMenuExperienceHost", Qt::CaseInsensitive)) {
+            restartStartMenuHost();
+            break;
+        }
+    }
 
     // Удаляем старый .dll (если не занят)
     if (!oldDllName.isEmpty() && oldDllName != dllFileName) {
@@ -3043,4 +3058,296 @@ bool WindhawkBridge::installOrUpdateModFromCatalog(const QString& modId, QString
             : QString("Мод «%1» v%2 скомпилирован и установлен в Windhawk (активен на лету)!").arg(cleanId, modVersion);
     }
     return true;
+}
+
+bool WindhawkBridge::restartStartMenuHost() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool killed = false;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, L"StartMenuExperienceHost.exe") == 0) {
+                HANDLE hProc = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
+                if (hProc) {
+                    if (TerminateProcess(hProc, 0)) killed = true;
+                    CloseHandle(hProc);
+                }
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return killed;
+}
+
+int WindhawkBridge::repairBrokenModRegistries(QString* summaryOut) {
+    int fixed = 0;
+    HKEY hMods = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\Mods", 0,
+                      KEY_READ | KEY_WOW64_64KEY, &hMods) != ERROR_SUCCESS) {
+        if (summaryOut) *summaryOut = "Ветка реестра Windhawk не найдена.";
+        return 0;
+    }
+
+    QStringList modKeys;
+    wchar_t nameBuf[256];
+    DWORD idx = 0;
+    while (true) {
+        DWORD len = 256;
+        if (RegEnumKeyExW(hMods, idx++, nameBuf, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        modKeys.append(QString::fromWCharArray(nameBuf));
+    }
+    RegCloseKey(hMods);
+
+    bool needRestartStartMenu = false;
+    for (const QString& mk : modKeys) {
+        const QString fullPath = "SOFTWARE\\Windhawk\\Engine\\Mods\\" + mk;
+        HKEY hSub = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, fullPath.toStdWString().c_str(), 0,
+                          KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, &hSub) != ERROR_SUCCESS) {
+            continue;
+        }
+        bool changed = false;
+        const wchar_t* fields[] = {L"Include", L"Exclude", L"Architecture"};
+        for (const wchar_t* fld : fields) {
+            QString val = readRegStr(HKEY_LOCAL_MACHINE, fullPath, fld);
+            if (val.contains(';')) {
+                val.replace(';', '|');
+                std::wstring ws = val.toStdWString();
+                RegSetValueExW(hSub, fld, 0, REG_SZ,
+                               reinterpret_cast<const BYTE*>(ws.c_str()),
+                               static_cast<DWORD>((ws.size() + 1) * sizeof(wchar_t)));
+                changed = true;
+                if (val.contains("StartMenuExperienceHost", Qt::CaseInsensitive)) {
+                    needRestartStartMenu = true;
+                }
+            }
+        }
+        if (changed) {
+            DWORD ts = static_cast<DWORD>(QDateTime::currentSecsSinceEpoch());
+            RegSetValueExW(hSub, L"SettingsChangeTime", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&ts), sizeof(ts));
+            ++fixed;
+        }
+        RegCloseKey(hSub);
+    }
+
+    if (needRestartStartMenu) restartStartMenuHost();
+    if (summaryOut) {
+        *summaryOut = fixed > 0
+            ? QString("Исправлена привязка процессов (разделитель `;` → `|`) у %1 мод(ов). Моды активируются на лету.").arg(fixed)
+            : "Повреждённых разделителей процессов не обнаружено.";
+    }
+    return fixed;
+}
+
+QVector<ModConflictIssue> WindhawkBridge::analyzeModConflicts() {
+    QVector<ModConflictIssue> issues;
+
+    struct ActiveModRec {
+        QString id;
+        QString dll;
+        QString includeRaw;
+        QStringList procs;
+        bool disabled = false;
+    };
+    QVector<ActiveModRec> active;
+    QHash<QString, ActiveModRec> activeById;
+
+    const QString engineModsDir = whEngineRootDir() + "\\Engine\\Mods";
+    HKEY hMods = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\Mods", 0,
+                      KEY_READ | KEY_WOW64_64KEY, &hMods) == ERROR_SUCCESS) {
+        wchar_t nameBuf[256];
+        DWORD idx = 0;
+        while (true) {
+            DWORD len = 256;
+            if (RegEnumKeyExW(hMods, idx++, nameBuf, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            const QString id = QString::fromWCharArray(nameBuf);
+            const QString regPath = "SOFTWARE\\Windhawk\\Engine\\Mods\\" + id;
+            DWORD disabledVal = 0;
+            HKEY hSub = nullptr;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, regPath.toStdWString().c_str(), 0,
+                              KEY_READ | KEY_WOW64_64KEY, &hSub) == ERROR_SUCCESS) {
+                DWORD sz = sizeof(disabledVal), tp = 0;
+                RegQueryValueExW(hSub, L"Disabled", nullptr, &tp, reinterpret_cast<LPBYTE>(&disabledVal), &sz);
+                RegCloseKey(hSub);
+            }
+            if (disabledVal != 0) continue;
+
+            ActiveModRec rec;
+            rec.id = id;
+            rec.dll = readRegStr(HKEY_LOCAL_MACHINE, regPath, L"LibraryFileName");
+            rec.includeRaw = readRegStr(HKEY_LOCAL_MACHINE, regPath, L"Include");
+            rec.disabled = false;
+
+            // 1. Проверка сломанного разделителя ';' в Include (из-за чего мод вообще не применяется!)
+            if (rec.includeRaw.contains(';')) {
+                ModConflictIssue iss;
+                iss.severity = "broken";
+                iss.title = QString("Сломана привязка процессов у «%1»").arg(id);
+                iss.modIds = {id};
+                iss.processName = rec.includeRaw;
+                iss.explanation = QString("В реестре Windhawk список процессов записан через точку с запятой (`%1`), "
+                                          "а движок Windhawk понимает только вертикальную черту `|`. "
+                                          "Из-за этого мод не внедряется ни в один процесс и его стили не применяются.").arg(rec.includeRaw);
+                iss.recommendation = "Нажмите «🔧 Починить привязку» — разделители автоматически заменятся на `|`, и мод сразу заработает.";
+                iss.canAutoRepair = true;
+                issues.append(iss);
+            }
+
+            // 2. Проверка битого/пустого ключа без DLL или без целевого процесса
+            if (id != "menu_speed" && (rec.dll.isEmpty() || rec.includeRaw.trimmed().isEmpty())) {
+                ModConflictIssue iss;
+                iss.severity = "broken";
+                iss.title = QString("Неполная регистрация / дубликат «%1»").arg(id);
+                iss.modIds = {id};
+                iss.processName = rec.includeRaw.isEmpty() ? "(не указан)" : rec.includeRaw;
+                iss.explanation = QString("Ключ мода «%1» в реестре Windhawk не содержит скомпилированной DLL или списка целевых процессов. "
+                                          "Часто это пустой остаток от старой установки или дубликат.").arg(id);
+                iss.recommendation = "Отключите или удалите этот битый ключ, чтобы не мешать рабочему моду.";
+                iss.disableModId = id;
+                issues.append(iss);
+            } else if (!rec.dll.isEmpty()) {
+                bool dllExists = QFileInfo::exists(engineModsDir + "\\64\\" + rec.dll) ||
+                                 QFileInfo::exists(engineModsDir + "\\32\\" + rec.dll) ||
+                                 QFileInfo::exists(engineModsDir + "\\" + rec.dll);
+                if (!dllExists) {
+                    ModConflictIssue iss;
+                    iss.severity = "broken";
+                    iss.title = QString("Отсутствует DLL-файл мода «%1»").arg(id);
+                    iss.modIds = {id};
+                    iss.processName = rec.includeRaw;
+                    iss.explanation = QString("В реестре указан файл `%1`, но на диске в `Engine\\Mods` его нет. Мод числится включённым, но реально не работает.").arg(rec.dll);
+                    iss.recommendation = "Переустановите мод через вкладку «Каталог Windhawk» (кнопка «Установить / Обновить») или отключите его.";
+                    iss.disableModId = id;
+                    issues.append(iss);
+                }
+            }
+
+            const QStringList parts = rec.includeRaw.split(QRegularExpression("[|;]"), Qt::SkipEmptyParts);
+            for (const QString& p : parts) rec.procs.append(p.trimmed().toLower());
+            active.append(rec);
+            activeById.insert(id.toLower(), rec);
+        }
+        RegCloseKey(hMods);
+    }
+
+    auto has = [&](const QString& id) { return activeById.contains(id.toLower()); };
+
+    // 3. Известные прямые конфликты пар / групп модов
+    // 3a. Меню «Пуск»
+    if (has("windows-11-start-menu-styler")) {
+        const QStringList startPeers = {"start-menu-size", "windows-11-start-menu-buttons"};
+        for (const QString& peer : startPeers) {
+            if (has(peer)) {
+                ModConflictIssue iss;
+                iss.severity = "critical";
+                iss.title = QString("Конфликт меню «Пуск»: Styler + %1").arg(peer);
+                iss.modIds = {"windows-11-start-menu-styler", peer};
+                iss.processName = "StartMenuExperienceHost.exe";
+                iss.explanation = QString("Оба мода одновременно модифицируют XAML-разметку и размеры окна меню «Пуск» (`StartMenuExperienceHost.exe`). "
+                                          "При совместной работе «%1» может перекрывать или сбрасывать тему из `windows-11-start-menu-styler`.").arg(peer);
+                iss.recommendation = QString("Для стабильной работы тем оставьте только `windows-11-start-menu-styler` и отключите «%1» (размеры меню можно задавать прямо в темах Styler).").arg(peer);
+                iss.disableModId = peer;
+                issues.append(iss);
+            }
+        }
+    }
+
+    // 3b. Панель задач (Taskbar Styler vs отдельные модификаторы панели задач)
+    if (has("windows-11-taskbar-styler")) {
+        const QStringList tbPeers = {"dynamic-taskbar-transparency", "taskbar-start-button-colorizer", "windhawk-topbar", "taskbar-height-and-icon-size"};
+        for (const QString& peer : tbPeers) {
+            if (has(peer)) {
+                ModConflictIssue iss;
+                iss.severity = "critical";
+                iss.title = QString("Конфликт панели задач: Taskbar Styler + %1").arg(peer);
+                iss.modIds = {"windows-11-taskbar-styler", peer};
+                iss.processName = "explorer.exe";
+                iss.explanation = QString("Оба мода перехватывают XAML-стили и фон панели задач в `explorer.exe`. "
+                                          "«%1» может перебивать прозрачность, высоту или стиль, заданные в `windows-11-taskbar-styler`.").arg(peer);
+                iss.recommendation = QString("Выберите один подход: либо управляйте стилем целиком через `windows-11-taskbar-styler`, отключив «%1», либо отключите Styler.").arg(peer);
+                iss.disableModId = peer;
+                issues.append(iss);
+            }
+        }
+    }
+
+    // 3c. Рамка выделения на рабочем столе (тройной конфликт!)
+    {
+        QStringList deskSel;
+        for (const QString& id : QStringList{"desktop-icon-selection-style", "desktop-marquee-fade", "desktop-rect-select"}) {
+            if (has(id)) deskSel.append(id);
+        }
+        if (deskSel.size() >= 2) {
+            ModConflictIssue iss;
+            iss.severity = "critical";
+            iss.title = QString("Конфликт выделения на рабочем столе (%1 мода)").arg(deskSel.size());
+            iss.modIds = deskSel;
+            iss.processName = "explorer.exe (Рабочий стол)";
+            iss.explanation = QString("Включено сразу %1 модов (%2), которые перехватывают отрисовку рамки выделения иконок на рабочем столе (`SysListView32`). "
+                                      "Они перекрывают друг друга — эффекты либо не видны, либо появляются артефакты.").arg(deskSel.size()).arg(deskSel.join(", "));
+            iss.recommendation = QString("Оставьте только один любимый мод для рамки выделения (например `%1`), а остальные отключите.").arg(deskSel.first());
+            iss.disableModId = deskSel.last();
+            issues.append(iss);
+        }
+    }
+
+    // 3d. Проводник (File Explorer Styler vs отдельные модификаторы панели Проводника)
+    if (has("windows-11-file-explorer-styler")) {
+        const QStringList expPeers = {"explorer-command-bar", "explorer-info-bar", "explorer-folder-bookmarks-bar"};
+        for (const QString& peer : expPeers) {
+            if (has(peer)) {
+                ModConflictIssue iss;
+                iss.severity = "warning";
+                iss.title = QString("Пересечение в Проводнике: File Explorer Styler + %1").arg(peer);
+                iss.modIds = {"windows-11-file-explorer-styler", peer};
+                iss.processName = "explorer.exe";
+                iss.explanation = QString("Оба мода меняют XAML-элементы окна Проводника Windows 11. При смене темы Styler элемент из «%1» может смещаться или не отображаться.").arg(peer);
+                iss.recommendation = QString("Если замечаете баги вёрстки Проводника, временно отключите «%1» и проверьте результат.").arg(peer);
+                iss.disableModId = peer;
+                issues.append(iss);
+            }
+        }
+    }
+
+    // 3e. Композитор DWM (dwm.exe)
+    {
+        QStringList dwmMods;
+        for (const auto& r : active) {
+            if (r.procs.contains("dwm.exe")) dwmMods.append(r.id);
+        }
+        if (dwmMods.size() >= 2) {
+            ModConflictIssue iss;
+            iss.severity = "warning";
+            iss.title = QString("Несколько модов на композитор DWM (%1 шт.)").arg(dwmMods.size());
+            iss.modIds = dwmMods;
+            iss.processName = "dwm.exe";
+            iss.explanation = QString("В `dwm.exe` одновременно внедрены: %1. Композитор окон чувствителен к параллельным хукам рендеринга — возможны мерцания, сброс эффектов или повышенная нагрузка на GPU.").arg(dwmMods.join(", "));
+            iss.recommendation = "Если окна мерцают или эффекты не применяются, оставьте 1–2 самых нужных DWM-мода.";
+            iss.disableModId = dwmMods.last();
+            issues.append(iss);
+        }
+    }
+
+    // 3f. Слишком много глобальных хуков (*)
+    {
+        QStringList starMods;
+        for (const auto& r : active) {
+            if (r.procs.contains("*")) starMods.append(r.id);
+        }
+        if (starMods.size() >= 6) {
+            ModConflictIssue iss;
+            iss.severity = "warning";
+            iss.title = QString("Много глобальных хуков во все процессы (%1 модов)").arg(starMods.size());
+            iss.modIds = starMods;
+            iss.processName = "* (все процессы Windows)";
+            iss.explanation = QString("Сразу %1 модов внедряются во ВСЕ процессы системы (%2). Это повышает риск случайных конфликтов в меню, играх и системных диалогах.").arg(starMods.size()).arg(starMods.join(", "));
+            iss.recommendation = "Отключите глобальные моды, которыми редко пользуетесь, чтобы повысить стабильность системы.";
+            issues.append(iss);
+        }
+    }
+
+    return issues;
 }
