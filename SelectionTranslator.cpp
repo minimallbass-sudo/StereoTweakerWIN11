@@ -843,7 +843,8 @@ void TranslatorPopupWidget::updateContentAndFitSize(const QString& text, bool an
     }
 }
 
-void TranslatorPopupWidget::openFromPoint(const QPoint& originGlobalPos, const QString& sourceText, bool oppositeToContextMenu) {
+void TranslatorPopupWidget::openFromPoint(const QPoint& originGlobalPos, const QString& sourceText, bool oppositeToContextMenu,
+                                          const QString& forcedTargetMode) {
     m_originPos = originGlobalPos;
     m_oppositeSide = oppositeToContextMenu;
     m_sourceText = sourceText.trimmed();
@@ -855,8 +856,9 @@ void TranslatorPopupWidget::openFromPoint(const QPoint& originGlobalPos, const Q
     m_origBtn->setChecked(false);
     m_origBtn->setText("Оригинал");
     m_origBtn->blockSignals(false);
+    if (m_titleLbl) m_titleLbl->setText(forcedTargetMode == "ru" ? "Перевод на русский (Ctrl×2)" : "Переводчик");
     m_badgeLbl->setText("…");
-    m_statusLbl->setText("Перевод текста…");
+    m_statusLbl->setText(forcedTargetMode == "ru" ? "Перевод на русский…" : "Перевод текста…");
 
     const QSize initialSz(404, 144);
     m_textCanvas->setText("⏳ Переводим текст…");
@@ -1119,6 +1121,12 @@ void SelectionTranslator::translateTextNow(const QString& text, const QPoint& gl
     if (m_popup) m_popup->openFromPoint(globalPos, text);
 }
 
+void SelectionTranslator::translateTextToRuNow(const QString& text, const QPoint& globalPos) {
+    if (text.trimmed().isEmpty()) return;
+    if (m_badge) m_badge->hide();
+    if (m_popup) m_popup->openFromPoint(globalPos, text, false, QStringLiteral("ru"));
+}
+
 void SelectionTranslator::translateClipboardNow() {
     QString clipTxt;
     if (readClipboardUnicode(clipTxt) && !clipTxt.trimmed().isEmpty()) {
@@ -1134,6 +1142,9 @@ void SelectionTranslator::attachSwitcher(StereoSwitcherEngine* switcher) {
         setSwitcherBridgeEnabled(m_switcher->settings().translatorBridgeEnabled);
         connect(m_switcher, &StereoSwitcherEngine::settingsChanged, this, [this](const StereoSwitcherSettings& s) {
             setSwitcherBridgeEnabled(s.translatorBridgeEnabled);
+        });
+        connect(m_switcher, &StereoSwitcherEngine::doubleCtrlTranslateToRu, this, [this](const QString& text, const QPoint& pos) {
+            translateTextToRuNow(text, pos);
         });
     }
 }

@@ -43,7 +43,7 @@ struct StereoAgentSettings {
     int hotkeyPreset = 0;       // 0=Ctrl+Alt+Space, 1=Ctrl+Shift+Space, 2=Alt+Space, 3=Ctrl+Alt+A
     int orbSize = 116;          // 96, 116, 136
     int orbColorTheme = 0;      // 0=Синий, 1=Изумрудный, 2=Фиолетовый, 3=Янтарный, 4=Коралловый
-    bool hourlyChimeEnabled = false;
+    bool hourlyChimeEnabled = true;
     int pomodoroMinutes = 25;   // 5..90 мин
     bool ttsEnabled = true;
     int ttsRate = 0;            // -10..+10
@@ -51,16 +51,27 @@ struct StereoAgentSettings {
     bool mediaButtonEnabled = true;
     bool autoHideEnabled = true;
     int autoHideSeconds = 15;   // 5..300 сек до плавного исчезновения
-    bool hotCornerEnabled = true; // появление при наведении курсора на угол экрана
+    bool hotCornerEnabled = true; // появление при наведении и удержании в углу экрана
+    int hotCornerHoldMs = 700;  // 200..3000 мс удержания в углу до появления
     QString micDevice;
     QString systemPrompt;
 };
 
+struct StereoAgentReminder {
+    QString id;
+    QString title;
+    qint64 targetEpochMs = 0;
+    int totalSec = 0;
+    bool isTimer = true;
+};
+
 struct StereoPromoToastSettings {
-    bool enabled = true;
+    bool enabled = false;       // Выключено по умолчанию — включается в Админке
     int intervalSeconds = 300;  // как часто вылетает (10..36000 сек)
     int durationSeconds = 8;    // через сколько секунд исчезает (3..120 сек)
-    QString clickUrl;           // ссылка при клике на плашку (необязательно)
+    QString clickUrl;           // ссылка для кнопки / клика (необязательно)
+    QString buttonText;         // текст кнопки со ссылкой (напр. «Подробнее ↗»)
+    QString imagePath;          // путь к картинке или URL (необязательно)
     QStringList messages;       // предложения (по одному на строку)
 };
 
@@ -94,10 +105,20 @@ public:
     void setMediaPlayingHint(bool playing);
     void sendPlayPauseKey();
     void showPromoToastNow();
-    void showNotification(const QString& title, const QString& message, int durationSec = 7, const QString& clickUrl = QString());
+    void showNotification(const QString& title, const QString& message, int durationSec = 7,
+                          const QString& clickUrl = QString(), const QString& imagePath = QString(),
+                          const QString& buttonText = QString());
     void reloadPromoToastSettings();
+    void triggerOrbitalBanner(const QString& text, int durationMs = 6200);
+    void openRemindersDialog();
+    void addTimer(int seconds, const QString& title);
+    void addReminder(qint64 targetEpochMs, const QString& title);
     void startPomodoro(int minutes = -1);
     void stopPomodoro();
+
+    static QString remindersFilePath();
+    static QVector<StereoAgentReminder> loadReminders();
+    static void saveReminders(const QVector<StereoAgentReminder>& list);
 
     static StereoPromoToastSettings loadPromoToastSettings();
     static void savePromoToastSettings(const StereoPromoToastSettings& p);
@@ -160,14 +181,23 @@ private:
     bool m_expanded = false, m_dragging = false, m_moved = false;
     bool m_hotkeyRegistered = false;
     bool m_mediaActive = false;
+    bool m_mediaPinned = false;
     bool m_isPlaying = true;
+    QString m_mediaTrackTitle;
     bool m_autoHidden = false;
     bool m_cornerLatched = false;
+    bool m_inCornerNow = false;
+    qint64 m_cornerEnterMs = 0;
     qint64 m_lastInteractMs = 0;
     int m_promoIdx = 0;
     int m_lastChimeHour = -1;
     int m_pomodoroLeftSec = 0;
     QTimer* m_pomodoroTimer = nullptr;
+    QVector<StereoAgentReminder> m_reminders;
+    bool m_orbitBannerActive = false;
+    qreal m_orbitBannerProgress = 0.0;
+    int m_orbitBannerDurationMs = 6200;
+    QString m_orbitBannerText;
     StereoPromoToastSettings m_promoSettings;
     qreal m_mediaDelaySec = 0.0;
     qreal m_mediaSlide = 0.0;

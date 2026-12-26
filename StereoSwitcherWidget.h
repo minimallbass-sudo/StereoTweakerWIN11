@@ -40,11 +40,14 @@ private:
     QCheckBox* m_chkDoubleShift = nullptr;
     QCheckBox* m_chkSingleShift = nullptr;
     QCheckBox* m_chkBothShifts = nullptr;
+    QCheckBox* m_chkDoubleCtrlRu = nullptr;
     QCheckBox* m_chkDoubleCaps = nullptr;
     QCheckBox* m_chkAutoTypos = nullptr;
     QCheckBox* m_chkAutoSpellWin = nullptr;
+    QCheckBox* m_chkUndoSpellBksp = nullptr;
     QCheckBox* m_chkLearnBksp = nullptr;
     QCheckBox* m_chkPlaySound = nullptr;
+    QComboBox* m_soundPresetCombo = nullptr;
     QCheckBox* m_chkAiAssist = nullptr;
     QCheckBox* m_chkAiHotkey = nullptr;
     QKeySequenceEdit* m_spellHotkeyEdit = nullptr;

@@ -664,7 +664,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.24", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.25", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -8980,37 +8980,49 @@ QWidget* MainWindow::createAiTab() {
     mvwL->addLayout(mvTop);
 
     auto* voiceBoxRow = new QHBoxLayout();
-    voiceBoxRow->addWidget(new QLabel("Голос из коробки (работает сразу):", mvWelcome));
+    voiceBoxRow->addWidget(new QLabel("Активный голос помощника (все встроенные и добавленные):", mvWelcome));
     auto* builtinVoiceCombo = new QComboBox(mvWelcome);
-    builtinVoiceCombo->addItems({
-        "Светлана — живой женский (Edge Neural)",
-        "Дмитрий — живой мужской (Edge Neural)",
-        "Ирина — стандартный женский (Windows SAPI)",
-        "Павел — стандартный мужской (Windows SAPI)",
-        "Робот-Дроид — низкий роботизированный (SAPI)",
-        "Кибер-Ассистент — быстрый синтетический (SAPI)"
-    });
-    if (StereoTts::activeEngine() == StereoTts::EngineEdgeNeural) {
-        builtinVoiceCombo->setCurrentIndex(StereoTts::edgeVoice().contains("Dmitry") ? 1 : 0);
-    } else if (StereoTts::activeEngine() == StereoTts::EngineSapi) {
-        builtinVoiceCombo->setCurrentIndex(2 + StereoTts::sapiPreset());
-    }
+    auto refillUnifiedCombo = [](QComboBox* cb) {
+        if (!cb) return;
+        cb->blockSignals(true);
+        cb->clear();
+        const auto allV = StereoTts::allUnifiedVoices();
+        const QString curId = StereoTts::activeUnifiedVoiceId();
+        int matchIdx = 0;
+        for (int i = 0; i < allV.size(); ++i) {
+            cb->addItem(allV[i].label, allV[i].id);
+            if (allV[i].id.compare(curId, Qt::CaseInsensitive) == 0) matchIdx = i;
+        }
+        if (cb->count() > 0) cb->setCurrentIndex(matchIdx);
+        cb->blockSignals(false);
+    };
+    refillUnifiedCombo(builtinVoiceCombo);
+    auto* builtinRefreshBtn = new QPushButton("↻", mvWelcome);
+    builtinRefreshBtn->setFixedWidth(30);
+    builtinRefreshBtn->setToolTip("Обновить список всех голосов (включая новые Mimvox / Piper)");
+    builtinRefreshBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFE9FF;border:1px solid rgba(96,205,255,0.3);border-radius:7px;padding:5px;}");
     auto* builtinApplyBtn = new QPushButton("Применить и прослушать", mvWelcome);
     builtinApplyBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#60CDFF;border:1px solid rgba(96,205,255,0.42);border-radius:7px;padding:5px 12px;font-weight:600;font-size:11.5px;}");
     voiceBoxRow->addWidget(builtinVoiceCombo, 1);
+    voiceBoxRow->addWidget(builtinRefreshBtn);
     voiceBoxRow->addWidget(builtinApplyBtn);
     mvwL->addLayout(voiceBoxRow);
 
-    connect(builtinApplyBtn, &QPushButton::clicked, this, [builtinVoiceCombo, mvStatusPill]() {
-        const int idx = builtinVoiceCombo->currentIndex();
+    connect(builtinRefreshBtn, &QPushButton::clicked, this, [refillUnifiedCombo, builtinVoiceCombo]() {
+        refillUnifiedCombo(builtinVoiceCombo);
+    });
+    connect(builtinVoiceCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [builtinVoiceCombo, mvStatusPill](int idx) {
+        if (idx < 0) return;
+        const QString uid = builtinVoiceCombo->itemData(idx).toString();
+        if (uid.isEmpty()) return;
         QSettings().setValue("StereoTts/Enabled", true);
-        if (idx == 0 || idx == 1) {
-            StereoTts::setEdgeVoice(idx == 1 ? "ru-RU-DmitryNeural" : "ru-RU-SvetlanaNeural");
-            StereoTts::setActiveEngine(StereoTts::EngineEdgeNeural);
-        } else {
-            StereoTts::setSapiPreset(idx - 2);
-            StereoTts::setActiveEngine(StereoTts::EngineSapi);
-        }
+        StereoTts::setActiveUnifiedVoice(uid);
+        mvStatusPill->setText("● Голос: " + builtinVoiceCombo->currentText().section(" —", 0, 0));
+    });
+    connect(builtinApplyBtn, &QPushButton::clicked, this, [builtinVoiceCombo, mvStatusPill]() {
+        const QString uid = builtinVoiceCombo->currentData().toString();
+        if (!uid.isEmpty()) StereoTts::setActiveUnifiedVoice(uid);
+        QSettings().setValue("StereoTts/Enabled", true);
         mvStatusPill->setText("● Голос: " + builtinVoiceCombo->currentText().section(" —", 0, 0));
         StereoTts::instance().speak("Привет! Я Стерео Агент. Теперь я говорю выбранным голосом.");
     });
@@ -9504,12 +9516,19 @@ QWidget* MainWindow::createAiTab() {
     autoHideSpin->setRange(5, 300);
     autoHideSpin->setValue(cfg.autoHideSeconds);
     autoHideSpin->setSuffix(" сек");
-    auto* hotCornerChk = new QCheckBox("Появляться при наведении на любой угол экрана", ctrlCard);
+    auto* hotCornerChk = new QCheckBox("Появляться при удержании в углу экрана", ctrlCard);
     hotCornerChk->setChecked(cfg.hotCornerEnabled);
+    auto* hotCornerHoldSpin = new QSpinBox(ctrlCard);
+    hotCornerHoldSpin->setRange(200, 3000);
+    hotCornerHoldSpin->setSingleStep(100);
+    hotCornerHoldSpin->setValue(cfg.hotCornerHoldMs);
+    hotCornerHoldSpin->setPrefix("Удержание ");
+    hotCornerHoldSpin->setSuffix(" мс");
     autoHideRow->addWidget(autoHideChk);
     autoHideRow->addWidget(autoHideSpin);
-    autoHideRow->addSpacing(12);
+    autoHideRow->addSpacing(10);
     autoHideRow->addWidget(hotCornerChk);
+    autoHideRow->addWidget(hotCornerHoldSpin);
     autoHideRow->addStretch();
     auto* hotkeyChk = new QCheckBox("Включить глобальную горячую клавишу вызова", ctrlCard);
     hotkeyChk->setChecked(cfg.globalHotkey);
@@ -9640,8 +9659,18 @@ QWidget* MainWindow::createAiTab() {
     cl->addWidget(dropExpandChk);
     cl->addWidget(mediaChk);
     auto* extrasRow = new QHBoxLayout();
-    auto* chimeChk = new QCheckBox("Почасовой сигнал времени", ctrlCard);
+    auto* chimeChk = new QCheckBox("3D-время каждый час (Universal)", ctrlCard);
     chimeChk->setChecked(cfg.hourlyChimeEnabled);
+    auto* chimeTestBtn = new QPushButton("🕒 Тест", ctrlCard);
+    chimeTestBtn->setStyleSheet("QPushButton{background:rgba(255,210,80,0.16);color:#FFD966;border:1px solid rgba(255,210,80,0.42);border-radius:7px;padding:3px 9px;font-weight:600;}");
+    connect(chimeTestBtn, &QPushButton::clicked, this, [](){
+        StereoAiWidget::instance().triggerOrbitalBanner(QTime::currentTime().toString("HH:mm"), 6200);
+    });
+    auto* remOpenBtn = new QPushButton("🔔 Таймеры…", ctrlCard);
+    remOpenBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.42);border-radius:7px;padding:3px 9px;font-weight:600;}");
+    connect(remOpenBtn, &QPushButton::clicked, this, [](){
+        StereoAiWidget::instance().openRemindersDialog();
+    });
     auto* pomSpin = new QSpinBox(ctrlCard);
     pomSpin->setRange(5, 90);
     pomSpin->setValue(cfg.pomodoroMinutes);
@@ -9685,7 +9714,9 @@ QWidget* MainWindow::createAiTab() {
         d.exec();
     });
     extrasRow->addWidget(chimeChk);
-    extrasRow->addSpacing(8);
+    extrasRow->addWidget(chimeTestBtn);
+    extrasRow->addWidget(remOpenBtn);
+    extrasRow->addSpacing(6);
     extrasRow->addWidget(pomSpin);
     extrasRow->addWidget(pomStartBtn);
     extrasRow->addWidget(quickActsBtn);
@@ -9713,20 +9744,32 @@ QWidget* MainWindow::createAiTab() {
     ttsChk->setChecked(cfg.ttsEnabled);
 
     auto* engRow = new QHBoxLayout();
-    engRow->addWidget(new QLabel("Движок голоса:", voiceCard));
-    auto* engCombo = new QComboBox(voiceCard);
-    engCombo->addItems({
-        "Windows SAPI (встроенный, офлайн)",
-        "Edge Neural TTS (живой голос, интернет)",
-        "Piper TTS (офлайн нейросеть)",
-        "Mimvox (свой клон голоса, 127.0.0.1:8765)"
+    engRow->addWidget(new QLabel("Выбор голоса (все в одном списке):", voiceCard));
+    auto* unifiedVoiceCombo = new QComboBox(voiceCard);
+    refillUnifiedCombo(unifiedVoiceCombo);
+    auto* unifiedRefreshBtn = new QPushButton("↻ Обновить", voiceCard);
+    unifiedRefreshBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFE9FF;border:1px solid rgba(96,205,255,0.3);border-radius:7px;padding:4px 10px;font-size:11px;}");
+    engRow->addWidget(unifiedVoiceCombo, 1);
+    engRow->addWidget(unifiedRefreshBtn);
+
+    connect(unifiedRefreshBtn, &QPushButton::clicked, this, [refillUnifiedCombo, unifiedVoiceCombo, builtinVoiceCombo]() {
+        refillUnifiedCombo(unifiedVoiceCombo);
+        refillUnifiedCombo(builtinVoiceCombo);
     });
-    engCombo->setCurrentIndex(StereoTts::activeEngine());
-    auto* edgeVoiceCombo = new QComboBox(voiceCard);
-    edgeVoiceCombo->addItems({"ru-RU-SvetlanaNeural", "ru-RU-DmitryNeural"});
-    edgeVoiceCombo->setCurrentText(StereoTts::edgeVoice());
-    engRow->addWidget(engCombo, 1);
-    engRow->addWidget(edgeVoiceCombo);
+    connect(unifiedVoiceCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [unifiedVoiceCombo, builtinVoiceCombo, refillUnifiedCombo](int idx) {
+        if (idx < 0) return;
+        const QString uid = unifiedVoiceCombo->itemData(idx).toString();
+        if (uid.isEmpty()) return;
+        StereoTts::setActiveUnifiedVoice(uid);
+        refillUnifiedCombo(builtinVoiceCombo);
+    });
+    connect(builtinVoiceCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [refillUnifiedCombo, unifiedVoiceCombo](int) {
+        refillUnifiedCombo(unifiedVoiceCombo);
+    });
+
+    // Скрытые совместимые ссылки для остальной логики ниже
+    auto* engCombo = new QComboBox(voiceCard); engCombo->hide();
+    auto* edgeVoiceCombo = new QComboBox(voiceCard); edgeVoiceCombo->hide();
 
     auto* ttsToolsRow = new QHBoxLayout();
     auto* ttsInstallEdgeBtn = new QPushButton("Установить Edge TTS", voiceCard);
@@ -9906,7 +9949,7 @@ QWidget* MainWindow::createAiTab() {
         "<p><b>6.</b> Если при запуске музыки подождать 2–3 секунды, из-за виджета плавно выедет 3D-кнопка Пауза / Плей.</p>");
     hL->addWidget(hView, 1);
 
-    auto applyAgentCfg = [trayChk, dropExpandChk, mediaChk, autoHideChk, autoHideSpin, hotCornerChk, chimeChk, pomSpin, colorCombo, hotkeyChk, escChk, soundChk, hkCombo, cueCombo, sizeCombo, micCombo, ttsChk, rateSlider, sysPromptEdit]() {
+    auto applyAgentCfg = [trayChk, dropExpandChk, mediaChk, autoHideChk, autoHideSpin, hotCornerChk, hotCornerHoldSpin, chimeChk, pomSpin, colorCombo, hotkeyChk, escChk, soundChk, hkCombo, cueCombo, sizeCombo, micCombo, ttsChk, rateSlider, sysPromptEdit]() {
         StereoAgentSettings s;
         s.showTrayIcon = trayChk->isChecked();
         s.autoExpandOnDrop = dropExpandChk->isChecked();
@@ -9914,6 +9957,7 @@ QWidget* MainWindow::createAiTab() {
         s.autoHideEnabled = autoHideChk->isChecked();
         s.autoHideSeconds = autoHideSpin->value();
         s.hotCornerEnabled = hotCornerChk->isChecked();
+        s.hotCornerHoldMs = hotCornerHoldSpin->value();
         s.hourlyChimeEnabled = chimeChk->isChecked();
         s.pomodoroMinutes = pomSpin->value();
         s.orbColorTheme = colorCombo->currentIndex();
@@ -9932,7 +9976,7 @@ QWidget* MainWindow::createAiTab() {
     connect(widgetChk, &QCheckBox::toggled, this, [](bool on){ on ? StereoAiWidget::instance().showWidget() : StereoAiWidget::instance().hide(); });
     for (auto* chk : {trayChk, dropExpandChk, mediaChk, autoHideChk, hotCornerChk, chimeChk, hotkeyChk, escChk, soundChk, ttsChk})
         connect(chk, &QCheckBox::toggled, this, [applyAgentCfg]{ applyAgentCfg(); });
-    for (auto* sp : {autoHideSpin, pomSpin})
+    for (auto* sp : {autoHideSpin, hotCornerHoldSpin, pomSpin})
         connect(sp, qOverload<int>(&QSpinBox::valueChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
     for (auto* cb : {hkCombo, cueCombo, sizeCombo, colorCombo, micCombo})
         connect(cb, qOverload<int>(&QComboBox::currentIndexChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
@@ -10476,15 +10520,32 @@ void MainWindow::openRecommendedAdminDialog() {
     promoL->addLayout(promoTop);
 
     auto* promoUrlRow = new QHBoxLayout();
+    auto* promoBtnTextEdit = new QLineEdit(promoCfg->buttonText, promoCard);
+    promoBtnTextEdit->setPlaceholderText("Текст кнопки (напр. Подробнее ↗)");
+    promoBtnTextEdit->setFixedWidth(185);
     auto* promoUrlEdit = new QLineEdit(promoCfg->clickUrl, promoCard);
-    promoUrlEdit->setPlaceholderText("Ссылка при клике на плашку (необязательно, напр. https://...)");
+    promoUrlEdit->setPlaceholderText("Ссылка кнопки / клика (https://...)");
     auto* promoSaveBtn = new QPushButton("Сохранить плашку", promoCard);
     promoSaveBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.20);color:#60CDFF;border:1px solid rgba(96,205,255,0.42);border-radius:6px;padding:5px 12px;font-weight:700;}");
     auto* promoTestBtn = new QPushButton("Показать сейчас", promoCard);
+    promoUrlRow->addWidget(promoBtnTextEdit);
     promoUrlRow->addWidget(promoUrlEdit, 1);
     promoUrlRow->addWidget(promoTestBtn);
     promoUrlRow->addWidget(promoSaveBtn);
     promoL->addLayout(promoUrlRow);
+
+    auto* promoImgRow = new QHBoxLayout();
+    auto* promoImgEdit = new QLineEdit(promoCfg->imagePath, promoCard);
+    promoImgEdit->setPlaceholderText("Картинка плашки: путь к файлу (.png/.jpg/.webp) или URL https://...");
+    auto* promoImgBrowseBtn = new QPushButton("🖼 Выбрать картинку…", promoCard);
+    promoImgBrowseBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#E2E8F0;border:1px solid rgba(96,205,255,0.32);border-radius:6px;padding:5px 10px;font-size:11.5px;}");
+    connect(promoImgBrowseBtn, &QPushButton::clicked, &dlg, [promoImgEdit, &dlg]() {
+        const QString f = QFileDialog::getOpenFileName(&dlg, "Выберите картинку для уведомления", QString(), "Images (*.png *.jpg *.jpeg *.webp *.bmp)");
+        if (!f.isEmpty()) promoImgEdit->setText(f);
+    });
+    promoImgRow->addWidget(promoImgEdit, 1);
+    promoImgRow->addWidget(promoImgBrowseBtn);
+    promoL->addLayout(promoImgRow);
 
     auto* promoMsgsEdit = new QTextEdit(promoCard);
     promoMsgsEdit->setMaximumHeight(68);
@@ -10499,6 +10560,8 @@ void MainWindow::openRecommendedAdminDialog() {
         p.intervalSeconds = promoIntSpin->value();
         p.durationSeconds = promoDurSpin->value();
         p.clickUrl = promoUrlEdit->text().trimmed();
+        p.buttonText = promoBtnTextEdit->text().trimmed();
+        p.imagePath = promoImgEdit->text().trimmed();
         for (const QString& ln : promoMsgsEdit->toPlainText().split('\n')) {
             if (!ln.trimmed().isEmpty()) p.messages << ln.trimmed();
         }

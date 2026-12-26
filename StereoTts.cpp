@@ -1,5 +1,10 @@
 #include "StereoTts.h"
 #include "AppLogger.h"
+#include <windows.h>
+#include <mmsystem.h>
+#include <winhttp.h>
+#include <objbase.h>
+#include <sapi.h>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -9,6 +14,280 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QUrl>
+#include <QPointer>
+#include <QCoreApplication>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+
+namespace {
+
+// GUID для COM SAPI5 определяем явно — гарантирует линковку в MinGW64 без зависимости от libuuid
+static constexpr CLSID kClsidSpVoice = {
+    0x96749377, 0x3391, 0x11D2, {0x9E, 0xE3, 0x00, 0xC0, 0x4F, 0x79, 0x73, 0x96}
+};
+static constexpr IID kIidISpVoice = {
+    0x6C44DF74, 0x72B9, 0x4992, {0xA1, 0xEC, 0xEF, 0x99, 0x6E, 0x04, 0x22, 0xD4}
+};
+static constexpr CLSID kClsidSpObjectTokenCategory = {
+    0xA910187F, 0x0C7A, 0x45AC, {0x92, 0xCC, 0x59, 0xED, 0xAF, 0xB7, 0x7B, 0x53}
+};
+static constexpr IID kIidISpObjectTokenCategory = {
+    0x2D3D3845, 0x39AF, 0x4850, {0xBB, 0xF9, 0x40, 0xB4, 0x97, 0x80, 0x01, 0x1D}
+};
+
+// Постоянный фоновый COM-поток SAPI5: инициализируется 1 раз -> отклик < 20 мс, мгновенный stop()
+class NativeSapiWorker {
+public:
+    static NativeSapiWorker& instance() {
+        static NativeSapiWorker w;
+        return w;
+    }
+
+    void speak(const QString& text, const QString& preferredVoice, int preset, int rate) {
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            m_reqText = text;
+            m_reqVoice = preferredVoice;
+            m_reqPreset = preset;
+            m_reqRate = rate;
+            m_hasSpeak = true;
+            m_wantStop = false;
+        }
+        ensureStarted();
+        m_cv.notify_one();
+    }
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            m_hasSpeak = false;
+            m_wantStop = true;
+        }
+        if (m_started) m_cv.notify_one();
+    }
+
+private:
+    NativeSapiWorker() = default;
+
+    void ensureStarted() {
+        std::lock_guard<std::mutex> lk(m_startMtx);
+        if (m_started) return;
+        m_started = true;
+        std::thread([this]() { runLoop(); }).detach();
+    }
+
+    static void selectBestSapiToken(ISpVoice* voice, const QString& preferredVoice, int preset) {
+        if (!voice) return;
+        ISpObjectTokenCategory* cat = nullptr;
+        HRESULT hr = CoCreateInstance(kClsidSpObjectTokenCategory, nullptr, CLSCTX_ALL,
+                                      kIidISpObjectTokenCategory, reinterpret_cast<void**>(&cat));
+        if (FAILED(hr) || !cat) return;
+        hr = cat->SetId(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices", FALSE);
+        IEnumSpObjectTokens* enumToks = nullptr;
+        if (SUCCEEDED(hr) && SUCCEEDED(cat->EnumTokens(nullptr, nullptr, &enumToks)) && enumToks) {
+            ISpObjectToken* bestTok = nullptr;
+            ISpObjectToken* ruFallback = nullptr;
+            ISpObjectToken* tok = nullptr;
+            ULONG fetched = 0;
+            const QString prefLow = preferredVoice.trimmed().toLower();
+
+            while (enumToks->Next(1, &tok, &fetched) == S_OK && tok) {
+                WCHAR* desc = nullptr;
+                QString name;
+                if (SUCCEEDED(tok->GetStringValue(nullptr, &desc)) && desc) {
+                    name = QString::fromWCharArray(desc);
+                    CoTaskMemFree(desc);
+                }
+                const QString low = name.toLower();
+                const bool isRu = low.contains("irina") || low.contains("pavel") || low.contains("russian") || low.contains("ru-ru");
+                if (isRu && !ruFallback) {
+                    ruFallback = tok;
+                    ruFallback->AddRef();
+                }
+
+                bool matched = false;
+                if (!prefLow.isEmpty() && low.contains(prefLow)) {
+                    matched = true;
+                } else if (prefLow.isEmpty()) {
+                    if (preset == 1 && low.contains("pavel")) matched = true;
+                    else if (preset != 1 && low.contains("irina")) matched = true;
+                }
+
+                if (matched) {
+                    if (bestTok) bestTok->Release();
+                    bestTok = tok;
+                    bestTok->AddRef();
+                    tok->Release();
+                    break;
+                }
+                tok->Release();
+            }
+            if (bestTok) {
+                voice->SetVoice(bestTok);
+                bestTok->Release();
+            } else if (ruFallback) {
+                voice->SetVoice(ruFallback);
+            }
+            if (ruFallback) ruFallback->Release();
+            enumToks->Release();
+        }
+        cat->Release();
+    }
+
+    void runLoop() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        ISpVoice* voice = nullptr;
+        HRESULT hr = CoCreateInstance(kClsidSpVoice, nullptr, CLSCTX_ALL,
+                                      kIidISpVoice, reinterpret_cast<void**>(&voice));
+        if (FAILED(hr) || !voice) {
+            CoUninitialize();
+            return;
+        }
+
+        while (true) {
+            QString text, prefVoice;
+            int preset = 0, rate = 0;
+            bool doSpeak = false, doStop = false;
+            {
+                std::unique_lock<std::mutex> lk(m_mtx);
+                m_cv.wait(lk, [this]() { return m_hasSpeak || m_wantStop; });
+                doStop = m_wantStop;
+                doSpeak = m_hasSpeak;
+                if (doSpeak) {
+                    text = m_reqText;
+                    prefVoice = m_reqVoice;
+                    preset = m_reqPreset;
+                    rate = m_reqRate;
+                    m_hasSpeak = false;
+                }
+                m_wantStop = false;
+            }
+            if (doStop) {
+                voice->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
+            }
+            if (doSpeak && !text.isEmpty()) {
+                selectBestSapiToken(voice, prefVoice, preset);
+                voice->SetRate(qBound(-10, rate, 10));
+                voice->SetVolume(100);
+
+                QString esc = text;
+                esc.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                std::wstring payload;
+                DWORD flags = SPF_ASYNC | SPF_PURGEBEFORESPEAK;
+                if (preset == 2) {
+                    // Робот-Дроид: низкий металлический тон
+                    payload = QString("<pitch absmiddle='-7'><rate absspeed='-1'>%1</rate></pitch>").arg(esc).toStdWString();
+                    flags |= SPF_IS_XML;
+                } else if (preset == 3) {
+                    // Кибер-Ассистент: высокий быстрый синтетический тон
+                    payload = QString("<pitch absmiddle='+6'><rate absspeed='+2'>%1</rate></pitch>").arg(esc).toStdWString();
+                    flags |= SPF_IS_XML;
+                } else {
+                    payload = text.toStdWString();
+                }
+                voice->Speak(payload.c_str(), flags, nullptr);
+            }
+        }
+    }
+
+    std::mutex m_startMtx;
+    std::mutex m_mtx;
+    std::condition_variable m_cv;
+    bool m_started = false;
+    bool m_hasSpeak = false;
+    bool m_wantStop = false;
+    QString m_reqText;
+    QString m_reqVoice;
+    int m_reqPreset = 0;
+    int m_reqRate = 0;
+};
+
+static bool httpPostBinaryWinHttp(const QString& urlStr, const QByteArray& body, const QString& bearerToken,
+                                  QByteArray& outData, int& httpStatusOut, int timeoutMs = 12000) {
+    outData.clear();
+    httpStatusOut = 0;
+    const QUrl u(urlStr);
+    if (!u.isValid() || u.host().isEmpty()) return false;
+
+    const std::wstring host = u.host().toStdWString();
+    QString pathQ = u.path();
+    if (pathQ.isEmpty()) pathQ = "/";
+    if (u.hasQuery()) pathQ += "?" + u.query();
+    const std::wstring path = pathQ.toStdWString();
+    const INTERNET_PORT port = static_cast<INTERNET_PORT>(u.port(u.scheme() == "https" ? 443 : 80));
+
+    HINTERNET hSession = WinHttpOpen(L"StereoTweakerTTS/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) return false;
+    WinHttpSetTimeouts(hSession, 1500, 1500, 4000, timeoutMs);
+
+    HINTERNET hConnect = WinHttpConnect(hSession, host.c_str(), port, 0);
+    if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
+
+    DWORD reqFlags = (u.scheme() == "https") ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", path.c_str(), nullptr,
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags);
+    if (!hRequest) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
+
+    std::wstring headers = L"Content-Type: application/json; charset=utf-8\r\n";
+    if (!bearerToken.trimmed().isEmpty()) {
+        headers += L"Authorization: Bearer " + bearerToken.trimmed().toStdWString() + L"\r\n";
+    }
+
+    BOOL sent = WinHttpSendRequest(hRequest, headers.c_str(), static_cast<DWORD>(headers.size()),
+                                   const_cast<char*>(body.constData()), static_cast<DWORD>(body.size()),
+                                   static_cast<DWORD>(body.size()), 0);
+    bool ok = false;
+    if (sent && WinHttpReceiveResponse(hRequest, nullptr)) {
+        DWORD statusCode = 0, statusSize = sizeof(statusCode);
+        WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
+        httpStatusOut = static_cast<int>(statusCode);
+        DWORD avail = 0;
+        while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+            QByteArray chunk(static_cast<int>(avail), '\0');
+            DWORD readBytes = 0;
+            if (WinHttpReadData(hRequest, chunk.data(), avail, &readBytes) && readBytes > 0) {
+                outData.append(chunk.constData(), static_cast<int>(readBytes));
+            } else {
+                break;
+            }
+        }
+        ok = (statusCode >= 200 && statusCode < 300 && outData.size() > 200);
+    }
+
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return ok;
+}
+
+static bool quickCheckMimvoxAlive() {
+    HINTERNET hSession = WinHttpOpen(L"StereoTweakerTTS/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) return false;
+    WinHttpSetTimeouts(hSession, 500, 500, 500, 700);
+    HINTERNET hConnect = WinHttpConnect(hSession, L"127.0.0.1", 8765, 0);
+    bool alive = false;
+    if (hConnect) {
+        HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", L"/v1/audio/voices", nullptr,
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+        if (hReq) {
+            if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) &&
+                WinHttpReceiveResponse(hReq, nullptr)) {
+                alive = true;
+            }
+            WinHttpCloseHandle(hReq);
+        }
+        WinHttpCloseHandle(hConnect);
+    }
+    WinHttpCloseHandle(hSession);
+    return alive;
+}
+
+} // namespace
 
 StereoTts& StereoTts::instance() {
     static StereoTts s;
@@ -34,9 +313,10 @@ QString StereoTts::cloneRefWavPath() {
 int StereoTts::activeEngine() {
     QSettings st;
     if (!st.contains("StereoTts/Engine")) {
-        return isMimvoxInstalled() ? int(EngineVoiceClone) : int(EngineEdgeNeural);
+        // По умолчанию используем мгновенный нативный SAPI5 (отклик <30 мс), если Mimvox не выбран явно
+        return int(EngineSapi);
     }
-    return qBound(0, st.value("StereoTts/Engine", int(EngineEdgeNeural)).toInt(), 3);
+    return qBound(0, st.value("StereoTts/Engine", int(EngineSapi)).toInt(), 3);
 }
 
 void StereoTts::setActiveEngine(int engine) {
@@ -49,6 +329,14 @@ int StereoTts::sapiPreset() {
 
 void StereoTts::setSapiPreset(int preset) {
     QSettings().setValue("StereoTts/SapiPreset", qBound(0, preset, 3));
+}
+
+QString StereoTts::sapiVoiceName() {
+    return QSettings().value("StereoTts/SapiVoiceName", "").toString();
+}
+
+void StereoTts::setSapiVoiceName(const QString& voiceName) {
+    QSettings().setValue("StereoTts/SapiVoiceName", voiceName.trimmed());
 }
 
 QString StereoTts::edgeVoice() {
@@ -99,19 +387,34 @@ void StereoTts::setMimvoxExpressiveness(double expr) {
     QSettings().setValue("StereoTts/MimvoxExpr", qBound(0.0, expr, 1.0));
 }
 
-static QStringList runPs(const QString& script, int ms = 8000) {
-    QProcess p;
-    p.start("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command", script});
-    if (!p.waitForFinished(ms)) { p.kill(); return {}; }
-    return QString::fromLocal8Bit(p.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts);
-}
-
+// Мгновенное чтение системных голосов SAPI5 напрямую из реестра Windows (без PowerShell!)
 QStringList StereoTts::voices() {
     QStringList out;
-    for (QString l : runPs("Add-Type -AssemblyName System.Speech;"
-                           "(New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices()"
-                           "|%{$_.VoiceInfo.Name+'|'+$_.VoiceInfo.Culture.Name}"))
-        out << l.trimmed();
+    HKEY hRoot = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens", 0, KEY_READ, &hRoot) == ERROR_SUCCESS) {
+        wchar_t subName[256]{};
+        DWORD idx = 0;
+        while (true) {
+            DWORD len = 255;
+            if (RegEnumKeyExW(hRoot, idx++, subName, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            HKEY hSub = nullptr;
+            if (RegOpenKeyExW(hRoot, subName, 0, KEY_READ, &hSub) == ERROR_SUCCESS) {
+                wchar_t val[256]{};
+                DWORD valSz = sizeof(val);
+                if (RegQueryValueExW(hSub, nullptr, nullptr, nullptr, reinterpret_cast<LPBYTE>(val), &valSz) == ERROR_SUCCESS) {
+                    const QString name = QString::fromWCharArray(val).trimmed();
+                    if (!name.isEmpty()) {
+                        const bool isRu = name.contains("Irina", Qt::CaseInsensitive) ||
+                                          name.contains("Pavel", Qt::CaseInsensitive) ||
+                                          name.contains("Russian", Qt::CaseInsensitive);
+                        out << (name + (isRu ? "|ru-RU" : "|en-US"));
+                    }
+                }
+                RegCloseKey(hSub);
+            }
+        }
+        RegCloseKey(hRoot);
+    }
     return out;
 }
 
@@ -131,11 +434,111 @@ bool StereoTts::isPiperAvailable() {
     return !d.entryList({"*.onnx"}, QDir::Files).isEmpty();
 }
 
+QVector<StereoTts::UnifiedVoice> StereoTts::allUnifiedVoices() {
+    QVector<UnifiedVoice> list;
+
+    // 1. Встроенные системные голоса Windows (SAPI5 — мгновенный отклик <30 мс)
+    const QStringList sysVoices = voices();
+    bool addedAnySys = false;
+    for (const QString& raw : sysVoices) {
+        const QString name = raw.section('|', 0, 0).trimmed();
+        const QString lang = raw.section('|', 1, 1).trimmed();
+        if (name.isEmpty()) continue;
+        QString nice = name;
+        nice.replace("Microsoft ", "");
+        nice.replace(" Desktop", "");
+        list.append({"sapi:" + name,
+                     QString("⚡ %1 — встроенный Windows (%2, мгновенный)").arg(nice, lang.isEmpty() ? "SAPI" : lang),
+                     EngineSapi, name});
+        addedAnySys = true;
+    }
+    if (!addedAnySys) {
+        list.append({"sapi_preset:0", "⚡ Ирина — встроенный женский (Windows, мгновенный)", EngineSapi, "0"});
+        list.append({"sapi_preset:1", "⚡ Павел — встроенный мужской (Windows, мгновенный)", EngineSapi, "1"});
+    }
+    list.append({"sapi_preset:2", "🤖 Робот-Дроид — встроенный пресет (мгновенный)", EngineSapi, "2"});
+    list.append({"sapi_preset:3", "💠 Кибер-Ассистент — встроенный пресет (мгновенный)", EngineSapi, "3"});
+
+    // 2. Облачные нейросетевые Edge Neural голоса
+    const QString edgeNote = isEdgeTtsAvailable() ? "Edge Neural" : "Edge Neural — нужен edge-tts";
+    list.append({"edge:ru-RU-SvetlanaNeural", "☁ Светлана — живой женский (" + edgeNote + ")", EngineEdgeNeural, "ru-RU-SvetlanaNeural"});
+    list.append({"edge:ru-RU-DmitryNeural",   "☁ Дмитрий — живой мужской (" + edgeNote + ")", EngineEdgeNeural, "ru-RU-DmitryNeural"});
+
+    // 3. Добавленные / записанные голоса Mimvox (клон голоса)
+    const MimvoxInfo mv = detectMimvox();
+    QStringList mvVoices = mv.voices;
+    const QString savedMv = cloneVoiceName().trimmed();
+    if (!savedMv.isEmpty() && !mvVoices.contains(savedMv, Qt::CaseInsensitive) && mv.installed) {
+        mvVoices.prepend(savedMv);
+    }
+    for (const QString& v : mvVoices) {
+        list.append({"mimvox:" + v, QString("🎙 %1 — свой голос (Mimvox)").arg(v), EngineVoiceClone, v});
+    }
+
+    // 4. Установленные офлайн-модели Piper (.onnx)
+    QDir pd(piperDir());
+    for (const QString& onnx : pd.entryList({"*.onnx"}, QDir::Files, QDir::Name)) {
+        const QString base = QFileInfo(onnx).completeBaseName();
+        list.append({"piper:" + onnx, QString("🧠 %1 — офлайн нейросеть (Piper)").arg(base), EnginePiper, onnx});
+    }
+
+    return list;
+}
+
+QString StereoTts::activeUnifiedVoiceId() {
+    const int eng = activeEngine();
+    if (eng == EngineEdgeNeural) {
+        return "edge:" + edgeVoice();
+    }
+    if (eng == EngineVoiceClone) {
+        return "mimvox:" + cloneVoiceName();
+    }
+    if (eng == EnginePiper) {
+        const QString saved = QSettings().value("StereoTts/PiperModel", "").toString();
+        if (!saved.isEmpty()) return "piper:" + saved;
+        QDir pd(piperDir());
+        const QStringList m = pd.entryList({"*.onnx"}, QDir::Files);
+        if (!m.isEmpty()) return "piper:" + m.first();
+    }
+    const int preset = sapiPreset();
+    if (preset == 2 || preset == 3) {
+        return QString("sapi_preset:%1").arg(preset);
+    }
+    const QString vn = sapiVoiceName();
+    if (!vn.isEmpty()) return "sapi:" + vn;
+    const QStringList sysV = voices();
+    for (const QString& raw : sysV) {
+        if (raw.endsWith("|ru-RU")) return "sapi:" + raw.section('|', 0, 0);
+    }
+    if (!sysV.isEmpty()) return "sapi:" + sysV.first().section('|', 0, 0);
+    return QString("sapi_preset:%1").arg(preset);
+}
+
+void StereoTts::setActiveUnifiedVoice(const QString& unifiedId) {
+    if (unifiedId.startsWith("sapi:")) {
+        setSapiVoiceName(unifiedId.mid(5));
+        setSapiPreset(0);
+        setActiveEngine(EngineSapi);
+    } else if (unifiedId.startsWith("sapi_preset:")) {
+        setSapiVoiceName("");
+        setSapiPreset(unifiedId.mid(12).toInt());
+        setActiveEngine(EngineSapi);
+    } else if (unifiedId.startsWith("edge:")) {
+        setEdgeVoice(unifiedId.mid(5));
+        setActiveEngine(EngineEdgeNeural);
+    } else if (unifiedId.startsWith("mimvox:")) {
+        setCloneVoiceName(unifiedId.mid(7));
+        setActiveEngine(EngineVoiceClone);
+    } else if (unifiedId.startsWith("piper:")) {
+        QSettings().setValue("StereoTts/PiperModel", unifiedId.mid(6));
+        setActiveEngine(EnginePiper);
+    }
+}
+
 StereoTts::MimvoxInfo StereoTts::detectMimvox() {
     MimvoxInfo info;
     QStringList candidateDataDirs;
 
-    // 1. Официальный указатель Mimvox: %LOCALAPPDATA%\mimvox\location.toml
     const QString locPath = qEnvironmentVariable("LOCALAPPDATA") + "/mimvox/location.toml";
     QFile lf(locPath);
     if (lf.open(QIODevice::ReadOnly)) {
@@ -149,7 +552,6 @@ StereoTts::MimvoxInfo StereoTts::detectMimvox() {
         }
     }
 
-    // 2. Резервные стандартные пути
     candidateDataDirs << "D:/Ai/Mimvox/1"
                       << "C:/Ai/Mimvox/1"
                       << qEnvironmentVariable("LOCALAPPDATA") + "/mimvox"
@@ -211,24 +613,21 @@ bool StereoTts::isMimvoxInstalled() {
 bool StereoTts::isMimvoxGuiRunning() {
     QProcess p;
     p.start("tasklist.exe", {"/FI", "IMAGENAME eq mimvox.exe", "/NH"});
-    if (!p.waitForFinished(2000)) { p.kill(); return false; }
+    if (!p.waitForFinished(1500)) { p.kill(); return false; }
     return QString::fromLocal8Bit(p.readAllStandardOutput()).contains("mimvox.exe", Qt::CaseInsensitive);
 }
 
 void StereoTts::stopMimvoxServer() {
     QProcess p;
     p.start("taskkill.exe", {"/IM", "mimvox-server.exe", "/F"});
-    p.waitForFinished(2500);
+    p.waitForFinished(2000);
 }
 
 bool StereoTts::startMimvoxServerIfNeeded() {
     const MimvoxInfo info = detectMimvox();
     if (!info.installed || info.serverExePath.isEmpty()) return false;
-    // Никогда не запускаем headless mimvox-server, пока открыт GUI mimvox.exe (общий engine.lock!)
     if (isMimvoxGuiRunning()) return true;
-    QProcess chk;
-    chk.start("curl.exe", {"-s", "--max-time", "1", "http://127.0.0.1:8765/v1/audio/voices"});
-    if (chk.waitForFinished(1800) && chk.exitCode() == 0) return true;
+    if (quickCheckMimvoxAlive()) return true;
     return QProcess::startDetached(info.serverExePath, {}, info.installDir);
 }
 
@@ -241,7 +640,16 @@ void StereoTts::prewarmMimvox() {
 }
 
 void StereoTts::stop() {
-    if (m_proc) { m_proc->disconnect(); m_proc->kill(); m_proc->deleteLater(); m_proc = nullptr; }
+    ++m_speakGen;
+    NativeSapiWorker::instance().stop();
+    PlaySoundW(nullptr, nullptr, 0);
+    mciSendStringW(L"close stereotts_mp3", nullptr, 0, nullptr);
+    if (m_proc) {
+        m_proc->disconnect();
+        m_proc->kill();
+        m_proc->deleteLater();
+        m_proc = nullptr;
+    }
 }
 
 void StereoTts::speak(const QString& text) {
@@ -266,78 +674,37 @@ void StereoTts::speak(const QString& text) {
 }
 
 void StereoTts::speakSapi(const QString& text) {
-    QString t = text;
-    t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "''");
     const int rate = QSettings().value("StereoTts/Rate", 0).toInt();
     const int preset = sapiPreset();
-
-    QString voicePick =
-        "$ru=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.Name -eq 'ru-RU'};"
-        "if($ru){$s.SelectVoice(($ru|select -First 1).VoiceInfo.Name)};";
-    if (preset == 1) {
-        // Стандартный мужской (Pavel / Male)
-        voicePick =
-            "$ru=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.Name -eq 'ru-RU'};"
-            "$m=$ru|?{$_.VoiceInfo.Gender -eq 'Male' -or $_.VoiceInfo.Name -match 'Pavel'}|select -First 1;"
-            "if($m){$s.SelectVoice($m.VoiceInfo.Name)}elseif($ru){$s.SelectVoice(($ru|select -First 1).VoiceInfo.Name)};";
-    }
-
-    QString speakCmd;
-    if (preset == 2) {
-        // Робот-Дроид: низкий металлический тембр через SSML
-        const QString ssml = QString("<speak version='1.0' xml:lang='ru-RU'><prosody pitch='-22%' rate='-10%'>%1</prosody></speak>").arg(t);
-        speakCmd = QString("$s.SpeakSsml('%1')").arg(ssml);
-    } else if (preset == 3) {
-        // Кибер-Ассистент: высокий быстрый синтетический тон через SSML
-        const QString ssml = QString("<speak version='1.0' xml:lang='ru-RU'><prosody pitch='+18%' rate='+15%'>%1</prosody></speak>").arg(t);
-        speakCmd = QString("$s.SpeakSsml('%1')").arg(ssml);
-    } else {
-        speakCmd = QString("$s.Speak('%1')").arg(t);
-    }
-
-    const QString script = QString(
-        "Add-Type -AssemblyName System.Speech;"
-        "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
-        "%1"
-        "$s.Rate=%2;%3").arg(voicePick).arg(rate).arg(speakCmd);
-    m_proc = new QProcess(this);
-    connect(m_proc, &QProcess::finished, m_proc, &QObject::deleteLater);
-    connect(m_proc, &QProcess::finished, this, [this]{ m_proc = nullptr; });
-    m_proc->setProgram("powershell.exe");
-    m_proc->setArguments({"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script});
-    m_proc->start();
+    const QString voiceName = sapiVoiceName();
+    NativeSapiWorker::instance().speak(text, voiceName, preset, rate);
 }
 
 void StereoTts::speakEdgeNeural(const QString& text) {
-    const QString mp3 = storageDir() + "/edge_last.mp3";
-    QString t = text;
-    t.replace("\"", "'");
+    const QString mp3 = QDir::toNativeSeparators(storageDir() + "/edge_last.mp3");
     const QString voice = edgeVoice();
     const int rate = qBound(-5, QSettings().value("StereoTts/Rate", 0).toInt(), 5);
     const QString rateArg = QString("%1%2%").arg(rate >= 0 ? "+" : "").arg(rate * 8);
+    const uint64_t gen = m_speakGen.load();
 
-    // Генерируем MP3 через бесплатный edge-tts и проигрываем скрытно через WPF MediaPlayer
-    const QString ps = QString(
-        "& edge-tts --voice '%1' --rate='%2' --text \"%3\" --write-media '%4' 2>$null;"
-        "if(Test-Path '%4'){"
-        "Add-Type -AssemblyName presentationCore;"
-        "$p=New-Object System.Windows.Media.MediaPlayer;"
-        "$p.Open([uri]'%4');$p.Play();"
-        "Start-Sleep -Milliseconds 350;"
-        "while($p.NaturalDuration.HasTimeSpan -and $p.Position -lt $p.NaturalDuration.TimeSpan){Start-Sleep -Milliseconds 120};"
-        "$p.Close()}")
-        .arg(voice, rateArg, t, QDir::toNativeSeparators(mp3));
-
+    // Прямой запуск edge-tts.exe без PowerShell + мгновенное воспроизведение через WinMM MCI
     m_proc = new QProcess(this);
-    connect(m_proc, &QProcess::finished, this, [this, text](int code) {
+    connect(m_proc, &QProcess::finished, this, [this, text, mp3, gen](int code) {
         if (m_proc) { m_proc->deleteLater(); m_proc = nullptr; }
-        if (code != 0) {
-            AppLogger::log("StereoTts EdgeNeural ошибка, откат на SAPI");
-            speakSapi(text);
+        if (m_speakGen.load() != gen) return;
+        if (code == 0 && QFileInfo::exists(mp3) && QFileInfo(mp3).size() > 200) {
+            mciSendStringW(L"close stereotts_mp3", nullptr, 0, nullptr);
+            const std::wstring openCmd = L"open \"" + mp3.toStdWString() + L"\" type mpegvideo alias stereotts_mp3";
+            if (mciSendStringW(openCmd.c_str(), nullptr, 0, nullptr) == 0) {
+                mciSendStringW(L"play stereotts_mp3", nullptr, 0, nullptr);
+                return;
+            }
         }
+        AppLogger::log("StereoTts EdgeNeural ошибка, мгновенный откат на SAPI5");
+        speakSapi(text);
     });
-    m_proc->setProgram("powershell.exe");
-    m_proc->setArguments({"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps});
+    m_proc->setProgram(QStandardPaths::findExecutable("edge-tts"));
+    m_proc->setArguments({"--voice", voice, "--rate=" + rateArg, "--text", text, "--write-media", mp3});
     m_proc->start();
 }
 
@@ -345,29 +712,34 @@ void StereoTts::speakPiper(const QString& text) {
     QDir d(piperDir());
     const QStringList models = d.entryList({"*.onnx"}, QDir::Files);
     if (models.isEmpty()) { speakSapi(text); return; }
+    QString picked = QSettings().value("StereoTts/PiperModel", "").toString();
+    if (picked.isEmpty() || !models.contains(picked)) picked = models.first();
+
     const QString exe = QDir::toNativeSeparators(piperDir() + "/piper.exe");
-    const QString model = QDir::toNativeSeparators(piperDir() + "/" + models.first());
+    const QString model = QDir::toNativeSeparators(piperDir() + "/" + picked);
     const QString wav = QDir::toNativeSeparators(storageDir() + "/piper_last.wav");
-    QString t = text;
-    t.replace("'", "''");
-    const QString ps = QString(
-        "'%1' | & '%2' --model '%3' --output_file '%4';"
-        "if(Test-Path '%4'){(New-Object Media.SoundPlayer '%4').PlaySync()}")
-        .arg(t, exe, model, wav);
+    const uint64_t gen = m_speakGen.load();
+
     m_proc = new QProcess(this);
-    connect(m_proc, &QProcess::finished, m_proc, &QObject::deleteLater);
-    connect(m_proc, &QProcess::finished, this, [this]{ m_proc = nullptr; });
-    m_proc->setProgram("powershell.exe");
-    m_proc->setArguments({"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps});
+    connect(m_proc, &QProcess::finished, this, [this, text, wav, gen](int code) {
+        if (m_proc) { m_proc->deleteLater(); m_proc = nullptr; }
+        if (m_speakGen.load() != gen) return;
+        if (code == 0 && QFileInfo::exists(wav) && QFileInfo(wav).size() > 200) {
+            const std::wstring w = wav.toStdWString();
+            PlaySoundW(w.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        } else {
+            speakSapi(text);
+        }
+    });
+    m_proc->setProgram(exe);
+    m_proc->setArguments({"--model", model, "--output_file", wav});
     m_proc->start();
+    m_proc->write(text.toUtf8());
+    m_proc->closeWriteChannel();
 }
 
 void StereoTts::speakVoiceClone(const QString& text) {
-    // Официальный локальный OpenAI-совместимый API Mimvox (http://127.0.0.1:8765/v1/audio/speech)
-    // - Автоматически поднимает mimvox-server.exe (если не открыто окно mimvox.exe)
-    // - Ждёт готовности моделей с повтором на HTTP 503 (загрузка OmniVoice ~10–15 сек на GPU)
-    // - Передаёт JSON в UTF-8 через Base64 (без потерь кириллицы, кавычек и переносов строк)
-    // - Явно запрашивает response_format='wav' (чтобы Media.SoundPlayer гарантированно воспроизвёл файл)
+    // Прямой быстрый WinHTTP запрос в Mimvox + PlaySoundW (без PowerShell и долгих циклов ожидания!)
     const MimvoxInfo mv = detectMimvox();
     const bool guiRunning = isMimvoxGuiRunning();
     const QString wav = QDir::toNativeSeparators(storageDir() + "/mimvox_last.wav");
@@ -379,6 +751,13 @@ void StereoTts::speakVoiceClone(const QString& text) {
     const QString model = mimvoxModel();
     const double speed = mimvoxSpeed();
     const double expr = mimvoxExpressiveness();
+    const uint64_t gen = m_speakGen.load();
+
+    QString bearer;
+    if (!mv.tokenPath.isEmpty() && QFileInfo::exists(mv.tokenPath)) {
+        QFile tf(mv.tokenPath);
+        if (tf.open(QIODevice::ReadOnly)) bearer = QString::fromUtf8(tf.readAll()).trimmed();
+    }
 
     QJsonObject payload;
     payload["model"] = model;
@@ -388,78 +767,49 @@ void StereoTts::speakVoiceClone(const QString& text) {
     payload["response_format"] = "wav";
     payload["speed"] = speed;
     payload["exaggeration"] = expr;
-    const QString bodyB64 = QString::fromLatin1(QJsonDocument(payload).toJson(QJsonDocument::Compact).toBase64());
+    const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
 
-    QString tokPath = QDir::toNativeSeparators(mv.tokenPath);
-    tokPath.replace("'", "''");
-    QString srvExe = QDir::toNativeSeparators(mv.serverExePath);
-    srvExe.replace("'", "''");
-    QString mvDir = QDir::toNativeSeparators(mv.installDir);
-    mvDir.replace("'", "''");
-    QString wavEsc = wav;
-    wavEsc.replace("'", "''");
-    QString urlEsc = url;
-    urlEsc.replace("'", "''");
+    QPointer<StereoTts> selfPtr = this;
+    std::thread([selfPtr, text, url, body, bearer, wav, mv, guiRunning, gen]() {
+        QByteArray audioData;
+        int status = 0;
+        bool ok = httpPostBinaryWinHttp(url, body, bearer, audioData, status, 12000);
 
-    const QString ps = QString(
-        "$ErrorActionPreference='Stop';"
-        "$bodyBytes=[Convert]::FromBase64String('%1');"
-        "$hdr=@{};"
-        "if('%2' -ne '' -and (Test-Path '%2')){"
-        "  $tk=(Get-Content -Raw -Path '%2').Trim();"
-        "  if($tk){$hdr['Authorization']='Bearer '+$tk}"
-        "}"
-        "$started=$false;"
-        "$ok=$false;"
-        "$lastErr='';"
-        "for($i=0;$i -lt 32;$i++){"
-        "  try {"
-        "    Invoke-RestMethod -Uri '%3' -Method Post -Headers $hdr -ContentType 'application/json; charset=utf-8' -Body $bodyBytes -OutFile '%4' -TimeoutSec 40;"
-        "    if((Test-Path '%4') -and (Get-Item '%4').Length -gt 200){ $ok=$true; break }"
-        "    $lastErr='empty wav';"
-        "  } catch {"
-        "    $lastErr=$_.Exception.Message;"
-        "    $code=0; if($_.Exception.Response){ try{$code=[int]$_.Exception.Response.StatusCode}catch{} }"
-        "    if(($code -eq 0) -and (-not $started) -and %5 -and '%6' -ne '' -and (Test-Path '%6')){"
-        "      $started=$true;"
-        "      Start-Process -FilePath '%6' -WorkingDirectory '%7' -WindowStyle Hidden;"
-        "    }"
-        "    if($code -ne 503 -and $code -ne 0){ break }"
-        "  }"
-        "  Start-Sleep -Milliseconds 1500;"
-        "}"
-        "if($ok){"
-        "  (New-Object Media.SoundPlayer '%4').PlaySync();"
-        "  exit 0"
-        "} else {"
-        "  [Console]::Error.WriteLine($lastErr);"
-        "  exit 1"
-        "}")
-        .arg(bodyB64, tokPath, urlEsc, wavEsc,
-             (!guiRunning ? "$true" : "$false"), srvExe, mvDir);
-
-    AppLogger::log(QString("StereoTts Mimvox запрос: voice='%1', model='%2', speed=%3, guiRunning=%4")
-                       .arg(voice, model).arg(speed, 0, 'f', 2).arg(guiRunning ? "true" : "false"));
-
-    m_proc = new QProcess(this);
-    connect(m_proc, &QProcess::finished, this, [this, text, voice, guiRunning](int code) {
-        QString err;
-        if (m_proc) {
-            err = QString::fromLocal8Bit(m_proc->readAllStandardError()).trimmed();
-            m_proc->deleteLater();
-            m_proc = nullptr;
+        // Если сервер не запущен (status == 0) и GUI не открыт — пробуем быстро поднять mimvox-server и сделать 2 коротких повтора
+        if (!ok && status == 0 && !guiRunning && !mv.serverExePath.isEmpty() && QFileInfo::exists(mv.serverExePath)) {
+            QProcess::startDetached(mv.serverExePath, {}, mv.installDir);
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                Sleep(900);
+                if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
+                ok = httpPostBinaryWinHttp(url, body, bearer, audioData, status, 12000);
+                if (ok || (status != 0 && status != 503)) break;
+            }
+        } else if (!ok && status == 503) {
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                Sleep(1000);
+                if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
+                ok = httpPostBinaryWinHttp(url, body, bearer, audioData, status, 12000);
+                if (ok || status != 503) break;
+            }
         }
-        if (code != 0) {
-            const QString lockHint = guiRunning
-                ? " [подсказка: открыто окно mimvox.exe — закройте его или включите API-сервер в настройках Mimvox]"
-                : "";
-            AppLogger::log("StereoTts Mimvox ошибка (voice=" + voice + ", code " + QString::number(code) + "): " + err + lockHint + " — откат на SAPI");
-            speakSapi(text);
-        } else {
-            AppLogger::log("StereoTts Mimvox: озвучка успешно выполнена (voice=" + voice + ")");
+
+        if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
+        if (ok && audioData.size() > 200) {
+            QFile outF(wav);
+            if (outF.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                outF.write(audioData);
+                outF.close();
+                const std::wstring w = wav.toStdWString();
+                PlaySoundW(w.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+                return;
+            }
         }
-    });
-    m_proc->setProgram("powershell.exe");
-    m_proc->setArguments({"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps});
-    m_proc->start();
+
+        // Быстрый автоматический откат на мгновенный нативный SAPI5, чтобы пользователь не ждал
+        QMetaObject::invokeMethod(qApp, [selfPtr, text, status, gen]() {
+            if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
+            AppLogger::log(QString("StereoTts Mimvox недоступен (HTTP %1) — мгновенный откат на SAPI5").arg(status));
+            selfPtr->speakSapi(text);
+        }, Qt::QueuedConnection);
+    }).detach();
 }

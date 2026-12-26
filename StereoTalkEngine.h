@@ -167,6 +167,9 @@ public:
     // Прямой тест обработки и вставки
     void testTranslateEnAsync(const QString& text);
     void insertTextIntoActiveWindow(const QString& text) const;
+    QString lastDictatedRu() const { return m_lastDictatedRu; }
+    QString lastDictatedEn() const { return m_lastDictatedEn; }
+    bool hadRecentEnDictation(int maxSec = 180) const;
 
     // Внутренний цикл чтения аудиопотока (CALLBACK_EVENT)
     void runWaveReaderLoop();
@@ -219,6 +222,9 @@ private:
     QTimer* m_pollTimer = nullptr;
     QElapsedTimer m_recordClock;
     void* m_prevForegroundHwnd = nullptr;
+    QString m_lastDictatedRu;
+    QString m_lastDictatedEn;
+    QElapsedTimer m_lastDictationClock;
 
     void* m_waveInHandle = nullptr;
     void* m_waveEventHandle = nullptr;

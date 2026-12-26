@@ -103,7 +103,8 @@ class TranslatorPopupWidget : public QWidget {
 public:
     explicit TranslatorPopupWidget(QWidget* parent = nullptr);
     void applySettings(const TranslatorSettings& s);
-    void openFromPoint(const QPoint& originGlobalPos, const QString& sourceText, bool oppositeToContextMenu = false);
+    void openFromPoint(const QPoint& originGlobalPos, const QString& sourceText, bool oppositeToContextMenu = false,
+                       const QString& forcedTargetMode = QString());
     void closeSmoothly();
     bool isPinned() const { return m_pinned; }
     bool wasJustOpened() const { return m_openClock.isValid() && m_openClock.elapsed() < 380; }
@@ -170,6 +171,7 @@ public:
     void setEnabled(bool enabled);
 
     void translateTextNow(const QString& text, const QPoint& globalPos);
+    void translateTextToRuNow(const QString& text, const QPoint& globalPos);
     void translateClipboardNow();
     void openSettingsDialog(QWidget* parentWindow = nullptr);
     void attachSwitcher(StereoSwitcherEngine* switcher);

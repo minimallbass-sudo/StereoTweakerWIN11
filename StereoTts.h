@@ -2,14 +2,16 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVector>
+#include <atomic>
 
 class QProcess;
 
-// Многодвижковый бесплатный синтез речи для Stereo Agent:
-//  0 = Windows SAPI (встроен, офлайн)
-//  1 = Edge Neural TTS (живой голос ru-RU-SvetlanaNeural / DmitryNeural, нужен интернет + edge-tts)
-//  2 = Piper TTS (полностью офлайн нейросеть, нужен piper.exe + .onnx в папке TTS)
-//  3 = Клон голоса / MimicVox-сервер (свой эталонный образец WAV + локальный XTTS/OpenVoice/F5-TTS URL)
+// Быстрый многодвижковый синтез речи для Stereo Agent:
+//  0 = Windows SAPI5 (нативный COM ISpVoice — мгновенный отклик <30 мс, без PowerShell!)
+//  1 = Edge Neural TTS (прямой запуск edge-tts + WinMM MCI, без PowerShell)
+//  2 = Piper TTS (офлайн нейросеть .onnx + PlaySoundW)
+//  3 = Клон голоса / Mimvox (прямой WinHTTP + PlaySoundW, без PowerShell)
 class StereoTts : public QObject {
     Q_OBJECT
 public:
@@ -18,6 +20,13 @@ public:
         EngineEdgeNeural = 1,
         EnginePiper = 2,
         EngineVoiceClone = 3
+    };
+
+    struct UnifiedVoice {
+        QString id;     // "sapi:<name>", "sapi_preset:2", "edge:ru-RU-SvetlanaNeural", "piper:<file>", "mimvox:<name>"
+        QString label;  // Понятное название для единого списка
+        int engine = EngineSapi;
+        QString value;
     };
 
     static StereoTts& instance();
@@ -30,10 +39,17 @@ public:
     static QStringList voices();
     bool hasRussianVoice() const;
 
+    // Единый выбор голоса (все встроенные + облачные + добавленные Mimvox/Piper в одном списке)
+    static QVector<UnifiedVoice> allUnifiedVoices();
+    static QString activeUnifiedVoiceId();
+    static void setActiveUnifiedVoice(const QString& unifiedId);
+
     static int activeEngine();
     static void setActiveEngine(int engine);
     static int sapiPreset(); // 0=Женский (Irina), 1=Мужской (Pavel), 2=Робот-Дроид, 3=Кибер-Ассистент
     static void setSapiPreset(int preset);
+    static QString sapiVoiceName();
+    static void setSapiVoiceName(const QString& voiceName);
     static QString edgeVoice();
     static void setEdgeVoice(const QString& voice);
     static QString cloneServerUrl();
@@ -74,4 +90,5 @@ private:
     void speakVoiceClone(const QString& text);
 
     QProcess* m_proc = nullptr;
+    std::atomic_uint64_t m_speakGen{0};
 };

@@ -15,17 +15,34 @@
 
 class StereoTalkEngine;
 
+enum class SwitcherSoundEvent {
+    AutoSwitch = 0,          // Автопереключение раскладки
+    SpellFix = 1,            // Исправление орфографии / автозамена
+    Undo = 2,                // Отмена исправления
+    DoubleShift = 3,         // Двойной Shift
+    AiFix = 4,               // Проверка ИИ / орфографии по клавише
+    DoubleCtrlTranslate = 5  // Двойной Ctrl — перевод на русский
+};
+
 struct StereoSwitcherSettings {
     bool enabled = true;                    // Главное автопереключение раскладки
     bool singleShiftSwitch = false;         // Одиночный Shift меняет раскладку
     bool doubleShiftConvert = true;         // Двойной Shift конвертирует последнее слово / выделение
     bool bothShiftsToggle = true;           // Left+Right Shift вкл./выкл. автопереключение
+    bool doubleCtrlTranslateRu = true;      // Двойной Ctrl — перевод на русский (в диктовке и в любом тексте)
     bool autoSwitchOnSpace = true;          // Автопереключение по пробелу / Enter / знакам препинания
     bool fixDoubleCaps = true;              // Исправлять двойные заглавные (ПРивет -> Привет)
     bool autoCorrectTypos = true;           // Автозамена пользовательских сниппетов
     bool autoFixSpellingOnSpace = true;     // Автоисправление опечаток по словарю Windows (ISpellChecker)
+    bool undoSpellingOnBackspace = true;    // Отменять исправление орфографии нажатием Backspace сразу после замены
     bool learnExceptionsOnBackspace = false; // Отмена Backspace запоминает слово в исключения (выкл. по умолчанию)
-    bool playSound = true;                  // Короткий звук при автопереключении
+    bool playSound = true;                  // Звуковой сигнал при замене и действиях
+    int soundPreset = 0;                    // 0=Мягкий тон, 1=Чёткий клик, 2=Хрустальный аккорд, 3=Системный
+    QString soundAutoSwitchWav;             // Свой WAV при автопереключении
+    QString soundSpellFixWav;               // Свой WAV при исправлении орфографии / автозамене
+    QString soundUndoWav;                   // Свой WAV при отмене исправления
+    QString soundDoubleShiftWav;            // Свой WAV при Double Shift
+    QString soundAiFixWav;                  // Свой WAV при проверке ИИ / переводе Double Ctrl
 
     // Интеграция со StereoTalk / ИИ и Переводчиком
     bool aiAssistEnabled = true;            // Связь со StereoTalk ИИ (пунктуация / стиль / сложные правки)
@@ -128,7 +145,10 @@ public:
     void switchForegroundLayout();
     void convertLastWordOrSelection();
     void convertSelectedTextInPlace();
+    void undoLastCorrection();
+    void translateSelectionOrDictationToRuAsync();
     void aiFixSelectedTextAsync(const QString& preCapturedText = QString());
+    void playSoundEvent(SwitcherSoundEvent ev);
     void previewBadgeAnimation();
 
     int switchesCount() const { return m_switchesCount; }
@@ -141,6 +161,7 @@ signals:
     void layoutChanged(const QString& langCode);
     void actionLogged(const QString& summary);
     void aiFixCompleted(const QString& originalText, const QString& fixedText, const QString& provider, bool replacedInPlace);
+    void doubleCtrlTranslateToRu(const QString& text, const QPoint& pos);
 
 private:
     void installOrRemoveHook();
@@ -152,6 +173,7 @@ private:
     void onHookSingleShift();
     void onHookDoubleShift();
     void onHookBothShifts();
+    void onHookDoubleCtrl();
     void onHookAiFixHotkey();
 
     bool isCurrentWindowExcluded();
@@ -179,6 +201,11 @@ private:
     QString m_lastConvertedResult;
     QString m_lastConvertedDelim;
     QElapsedTimer m_lastConvertClock;
+    int m_lastCorrectionKind = 0; // 0=none, 1=layout, 2=spell, 3=custom, 4=doubleCaps
+    QString m_lastUndoOriginal;
+    QString m_lastUndoReplaced;
+    QString m_lastUndoDelim;
+    QElapsedTimer m_lastUndoClock;
     QElapsedTimer m_lastTypingClock;
     QTimer* m_singleShiftTimer = nullptr;
 

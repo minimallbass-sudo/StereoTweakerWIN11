@@ -9,6 +9,9 @@
 #include <QScrollArea>
 #include <QHeaderView>
 #include <QMessageBox>
+#include <QFileDialog>
+#include <QDialog>
+#include <QFileInfo>
 #include <QTimer>
 
 namespace {
@@ -191,17 +194,105 @@ void StereoSwitcherWidget::setupUi() {
     m_chkDoubleShift = new QCheckBox("Double Shift — переключить последнее слово или выделение", cardSwitch);
     m_chkSingleShift = new QCheckBox("Single Shift — одиночный Shift меняет раскладку", cardSwitch);
     m_chkBothShifts = new QCheckBox("Shift + Shift (левый + правый) — вкл./выкл. автопереключение", cardSwitch);
+    m_chkDoubleCtrlRu = new QCheckBox("Double Ctrl — перевести выделенный текст / диктовку на русский", cardSwitch);
     m_chkDoubleCaps = new QCheckBox("Исправлять двойные заглавные буквы (ПРивет → Привет)", cardSwitch);
     m_chkAutoTypos = new QCheckBox("Автозамена пользовательских сниппетов", cardSwitch);
     m_chkAutoSpellWin = new QCheckBox("Автоисправление опечаток по словарю Windows 11 (ISpellChecker)", cardSwitch);
+    m_chkUndoSpellBksp = new QCheckBox("Отмена исправления орфографии по Backspace (в течение 5 сек)", cardSwitch);
     m_chkLearnBksp = new QCheckBox("Обучение: отмена Backspace запоминает слово в исключения", cardSwitch);
-    m_chkPlaySound = new QCheckBox("Короткий звуковой сигнал при переключении / правке", cardSwitch);
+    m_chkPlaySound = new QCheckBox("Звуковой сигнал при замене, отмене и переключении", cardSwitch);
 
-    for (auto* c : {m_chkAutoSpace, m_chkDoubleShift, m_chkSingleShift, m_chkBothShifts,
-                    m_chkDoubleCaps, m_chkAutoTypos, m_chkAutoSpellWin, m_chkLearnBksp, m_chkPlaySound}) {
+    for (auto* c : {m_chkAutoSpace, m_chkDoubleShift, m_chkSingleShift, m_chkBothShifts, m_chkDoubleCtrlRu,
+                    m_chkDoubleCaps, m_chkAutoTypos, m_chkAutoSpellWin, m_chkUndoSpellBksp, m_chkLearnBksp, m_chkPlaySound}) {
         c->setStyleSheet(chkStyle);
         csLay->addWidget(c);
     }
+
+    auto* sndRow = new QHBoxLayout();
+    auto* sndLbl = new QLabel("Сигнал:", cardSwitch);
+    sndLbl->setStyleSheet("color: #CFE9FF; font-size: 11.5px; font-weight: 600; border: none; background: transparent;");
+    m_soundPresetCombo = new QComboBox(cardSwitch);
+    m_soundPresetCombo->addItems({"Мягкий тон", "Чёткий клик", "Хрустальный аккорд", "Системный звук"});
+    m_soundPresetCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:3px 8px;font-size:11.5px;}");
+    auto* sndTestBtn = new QPushButton("▶", cardSwitch);
+    sndTestBtn->setFixedWidth(30);
+    sndTestBtn->setToolTip("Проверить звук");
+    sndTestBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#60CDFF;border:1px solid rgba(96,205,255,0.38);border-radius:6px;padding:3px;font-weight:700;}");
+    auto* sndCustomBtn = new QPushButton("🔊 Свои WAV…", cardSwitch);
+    sndCustomBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.07);color:#E2E8F0;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:3px 9px;font-size:11px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.22);color:#fff;}");
+    sndRow->addWidget(sndLbl);
+    sndRow->addWidget(m_soundPresetCombo, 1);
+    sndRow->addWidget(sndTestBtn);
+    sndRow->addWidget(sndCustomBtn);
+    csLay->addLayout(sndRow);
+
+    connect(sndTestBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_syncing) saveUiToEngine();
+        if (m_engine) m_engine->playSoundEvent(SwitcherSoundEvent::SpellFix);
+    });
+    connect(sndCustomBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_engine) return;
+        QDialog dlg(this);
+        dlg.setWindowTitle("Звуки событий Stereo Switcher");
+        dlg.setMinimumWidth(520);
+        dlg.setStyleSheet("QDialog{background:#121826;color:#F0F6FC;}QLabel{color:#E2E8F0;font-size:12px;}QPushButton{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:5px 10px;font-size:11.5px;}QPushButton:hover{background:rgba(96,205,255,0.22);}");
+        auto* vl = new QVBoxLayout(&dlg);
+        vl->setContentsMargins(16, 14, 16, 14);
+        vl->setSpacing(10);
+        auto* hdr = new QLabel("Выберите свои .WAV файлы для событий (если пусто — используется выбранный пресет):", &dlg);
+        hdr->setWordWrap(true);
+        vl->addWidget(hdr);
+
+        StereoSwitcherSettings cur = m_engine->settings();
+        auto addSndRow = [&](const QString& title, SwitcherSoundEvent ev, QString& fieldRef) {
+            auto* r = new QHBoxLayout();
+            auto* l = new QLabel(title, &dlg);
+            l->setFixedWidth(185);
+            auto* pathL = new QLabel(fieldRef.isEmpty() ? "(пресет)" : QFileInfo(fieldRef).fileName(), &dlg);
+            pathL->setStyleSheet("color:#60CDFF;font-size:11.5px;");
+            auto* pickB = new QPushButton("Файл…", &dlg);
+            auto* testB = new QPushButton("▶", &dlg);
+            testB->setFixedWidth(30);
+            auto* clrB = new QPushButton("✕", &dlg);
+            clrB->setFixedWidth(30);
+            connect(pickB, &QPushButton::clicked, &dlg, [&, pathL]() {
+                const QString f = QFileDialog::getOpenFileName(&dlg, "Выберите WAV-файл", QString(), "WAV audio (*.wav)");
+                if (!f.isEmpty()) {
+                    fieldRef = f;
+                    pathL->setText(QFileInfo(f).fileName());
+                    m_engine->updateSettings(cur);
+                }
+            });
+            connect(clrB, &QPushButton::clicked, &dlg, [&, pathL]() {
+                fieldRef.clear();
+                pathL->setText("(пресет)");
+                m_engine->updateSettings(cur);
+            });
+            connect(testB, &QPushButton::clicked, &dlg, [this, ev]() {
+                m_engine->playSoundEvent(ev);
+            });
+            r->addWidget(l);
+            r->addWidget(pathL, 1);
+            r->addWidget(pickB);
+            r->addWidget(testB);
+            r->addWidget(clrB);
+            vl->addLayout(r);
+        };
+        addSndRow("Автопереключение:", SwitcherSoundEvent::AutoSwitch, cur.soundAutoSwitchWav);
+        addSndRow("Орфография / автозамена:", SwitcherSoundEvent::SpellFix, cur.soundSpellFixWav);
+        addSndRow("Отмена исправления:", SwitcherSoundEvent::Undo, cur.soundUndoWav);
+        addSndRow("Double Shift:", SwitcherSoundEvent::DoubleShift, cur.soundDoubleShiftWav);
+        addSndRow("ИИ / Перевод (Ctrl×2):", SwitcherSoundEvent::AiFix, cur.soundAiFixWav);
+
+        auto* okBtn = new QPushButton("Готово", &dlg);
+        okBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:7px;padding:6px 18px;font-weight:700;}");
+        connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+        auto* bot = new QHBoxLayout();
+        bot->addStretch();
+        bot->addWidget(okBtn);
+        vl->addLayout(bot);
+        dlg.exec();
+    });
     csLay->addStretch();
     mainGrid->addWidget(cardSwitch, 0, 0);
 
@@ -516,12 +607,13 @@ void StereoSwitcherWidget::setupUi() {
     auto bindAutoSave = [this](QCheckBox* c) {
         connect(c, &QCheckBox::toggled, this, [this]() { if (!m_syncing) saveUiToEngine(); });
     };
-    for (auto* c : {m_chkAutoSpace, m_chkDoubleShift, m_chkSingleShift, m_chkBothShifts,
-                    m_chkDoubleCaps, m_chkAutoTypos, m_chkAutoSpellWin, m_chkLearnBksp, m_chkPlaySound,
+    for (auto* c : {m_chkAutoSpace, m_chkDoubleShift, m_chkSingleShift, m_chkBothShifts, m_chkDoubleCtrlRu,
+                    m_chkDoubleCaps, m_chkAutoTypos, m_chkAutoSpellWin, m_chkUndoSpellBksp, m_chkLearnBksp, m_chkPlaySound,
                     m_chkAiAssist, m_chkAiHotkey, m_chkSyncTalk, m_chkTranslatorBridge,
                     m_chkShowBadge, m_chkBadgePulse}) {
         bindAutoSave(c);
     }
+    connect(m_soundPresetCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this]() { if (!m_syncing) saveUiToEngine(); });
     connect(m_spellHotkeyEdit, &QKeySequenceEdit::editingFinished, this, [this]() {
         if (!m_syncing) saveUiToEngine();
     });
@@ -648,11 +740,14 @@ void StereoSwitcherWidget::refreshFromEngine() {
     m_chkDoubleShift->setChecked(s.doubleShiftConvert);
     m_chkSingleShift->setChecked(s.singleShiftSwitch);
     m_chkBothShifts->setChecked(s.bothShiftsToggle);
+    m_chkDoubleCtrlRu->setChecked(s.doubleCtrlTranslateRu);
     m_chkDoubleCaps->setChecked(s.fixDoubleCaps);
     m_chkAutoTypos->setChecked(s.autoCorrectTypos);
     m_chkAutoSpellWin->setChecked(s.autoFixSpellingOnSpace);
+    m_chkUndoSpellBksp->setChecked(s.undoSpellingOnBackspace);
     m_chkLearnBksp->setChecked(s.learnExceptionsOnBackspace);
     m_chkPlaySound->setChecked(s.playSound);
+    m_soundPresetCombo->setCurrentIndex(qBound(0, s.soundPreset, 3));
 
     m_chkAiAssist->setChecked(s.aiAssistEnabled);
     m_chkAiHotkey->setChecked(s.aiHotkeyEnabled);
@@ -683,11 +778,14 @@ void StereoSwitcherWidget::saveUiToEngine() {
     s.doubleShiftConvert = m_chkDoubleShift->isChecked();
     s.singleShiftSwitch = m_chkSingleShift->isChecked();
     s.bothShiftsToggle = m_chkBothShifts->isChecked();
+    s.doubleCtrlTranslateRu = m_chkDoubleCtrlRu->isChecked();
     s.fixDoubleCaps = m_chkDoubleCaps->isChecked();
     s.autoCorrectTypos = m_chkAutoTypos->isChecked();
     s.autoFixSpellingOnSpace = m_chkAutoSpellWin->isChecked();
+    s.undoSpellingOnBackspace = m_chkUndoSpellBksp->isChecked();
     s.learnExceptionsOnBackspace = m_chkLearnBksp->isChecked();
     s.playSound = m_chkPlaySound->isChecked();
+    s.soundPreset = qBound(0, m_soundPresetCombo->currentIndex(), 3);
 
     s.aiAssistEnabled = m_chkAiAssist->isChecked();
     s.aiHotkeyEnabled = m_chkAiHotkey->isChecked();

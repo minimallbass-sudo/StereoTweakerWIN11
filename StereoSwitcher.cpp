@@ -781,12 +781,20 @@ StereoSwitcherSettings StereoSwitcherEngine::loadSettings() {
     s.singleShiftSwitch = st.value("SingleShiftSwitch", false).toBool();
     s.doubleShiftConvert = st.value("DoubleShiftConvert", true).toBool();
     s.bothShiftsToggle = st.value("BothShiftsToggle", true).toBool();
+    s.doubleCtrlTranslateRu = st.value("DoubleCtrlTranslateRu", true).toBool();
     s.autoSwitchOnSpace = st.value("AutoSwitchOnSpace", true).toBool();
     s.fixDoubleCaps = st.value("FixDoubleCaps", true).toBool();
     s.autoCorrectTypos = st.value("AutoCorrectTypos", true).toBool();
     s.autoFixSpellingOnSpace = st.value("AutoFixSpellingOnSpace", true).toBool();
+    s.undoSpellingOnBackspace = st.value("UndoSpellingOnBackspace", true).toBool();
     s.learnExceptionsOnBackspace = st.value("LearnExceptionsOnBackspace", false).toBool();
     s.playSound = st.value("PlaySound", true).toBool();
+    s.soundPreset = qBound(0, st.value("SoundPreset", 0).toInt(), 3);
+    s.soundAutoSwitchWav = st.value("SoundAutoSwitchWav").toString();
+    s.soundSpellFixWav = st.value("SoundSpellFixWav").toString();
+    s.soundUndoWav = st.value("SoundUndoWav").toString();
+    s.soundDoubleShiftWav = st.value("SoundDoubleShiftWav").toString();
+    s.soundAiFixWav = st.value("SoundAiFixWav").toString();
 
     s.aiAssistEnabled = st.value("AiAssistEnabled", true).toBool();
     s.aiHotkeyEnabled = st.value("AiHotkeyEnabled", true).toBool();
@@ -832,12 +840,20 @@ void StereoSwitcherEngine::saveSettings(const StereoSwitcherSettings& s) {
     st.setValue("SingleShiftSwitch", s.singleShiftSwitch);
     st.setValue("DoubleShiftConvert", s.doubleShiftConvert);
     st.setValue("BothShiftsToggle", s.bothShiftsToggle);
+    st.setValue("DoubleCtrlTranslateRu", s.doubleCtrlTranslateRu);
     st.setValue("AutoSwitchOnSpace", s.autoSwitchOnSpace);
     st.setValue("FixDoubleCaps", s.fixDoubleCaps);
     st.setValue("AutoCorrectTypos", s.autoCorrectTypos);
     st.setValue("AutoFixSpellingOnSpace", s.autoFixSpellingOnSpace);
+    st.setValue("UndoSpellingOnBackspace", s.undoSpellingOnBackspace);
     st.setValue("LearnExceptionsOnBackspace", s.learnExceptionsOnBackspace);
     st.setValue("PlaySound", s.playSound);
+    st.setValue("SoundPreset", qBound(0, s.soundPreset, 3));
+    st.setValue("SoundAutoSwitchWav", s.soundAutoSwitchWav);
+    st.setValue("SoundSpellFixWav", s.soundSpellFixWav);
+    st.setValue("SoundUndoWav", s.soundUndoWav);
+    st.setValue("SoundDoubleShiftWav", s.soundDoubleShiftWav);
+    st.setValue("SoundAiFixWav", s.soundAiFixWav);
 
     st.setValue("AiAssistEnabled", s.aiAssistEnabled);
     st.setValue("AiHotkeyEnabled", s.aiHotkeyEnabled);
@@ -1137,30 +1153,31 @@ QIcon StereoSwitcherEngine::createCrispTrayIcon(const QString& langCode, bool en
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::TextAntialiasing);
 
-    const QRectF r(14, 14, 228, 228);
+    // Полноразмерный крупный бейдж без лишних отступов — максимально чёткий в трее Win11
+    const QRectF r(3, 3, 250, 250);
     QColor accent = !enabled ? QColor("#64748B") : (isRu ? QColor("#38BDF8") : QColor("#F59E0B"));
-    QColor bgTop  = !enabled ? QColor("#1E293B") : (isRu ? QColor("#0E4A7B") : QColor("#8A3D0E"));
-    QColor bgBot  = !enabled ? QColor("#0F172A") : (isRu ? QColor("#0A1D36") : QColor("#2D1408"));
+    QColor bgTop  = !enabled ? QColor("#1E293B") : (isRu ? QColor("#0B5EA8") : QColor("#B44D0E"));
+    QColor bgBot  = !enabled ? QColor("#0F172A") : (isRu ? QColor("#072447") : QColor("#3B1806"));
 
     QLinearGradient bg(r.topLeft(), r.bottomRight());
     bg.setColorAt(0.0, bgTop);
     bg.setColorAt(1.0, bgBot);
     p.setBrush(bg);
-    p.setPen(QPen(accent, 16.0));
-    p.drawEllipse(r);
+    p.setPen(QPen(accent, 14.0));
+    p.drawRoundedRect(r, 56.0, 56.0);
 
-    // Акцентная зелёная точка внизу, если автопереключение включено
+    // Акцентная зелёная полоска внизу, если автопереключение включено
     if (enabled) {
         p.setPen(Qt::NoPen);
         p.setBrush(QColor("#24D37F"));
-        p.drawEllipse(QPointF(128, 212), 14, 14);
+        p.drawRoundedRect(QRectF(76, 224, 104, 18), 9.0, 9.0);
     }
 
     p.setPen(enabled ? QColor("#FFFFFF") : QColor("#94A3B8"));
-    QFont f("Segoe UI", 96, QFont::Black);
-    f.setPixelSize(112);
+    QFont f("Segoe UI", 120, QFont::Black);
+    f.setPixelSize(142);
     p.setFont(f);
-    p.drawText(r.adjusted(0, -10, 0, -10), Qt::AlignCenter, code);
+    p.drawText(r.adjusted(0, -14, 0, -14), Qt::AlignCenter, code);
     p.end();
     return QIcon(pm);
 }
@@ -1498,11 +1515,100 @@ QString StereoSwitcherEngine::lookupCustomReplacement(const QString& word) const
     return {};
 }
 
-void StereoSwitcherEngine::playSwitchCue(bool isAi) {
+static void playSoftToneWavAsync(double freq1, double freq2, int durationMs, double gain = 0.24) {
+    static QByteArray s_wavBuf;
+    const int sampleRate = 22050;
+    const int totalSamples = qMax(200, (sampleRate * durationMs) / 1000);
+    const int dataBytes = totalSamples * 2;
+    QByteArray wav;
+    wav.resize(44 + dataBytes);
+    char* d = wav.data();
+    memcpy(d, "RIFF", 4);
+    quint32 chunkSize = 36 + dataBytes;
+    memcpy(d + 4, &chunkSize, 4);
+    memcpy(d + 8, "WAVEfmt ", 8);
+    quint32 sub1 = 16; quint16 fmt = 1, ch = 1;
+    quint32 sr = sampleRate, br = sampleRate * 2;
+    quint16 align = 2, bps = 16;
+    memcpy(d + 16, &sub1, 4); memcpy(d + 20, &fmt, 2); memcpy(d + 22, &ch, 2);
+    memcpy(d + 24, &sr, 4);   memcpy(d + 28, &br, 4); memcpy(d + 32, &align, 2); memcpy(d + 34, &bps, 2);
+    memcpy(d + 36, "data", 4);
+    quint32 sub2 = dataBytes;
+    memcpy(d + 40, &sub2, 4);
+    qint16* pcm = reinterpret_cast<qint16*>(d + 44);
+    const int half = totalSamples / 2;
+    for (int i = 0; i < totalSamples; ++i) {
+        const double t = double(i) / sampleRate;
+        const double env = std::sin(3.1415926535 * double(i) / double(totalSamples));
+        const double f = (freq2 > 0.0 && i >= half) ? freq2 : freq1;
+        const double s = std::sin(2.0 * 3.1415926535 * f * t) * env * gain;
+        pcm[i] = static_cast<qint16>(qBound(-32000.0, s * 32767.0, 32000.0));
+    }
+    s_wavBuf = wav;
+    PlaySoundW(reinterpret_cast<LPCWSTR>(s_wavBuf.constData()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+
+void StereoSwitcherEngine::playSoundEvent(SwitcherSoundEvent ev) {
     if (!m_settings.playSound) return;
-    std::thread([isAi]() {
-        Beep(isAi ? 1046 : 784, isAi ? 45 : 30);
-    }).detach();
+
+    QString customPath;
+    switch (ev) {
+        case SwitcherSoundEvent::AutoSwitch:          customPath = m_settings.soundAutoSwitchWav; break;
+        case SwitcherSoundEvent::SpellFix:            customPath = m_settings.soundSpellFixWav; break;
+        case SwitcherSoundEvent::Undo:                customPath = m_settings.soundUndoWav; break;
+        case SwitcherSoundEvent::DoubleShift:         customPath = m_settings.soundDoubleShiftWav; break;
+        case SwitcherSoundEvent::AiFix:
+        case SwitcherSoundEvent::DoubleCtrlTranslate: customPath = m_settings.soundAiFixWav; break;
+    }
+    if (!customPath.trimmed().isEmpty() && QFileInfo::exists(customPath.trimmed())) {
+        const std::wstring wpath = customPath.trimmed().toStdWString();
+        PlaySoundW(wpath.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        return;
+    }
+
+    if (m_settings.soundPreset == 3) {
+        MessageBeep(ev == SwitcherSoundEvent::Undo ? MB_ICONEXCLAMATION : MB_OK);
+        return;
+    }
+
+    double f1 = 740.0, f2 = 0.0;
+    int dur = 55;
+    if (m_settings.soundPreset == 1) { // Чёткий клик
+        dur = 34;
+        switch (ev) {
+            case SwitcherSoundEvent::AutoSwitch:          f1 = 920;  break;
+            case SwitcherSoundEvent::SpellFix:            f1 = 1120; break;
+            case SwitcherSoundEvent::Undo:                f1 = 520;  break;
+            case SwitcherSoundEvent::DoubleShift:         f1 = 840;  f2 = 1080; dur = 55; break;
+            case SwitcherSoundEvent::AiFix:
+            case SwitcherSoundEvent::DoubleCtrlTranslate: f1 = 1046; f2 = 1318; dur = 70; break;
+        }
+    } else if (m_settings.soundPreset == 2) { // Хрустальный аккорд
+        dur = 95;
+        switch (ev) {
+            case SwitcherSoundEvent::AutoSwitch:          f1 = 880;  f2 = 1174; break;
+            case SwitcherSoundEvent::SpellFix:            f1 = 987;  f2 = 1318; break;
+            case SwitcherSoundEvent::Undo:                f1 = 784;  f2 = 587;  break;
+            case SwitcherSoundEvent::DoubleShift:         f1 = 740;  f2 = 1108; break;
+            case SwitcherSoundEvent::AiFix:
+            case SwitcherSoundEvent::DoubleCtrlTranslate: f1 = 1046; f2 = 1568; break;
+        }
+    } else { // 0 = Мягкий тон
+        dur = 65;
+        switch (ev) {
+            case SwitcherSoundEvent::AutoSwitch:          f1 = 680;  f2 = 820;  break;
+            case SwitcherSoundEvent::SpellFix:            f1 = 784;  f2 = 988;  break;
+            case SwitcherSoundEvent::Undo:                f1 = 620;  f2 = 460;  break;
+            case SwitcherSoundEvent::DoubleShift:         f1 = 740;  f2 = 920;  break;
+            case SwitcherSoundEvent::AiFix:
+            case SwitcherSoundEvent::DoubleCtrlTranslate: f1 = 880;  f2 = 1175; dur = 85; break;
+        }
+    }
+    playSoftToneWavAsync(f1, f2, dur);
+}
+
+void StereoSwitcherEngine::playSwitchCue(bool isAi) {
+    playSoundEvent(isAi ? SwitcherSoundEvent::AiFix : SwitcherSoundEvent::AutoSwitch);
 }
 
 void StereoSwitcherEngine::replaceTypedWordInPlace(int eraseCharsCount, const QString& replacement, const QString& switchToLang) {
@@ -1581,7 +1687,38 @@ void StereoSwitcherEngine::onHookCharacter(wchar_t ch, quint32 /*vk*/) {
 
 void StereoSwitcherEngine::onHookBackspace() {
     m_lastTypingClock.restart();
-    // Если пользователь нажал Backspace сразу после автопереключения (< 3.5 сек) — запоминаем слово как исключение
+
+    // 1. Отмена последнего исправления орфографии / автозамены по Backspace (в течение 5.5 сек)
+    if (m_settings.undoSpellingOnBackspace &&
+        (m_lastCorrectionKind == 2 || m_lastCorrectionKind == 3) &&
+        !m_lastUndoOriginal.isEmpty() && !m_lastUndoReplaced.isEmpty() &&
+        m_lastUndoClock.isValid() && m_lastUndoClock.elapsed() < 5500 &&
+        m_currentWord.isEmpty()) {
+        const QString orig = m_lastUndoOriginal;
+        const QString repl = m_lastUndoReplaced;
+        const QString delim = m_lastUndoDelim;
+        m_lastUndoOriginal.clear();
+        m_lastUndoReplaced.clear();
+        m_lastUndoDelim.clear();
+        m_lastCorrectionKind = 0;
+
+        // Backspace уже стёр 1 символ (пробел или последнюю букву), стираем остаток исправленного слова
+        const int eraseRemain = qMax(0, repl.size() + (delim.isEmpty() ? 0 : 1) - 1);
+        replaceTypedWordInPlace(eraseRemain, orig + delim);
+        m_lastTypedWord = orig;
+        m_lastTypedDelim = delim;
+        m_lastActionSummary = QString("↺ Отмена орфографии: %1 → %2").arg(repl, orig);
+        emit actionLogged(m_lastActionSummary);
+        playSoundEvent(SwitcherSoundEvent::Undo);
+        if (m_settings.showLayoutBadge && m_badge) {
+            QPoint anchor;
+            queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
+            m_badge->showLayout(currentForegroundLayoutCode(), anchor, true, "↺", QColor("#F59E0B"));
+        }
+        return;
+    }
+
+    // 2. Если пользователь нажал Backspace сразу после автопереключения (< 3.5 сек) — запоминаем слово как исключение
     if (m_settings.learnExceptionsOnBackspace && !m_lastConvertedOriginal.isEmpty() &&
         m_lastConvertClock.elapsed() < 3500) {
         const QString origLow = m_lastConvertedOriginal.toLower();
@@ -1596,6 +1733,29 @@ void StereoSwitcherEngine::onHookBackspace() {
     }
     if (!m_currentWord.isEmpty()) {
         m_currentWord.chop(1);
+    }
+}
+
+void StereoSwitcherEngine::undoLastCorrection() {
+    if (m_lastUndoOriginal.isEmpty() || m_lastUndoReplaced.isEmpty()) return;
+    const QString orig = m_lastUndoOriginal;
+    const QString repl = m_lastUndoReplaced;
+    const QString delim = m_lastUndoDelim;
+    m_lastUndoOriginal.clear();
+    m_lastUndoReplaced.clear();
+    m_lastUndoDelim.clear();
+    m_lastCorrectionKind = 0;
+
+    const int eraseN = repl.size() + (delim.isEmpty() ? 0 : 1);
+    replaceTypedWordInPlace(eraseN, orig + delim);
+    m_lastTypedWord = orig;
+    m_lastActionSummary = QString("↺ Отмена исправления: %1 → %2").arg(repl, orig);
+    emit actionLogged(m_lastActionSummary);
+    playSoundEvent(SwitcherSoundEvent::Undo);
+    if (m_settings.showLayoutBadge && m_badge) {
+        QPoint anchor;
+        queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
+        m_badge->showLayout(currentForegroundLayoutCode(), anchor, true, "↺", QColor("#F59E0B"));
     }
 }
 
@@ -1632,9 +1792,14 @@ void StereoSwitcherEngine::onHookDelimiter(wchar_t delimCh, quint32 /*vk*/) {
             m_lastConvertedResult = customTo;
             m_lastConvertedDelim = delim;
             m_lastConvertClock.restart();
+            m_lastCorrectionKind = 3;
+            m_lastUndoOriginal = word;
+            m_lastUndoReplaced = customTo;
+            m_lastUndoDelim = delim;
+            m_lastUndoClock.restart();
             m_lastActionSummary = QString("Автозамена: %1 → %2").arg(word, customTo);
             emit actionLogged(m_lastActionSummary);
-            playSwitchCue(false);
+            playSoundEvent(SwitcherSoundEvent::SpellFix);
             if (m_settings.showLayoutBadge && m_badge) {
                 QPoint anchor;
                 queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
@@ -1723,10 +1888,16 @@ void StereoSwitcherEngine::onHookDelimiter(wchar_t delimCh, quint32 /*vk*/) {
                 m_lastConvertedResult = sug;
                 m_lastConvertedDelim = delim;
                 m_lastConvertClock.restart();
+                m_lastCorrectionKind = 2;
+                m_lastUndoOriginal = word;
+                m_lastUndoReplaced = sug;
+                m_lastUndoDelim = delim;
+                m_lastUndoClock.restart();
                 replaceTypedWordInPlace(eraseN, sug + delim);
                 ++m_switchesCount;
-                m_lastActionSummary = QString("Орфография (Win11): %1 → %2").arg(word, sug);
+                m_lastActionSummary = QString("Орфография (Win11): %1 → %2 (Backspace — отмена)").arg(word, sug);
                 emit actionLogged(m_lastActionSummary);
+                playSoundEvent(SwitcherSoundEvent::SpellFix);
                 if (m_settings.showLayoutBadge && m_badge) {
                     QPoint anchor;
                     queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
@@ -1752,7 +1923,91 @@ void StereoSwitcherEngine::onHookDoubleShift() {
         m_singleShiftTimer->stop();
     }
     if (!m_settings.doubleShiftConvert) return;
+    playSoundEvent(SwitcherSoundEvent::DoubleShift);
     convertLastWordOrSelection();
+}
+
+void StereoSwitcherEngine::onHookDoubleCtrl() {
+    if (!m_settings.doubleCtrlTranslateRu) return;
+    translateSelectionOrDictationToRuAsync();
+}
+
+void StereoSwitcherEngine::translateSelectionOrDictationToRuAsync() {
+    if (m_injecting.load()) return;
+    m_injecting.store(true);
+    const QPoint cursorPos = QCursor::pos();
+    QPointer<StereoSwitcherEngine> selfPtr = this;
+
+    const bool hasRecentEnDict = m_talkEngine && m_talkEngine->hadRecentEnDictation(180);
+    const QString recentDictRu = hasRecentEnDict ? m_talkEngine->lastDictatedRu() : QString();
+    const QString recentDictEn = hasRecentEnDict ? m_talkEngine->lastDictatedEn() : QString();
+
+    SelectionTranslator::suppressClipboardNotificationsForMs(550);
+    playSoundEvent(SwitcherSoundEvent::DoubleCtrlTranslate);
+
+    std::thread([selfPtr, cursorPos, hasRecentEnDict, recentDictRu, recentDictEn]() {
+        releaseModifiersIfPressed();
+        Sleep(25);
+        QString oldClip;
+        const bool hadOld = readClipUnicode(oldClip);
+        const DWORD seqBefore = GetClipboardSequenceNumber();
+
+        SelectionTranslator::suppressClipboardNotificationsForMs(550);
+        sendCtrlKey('C');
+
+        QString captured;
+        for (int i = 0; i < 16; ++i) {
+            Sleep(14);
+            if (GetClipboardSequenceNumber() != seqBefore) {
+                readClipUnicode(captured);
+                break;
+            }
+        }
+
+        // Если ничего не выделено, но в диктовке StereoTalk был включён перевод на английский —
+        // переводим последнюю английскую диктовку обратно на русский!
+        QString textToTranslate = captured.trimmed();
+        bool replaceDictationInPlace = false;
+        if (textToTranslate.isEmpty() && hasRecentEnDict && !recentDictEn.isEmpty()) {
+            textToTranslate = recentDictEn;
+            replaceDictationInPlace = true;
+        } else if (textToTranslate.isEmpty() && hadOld && !oldClip.trimmed().isEmpty()) {
+            textToTranslate = oldClip.trimmed();
+        }
+
+        if (hadOld) {
+            Sleep(25);
+            SelectionTranslator::suppressClipboardNotificationsForMs(350);
+            writeClipUnicode(oldClip);
+        }
+
+        if (replaceDictationInPlace && !recentDictRu.isEmpty()) {
+            // Мгновенно подставляем русскую версию последней диктовки и показываем в переводчике
+            QMetaObject::invokeMethod(qApp, [selfPtr, recentDictEn, recentDictRu, cursorPos]() {
+                if (!selfPtr) return;
+                selfPtr->m_injecting.store(false);
+                selfPtr->m_lastActionSummary = QString("Ctrl×2 Диктовка → RU: %1").arg(recentDictRu.left(42));
+                emit selfPtr->actionLogged(selfPtr->m_lastActionSummary);
+                if (selfPtr->m_settings.showLayoutBadge && selfPtr->m_badge) {
+                    selfPtr->m_badge->showLayout("RU", cursorPos, true, "RU", QColor("#38BDF8"));
+                }
+                emit selfPtr->doubleCtrlTranslateToRu(recentDictEn, cursorPos);
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        QMetaObject::invokeMethod(qApp, [selfPtr, textToTranslate, cursorPos]() {
+            if (!selfPtr) return;
+            selfPtr->m_injecting.store(false);
+            if (textToTranslate.isEmpty()) return;
+            selfPtr->m_lastActionSummary = QString("Ctrl×2 Перевод на RU (%1 симв.)").arg(textToTranslate.size());
+            emit selfPtr->actionLogged(selfPtr->m_lastActionSummary);
+            if (selfPtr->m_settings.showLayoutBadge && selfPtr->m_badge) {
+                selfPtr->m_badge->showLayout("RU", cursorPos, true, "RU", QColor("#38BDF8"));
+            }
+            emit selfPtr->doubleCtrlTranslateToRu(textToTranslate, cursorPos);
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void StereoSwitcherEngine::onHookBothShifts() {
@@ -2077,7 +2332,32 @@ intptr_t __stdcall StereoSwitcherEngine::lowLevelKeyboardProc(int nCode, uintptr
             static bool s_bothShiftsFired = false;
             static ULONGLONG s_lastShiftTapMs = 0;
 
-            if (vk == VK_LSHIFT || vk == VK_RSHIFT) {
+            static bool s_ctrlDown = false;
+            static bool s_otherKeySinceCtrl = false;
+            static ULONGLONG s_lastCtrlTapMs = 0;
+
+            if (vk == VK_LCONTROL || vk == VK_RCONTROL) {
+                if (isKeyDown) {
+                    if (!s_ctrlDown) {
+                        s_ctrlDown = true;
+                        s_otherKeySinceCtrl = false;
+                    }
+                } else if (isKeyUp) {
+                    s_ctrlDown = false;
+                    if (!s_otherKeySinceCtrl) {
+                        const ULONGLONG now = GetTickCount64();
+                        if (now - s_lastCtrlTapMs <= 380) {
+                            s_lastCtrlTapMs = 0;
+                            if (s_instance->m_settings.doubleCtrlTranslateRu) {
+                                QMetaObject::invokeMethod(s_instance, &StereoSwitcherEngine::onHookDoubleCtrl, Qt::QueuedConnection);
+                            }
+                        } else {
+                            s_lastCtrlTapMs = now;
+                        }
+                    }
+                }
+            } else if (vk == VK_LSHIFT || vk == VK_RSHIFT) {
+                if (s_ctrlDown) s_otherKeySinceCtrl = true;
                 if (isKeyDown) {
                     const bool wasDown = (vk == VK_LSHIFT) ? s_lShiftDown : s_rShiftDown;
                     if (!wasDown) {
@@ -2111,6 +2391,7 @@ intptr_t __stdcall StereoSwitcherEngine::lowLevelKeyboardProc(int nCode, uintptr
                 }
             } else if (isKeyDown) {
                 if (s_lShiftDown || s_rShiftDown) s_otherKeySinceShift = true;
+                if (s_ctrlDown) s_otherKeySinceCtrl = true;
 
                 const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                 const bool alt  = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;

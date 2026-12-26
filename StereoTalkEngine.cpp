@@ -607,20 +607,20 @@ QIcon StereoTalkEngine::createCrispMicrophoneIcon(bool recording) {
         }
         p.setBrush(bg);
         p.setPen(QPen(recording ? QColor("#FF5F56") : QColor("#24D37F"), 14.0));
-        p.drawEllipse(QRectF(14, 14, 228, 228));
+        p.drawRoundedRect(QRectF(4, 4, 248, 248), 58, 58);
 
-        // Силуэт микрофона
+        // Крупный силуэт микрофона
         QColor fg = recording ? QColor("#FF7A73") : QColor("#2EE68F");
         p.setBrush(fg);
         p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRectF(96, 52, 64, 96), 32, 32);
+        p.drawRoundedRect(QRectF(90, 38, 76, 108), 38, 38);
 
         // Дужка микрофона
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(fg, 16.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawArc(QRectF(72, 86, 112, 92), 180 * 16, 180 * 16);
-        p.drawLine(QPointF(128, 178), QPointF(128, 206));
-        p.drawLine(QPointF(94, 206), QPointF(162, 206));
+        p.setPen(QPen(fg, 18.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawArc(QRectF(62, 76, 132, 104), 180 * 16, 180 * 16);
+        p.drawLine(QPointF(128, 182), QPointF(128, 218));
+        p.drawLine(QPointF(84, 218), QPointF(172, 218));
 
         // Горизонтальная «S»-бесконечность внутри капсулы
         QPainterPath inf;
@@ -1214,6 +1214,9 @@ void StereoTalkEngine::stopRecordingAndRecognize() {
         const QString finalOutput = (wantTranslate && !translatedEn.isEmpty()) ? translatedEn : cleaned;
 
         QMetaObject::invokeMethod(this, [this, raw, cleaned, translatedEn, finalOutput, durationMs, isTest, showPopup, wantTranslate]() {
+            m_lastDictatedRu = cleaned;
+            m_lastDictatedEn = translatedEn;
+            m_lastDictationClock.restart();
             addHistoryEntry(raw, cleaned, translatedEn, "mic", durationMs);
             if (!isTest) {
                 insertTextIntoActiveWindow(finalOutput);
@@ -1227,6 +1230,12 @@ void StereoTalkEngine::stopRecordingAndRecognize() {
     });
     connect(th, &QThread::finished, th, &QObject::deleteLater);
     th->start();
+}
+
+bool StereoTalkEngine::hadRecentEnDictation(int maxSec) const {
+    return !m_lastDictatedEn.trimmed().isEmpty() &&
+           m_lastDictationClock.isValid() &&
+           m_lastDictationClock.elapsed() < static_cast<qint64>(maxSec) * 1000LL;
 }
 
 QString StereoTalkEngine::applyCleanupAndRules(const QString& rawText) const {
