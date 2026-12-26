@@ -5,7 +5,9 @@
 #include <QPoint>
 #include <QImage>
 #include <QTimer>
+#include <QRect>
 #include <atomic>
+#include <windows.h>
 
 class QLabel;
 class QPushButton;
@@ -15,6 +17,7 @@ class QStackedWidget;
 class QMovie;
 class QPropertyAnimation;
 class QTextBrowser;
+class QHBoxLayout;
 
 struct StereoQuickLookSettings {
     bool enabled = true;
@@ -28,9 +31,17 @@ struct StereoQuickLookSettings {
     bool autoPlayMedia = true;
     bool showWaveform = true;
     int defaultVolume = 85;       // 0..100
-    int windowSizePreset = 1;     // 0=Компактный (580x440), 1=Обычный (720x540), 2=Крупный (900x660)
-    bool closeOnOutsideClick = true;   // Закрывать окно предпросмотра при клике вне окна
+    int windowSizePreset = 1;     // 0=Компактный (580x440), 1=Обычный (740x560), 2=Крупный (940x680), 3=Свой размер
+    int customWidth = 760;        // 360..1600
+    int customHeight = 560;       // 280..1100
+    bool closeOnOutsideClick = true;    // Закрывать окно предпросмотра при клике вне окна
     bool audioCompactPlayerOnly = true; // Аудио открывать только кнопками Play/Prev/Next на помощнике без окна
+
+    // Vision AI (распознавание фото)
+    int visionProvider = 0;       // 0=Авто (API -> Ollama -> Pollinations Free), 1=Бесплатный Pollinations, 2=Свой API (Groq/Gemini/OpenRouter/OpenAI), 3=Локальная Ollama
+    QString visionApiUrl;
+    QString visionApiKey;
+    QString visionModel;
 };
 
 // Холст предпросмотра изображений с поворотом, зумом колёсиком, FFmpeg-декодером и экранной лупой
@@ -47,6 +58,7 @@ public:
     void adjustZoom(double factor);
     int rotationDegrees() const { return m_rotDeg; }
     QImage currentRenderedImage() const;
+    QSize naturalImageSize() const;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -64,7 +76,26 @@ private:
     QPoint m_mousePos;
 };
 
-// Всплывающее окно предпросмотра Stereo Quick Look (Windows 11 Fluent 2 + FFmpeg)
+// Плавающая нижняя панель инструментов (плавно вылетает снизу из-под предпросмотра и залетает обратно)
+class QuickLookBottomDock : public QWidget {
+    Q_OBJECT
+public:
+    explicit QuickLookBottomDock(QWidget* parent = nullptr);
+    void clearButtons();
+    QPushButton* addToolButton(const QString& text, const QString& tooltip, bool accent = false, bool checkable = false);
+    void flyOutUnder(const QRect& popupRect);
+    void flyInAndHide(const QRect& popupRect);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    QHBoxLayout* m_row = nullptr;
+    QPropertyAnimation* m_geoAnim = nullptr;
+    QPropertyAnimation* m_opAnim = nullptr;
+};
+
+// Всплывающее окно предпросмотра Stereo Quick Look (Windows 11 Fluent 2 + 4 3D-квадратика по углам + FFmpeg)
 class StereoQuickLookPopup : public QWidget {
     Q_OBJECT
 public:
@@ -73,11 +104,14 @@ public:
 
     void openForFile(const QString& filePath, const QPoint& anchorPos);
     void closeWithAnimation();
+    HWND dockHwnd() const;
+    bool isPointInsidePopupOrDockPhysical(POINT pt) const;
 
 signals:
     void popupClosed();
 
 protected:
+    void paintEvent(QPaintEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void changeEvent(QEvent* event) override;
@@ -85,6 +119,8 @@ protected:
 private:
     void setupUi();
     void loadCurrentFile();
+    void rebuildBottomDock();
+    void adaptWindowRectForContent(const QSize& contentSz, const QPoint& anchorPos, bool animateOpen);
     void stopMedia();
     void togglePlayPause();
     void seekMediaMs(qint64 ms);
@@ -97,18 +133,20 @@ private:
     void recognizeImageWithAi();
 
     QString m_filePath;
+    QPoint m_lastAnchorPos;
     QStringList m_siblingImages;
     int m_siblingIdx = -1;
     std::atomic<int> m_loadToken{0};
+    qreal m_cornerPhase = 0.0;
+    QTimer* m_cornerTimer = nullptr;
 
     QLabel* m_headerTitle = nullptr;
     QLabel* m_headerMeta = nullptr;
     QStackedWidget* m_stack = nullptr;
+    QuickLookBottomDock* m_dock = nullptr;
 
     // 0: Фото
     QuickLookImageCanvas* m_imgCanvas = nullptr;
-    QPushButton* m_prevImgBtn = nullptr;
-    QPushButton* m_nextImgBtn = nullptr;
     QPushButton* m_loupeBtn = nullptr;
     QPushButton* m_aiVisionBtn = nullptr;
     QTextBrowser* m_aiResultBox = nullptr;
@@ -117,10 +155,6 @@ private:
     QLabel* m_mediaPreviewLbl = nullptr;
     QLabel* m_mediaInfoLbl = nullptr;
     QPushButton* m_playPauseBtn = nullptr;
-    QPushButton* m_snapFrameBtn = nullptr;
-    QPushButton* m_convMp3Btn = nullptr;
-    QPushButton* m_convGifBtn = nullptr;
-    QPushButton* m_ffplayBtn = nullptr;
     QSlider* m_seekSlider = nullptr;
     QLabel* m_timeLbl = nullptr;
     QSlider* m_volSlider = nullptr;
@@ -147,7 +181,7 @@ private:
     qint64 m_openedAtMs = 0;
 };
 
-// Глобальный движок Stereo Quick Look (горячая клавиша + наведение + автопоиск FFmpeg)
+// Глобальный движок Stereo Quick Look (горячая клавиша + точный hover по файлам + FFmpeg + Vision AI)
 class StereoQuickLookEngine : public QObject {
     Q_OBJECT
 public:
@@ -156,7 +190,6 @@ public:
     static StereoQuickLookSettings loadSettings();
     static void saveSettings(const StereoQuickLookSettings& s);
 
-    // Автопоиск FFmpeg / FFprobe / FFplay на дисках системы и в PATH
     static QString findFfmpegPath(bool forceRescan = false);
     static QString findFfprobePath(bool forceRescan = false);
     static QString findFfplayPath(bool forceRescan = false);
@@ -171,10 +204,11 @@ public:
     bool isAudioOverlayActive() const { return m_audioOverlayActive; }
     void closePopup();
     void stopAudioOverlay();
-    QRect popupFrameGeometry() const;
+    bool isPhysicalPointInPopup(POINT pt) const;
     qint64 popupOpenedAtMs() const { return m_popupOpenedAtMs; }
 
     static QString queryExplorerSelectedFile(bool onlyIfForegroundOrUnderCursor, const QPoint& cursorPos);
+    static QString queryFileDirectlyUnderCursor(const QPoint& cursorPos);
 
 private:
     StereoQuickLookEngine();
@@ -199,7 +233,6 @@ private:
     QString m_lastHoveredFile;
     bool m_hoverTriggeredForCurrentStop = false;
 
-    // Встроенный компактный аудиоплеер без окна (кнопки на помощнике)
     bool m_audioOverlayActive = false;
     bool m_audioOverlayPlaying = false;
     QStringList m_audioSiblings;

@@ -2085,14 +2085,16 @@ void StereoAiWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::TextAntialiasing);
-    if (m_expanded) {
+    const bool isExpanding = m_expanded || width() > m_settings.orbSize + 24;
+    if (isExpanding) {
         p.setBrush(QColor(32, 32, 32, 244));
         p.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
-        p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 12, 12);
+        p.drawRoundedRect(rect().adjusted(4, 4, -4, -4), 12, 12);
+        // 4 3D-квадратика Windows 11 раздвигаются по 4 углам окна!
+        StereoAiOrb::drawSplitCornerTiles(p, QRectF(rect()).adjusted(4, 4, -4, -4), m_phase, 15.0);
+        return;
     }
-    QRectF orb = m_expanded ? QRectF(width() - 78, 6, 70, 52) : QRectF(rect()).adjusted(2, 2, -2, -2);
-    if (m_expanded && m_collapsedRect.center().x() < QGuiApplication::primaryScreen()->availableGeometry().center().x())
-        orb.moveLeft(8);
+    QRectF orb = QRectF(rect()).adjusted(2, 2, -2, -2);
 
     // 3D-орбита в стиле Universal Pictures (часть букв за сферой -> сфера -> часть букв спереди поверх сферы)
     auto drawUniversalOrbitPass = [&](bool frontPass) {
@@ -2204,72 +2206,99 @@ void StereoAiWidget::paintEvent(QPaintEvent*) {
     }
 }
 
-void StereoAiOrb::drawOrb(QPainter& p, QRectF box, qreal phase) {
-    const qreal breath = 0.5 + 0.5 * qSin(phase);
-    const qreal swayX = box.width() * 0.045 * qSin(phase * 0.65);
-    const qreal swayY = box.height() * 0.045 * qCos(phase * 0.85);
-    const QPointF c = box.center() + QPointF(swayX, swayY);
-    const qreal R = qMin(box.width() * 0.5, box.height()) * 0.5 * (0.76 + 0.08 * breath);
-    const qreal A = box.width() * 0.44, B = box.height() * 0.36;
+static void drawSingleWin11Tile3D(QPainter& p, const QRectF& r, const QColor& cTop, const QColor& cMid, const QColor& cBot, qreal glowAlpha) {
+    // Мягкая тень/свечение под плиткой
     p.setPen(Qt::NoPen);
+    p.setBrush(QColor(cMid.red(), cMid.green(), cMid.blue(), int(glowAlpha)));
+    p.drawRoundedRect(r.adjusted(-1.5, -1.0, 1.5, 2.5), r.width() * 0.24, r.width() * 0.24);
 
-    const int theme = qBound(0, QSettings().value("StereoAgent/OrbColorTheme", 0).toInt(), 4);
-    QColor cHalo(96, 205, 255), cTrail(165, 232, 255), cTop(185, 235, 255), cMid(65, 145, 245), cBot(8, 22, 74);
-    if (theme == 1) { // Изумрудный
-        cHalo = QColor(62, 232, 152); cTrail = QColor(150, 255, 205); cTop = QColor(175, 255, 215); cMid = QColor(36, 178, 118); cBot = QColor(8, 52, 34);
-    } else if (theme == 2) { // Фиолетовый
-        cHalo = QColor(180, 130, 255); cTrail = QColor(220, 185, 255); cTop = QColor(232, 205, 255); cMid = QColor(132, 82, 238); cBot = QColor(32, 14, 72);
-    } else if (theme == 3) { // Янтарный
-        cHalo = QColor(255, 198, 72); cTrail = QColor(255, 232, 165); cTop = QColor(255, 240, 185); cMid = QColor(238, 152, 36); cBot = QColor(72, 38, 8);
-    } else if (theme == 4) { // Коралловый
-        cHalo = QColor(255, 115, 135); cTrail = QColor(255, 185, 198); cTop = QColor(255, 205, 215); cMid = QColor(235, 76, 108); cBot = QColor(68, 14, 28);
-    }
-
-    QRadialGradient halo(c, R * 1.9);
-    halo.setColorAt(0.35, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), int(65 + 75 * breath)));
-    halo.setColorAt(1, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), 0));
-    p.setBrush(halo);
-    p.drawEllipse(c, R * 1.9, R * 1.9);
-
-    auto lemniscate = [&](qreal t, qreal& z) {
-        z = qSin(t);
-        return c + QPointF(A * qCos(t), B * qSin(t) * qCos(t) * 2.0);
-    };
-    auto drawTrail = [&](bool front) {
-        const int N = 52;
-        for (int i = 0; i < N; ++i) {
-            qreal t = phase * 1.35 - i * 0.065, z;
-            QPointF pt = lemniscate(t, z);
-            if ((z >= 0) != front) continue;
-            qreal k = 1.0 - qreal(i) / N;
-            QColor col(cTrail.red(), cTrail.green(), cTrail.blue(), int(235 * k * (0.5 + 0.5 * (z * 0.5 + 0.5))));
-            p.setBrush(col);
-            qreal r = (1.4 + 3.0 * k) * (0.8 + 0.32 * z);
-            p.drawEllipse(pt, r, r);
-        }
-    };
-    drawTrail(false);
-
-    QRadialGradient g(c + QPointF(-R * 0.35, -R * 0.4), R * 1.55);
-    g.setColorAt(0, cTop);
-    g.setColorAt(0.35, cMid);
-    g.setColorAt(1, cBot);
+    // 3D градиент плитки Windows 11
+    QLinearGradient g(r.topLeft(), r.bottomRight());
+    g.setColorAt(0.0, cTop);
+    g.setColorAt(0.45, cMid);
+    g.setColorAt(1.0, cBot);
     p.setBrush(g);
-    p.drawEllipse(c, R, R);
+    p.setPen(QPen(QColor(255, 255, 255, 130), 1.0));
+    const qreal rad = qMax(2.2, r.width() * 0.18);
+    p.drawRoundedRect(r, rad, rad);
 
-    QRadialGradient rim(c, R);
-    rim.setColorAt(0.76, QColor(0, 0, 0, 0));
-    rim.setColorAt(1, QColor(150, 225, 255, 135));
-    p.setBrush(rim);
-    p.drawEllipse(c, R, R);
-
-    QRadialGradient spec(c + QPointF(-R * 0.36, -R * 0.42), R * 0.36);
-    spec.setColorAt(0, QColor(255, 255, 255, 235));
-    spec.setColorAt(1, QColor(255, 255, 255, 0));
+    // Верхний стеклянный блик 3D
+    QLinearGradient spec(r.topLeft(), QPointF(r.left(), r.center().y()));
+    spec.setColorAt(0.0, QColor(255, 255, 255, 115));
+    spec.setColorAt(1.0, QColor(255, 255, 255, 0));
     p.setBrush(spec);
-    p.drawEllipse(c + QPointF(-R * 0.36, -R * 0.42), R * 0.36, R * 0.28);
+    p.setPen(Qt::NoPen);
+    p.drawRoundedRect(r.adjusted(1.5, 1.2, -1.5, -r.height() * 0.48), rad * 0.75, rad * 0.75);
+}
 
-    drawTrail(true);
+static void resolveWin11OrbPalette(QColor& cHalo, QColor& cTop, QColor& cMid, QColor& cBot) {
+    const int theme = qBound(0, QSettings().value("StereoAgent/OrbColorTheme", 0).toInt(), 4);
+    cHalo = QColor(96, 205, 255); cTop = QColor(150, 228, 255); cMid = QColor(42, 157, 244); cBot = QColor(0, 94, 184);
+    if (theme == 1) { // Изумрудный
+        cHalo = QColor(62, 232, 152); cTop = QColor(160, 255, 210); cMid = QColor(36, 184, 120); cBot = QColor(10, 92, 58);
+    } else if (theme == 2) { // Фиолетовый
+        cHalo = QColor(180, 130, 255); cTop = QColor(224, 198, 255); cMid = QColor(138, 86, 240); cBot = QColor(62, 28, 138);
+    } else if (theme == 3) { // Янтарный
+        cHalo = QColor(255, 198, 72); cTop = QColor(255, 236, 175); cMid = QColor(242, 158, 38); cBot = QColor(138, 72, 12);
+    } else if (theme == 4) { // Коралловый
+        cHalo = QColor(255, 115, 135); cTop = QColor(255, 198, 210); cMid = QColor(238, 78, 110); cBot = QColor(126, 22, 48);
+    }
+}
+
+void StereoAiOrb::drawSplitCornerTiles(QPainter& p, QRectF windowRect, qreal phase, qreal tileSize) {
+    QColor cHalo, cTop, cMid, cBot;
+    resolveWin11OrbPalette(cHalo, cTop, cMid, cBot);
+    const qreal pulse = 0.5 + 0.5 * qSin(phase * 1.4);
+    const qreal s = tileSize;
+    const qreal off = 3.0;
+    const QRectF corners[4] = {
+        QRectF(windowRect.left() - off,  windowRect.top() - off,     s, s), // TL
+        QRectF(windowRect.right() - s + off, windowRect.top() - off, s, s), // TR
+        QRectF(windowRect.left() - off,  windowRect.bottom() - s + off, s, s), // BL
+        QRectF(windowRect.right() - s + off, windowRect.bottom() - s + off, s, s) // BR
+    };
+    for (int i = 0; i < 4; ++i) {
+        const qreal d = 1.2 * qSin(phase * 1.6 + i * 1.3);
+        QRectF r = corners[i].translated((i % 2 == 0) ? -d * 0.5 : d * 0.5, (i < 2) ? -d * 0.5 : d * 0.5);
+        drawSingleWin11Tile3D(p, r, cTop, cMid, cBot, 55 + 45 * pulse);
+    }
+}
+
+void StereoAiOrb::drawOrb(QPainter& p, QRectF box, qreal phase) {
+    const qreal breath = 0.5 + 0.5 * qSin(phase * 1.25);
+    const qreal swayX = box.width() * 0.03 * qSin(phase * 0.7);
+    const qreal swayY = box.height() * 0.03 * qCos(phase * 0.9);
+    const QPointF c = box.center() + QPointF(swayX, swayY);
+    const qreal side = qMin(box.width(), box.height()) * (0.62 + 0.04 * breath);
+    const qreal gap = side * 0.095;
+    const qreal tile = (side - gap) * 0.5;
+
+    QColor cHalo, cTop, cMid, cBot;
+    resolveWin11OrbPalette(cHalo, cTop, cMid, cBot);
+
+    // Мягкое внешнее свечение Windows 11 Bloom
+    p.setPen(Qt::NoPen);
+    QRadialGradient halo(c, side * 0.92);
+    halo.setColorAt(0.25, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), int(55 + 55 * breath)));
+    halo.setColorAt(1.0, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), 0));
+    p.setBrush(halo);
+    p.drawEllipse(c, side * 0.92, side * 0.92);
+
+    // 4 объёмных 3D-квадратика в форме логотипа Windows 11 с живой микродвижухой
+    const qreal leftX = c.x() - side * 0.5;
+    const qreal topY  = c.y() - side * 0.5;
+    for (int row = 0; row < 2; ++row) {
+        for (int col = 0; col < 2; ++col) {
+            const int idx = row * 2 + col;
+            const qreal dx = (col == 0 ? -1.0 : 1.0) * (0.8 + 0.8 * qSin(phase * 1.5 + idx * 0.9));
+            const qreal dy = (row == 0 ? -1.0 : 1.0) * (0.8 + 0.8 * qCos(phase * 1.5 + idx * 0.9));
+            QRectF tr(leftX + col * (tile + gap) + dx, topY + row * (tile + gap) + dy, tile, tile);
+            // Лёгкое отличие оттенков как на 3D-логотипе Win 11
+            QColor tTop = cTop.lighter(100 + (3 - idx) * 4);
+            QColor tMid = cMid.lighter(96 + (3 - idx) * 4);
+            drawSingleWin11Tile3D(p, tr, tTop, tMid, cBot, 60 + 40 * breath);
+        }
+    }
 }
 
 StereoAiOrb::StereoAiOrb(QWidget* parent, int sizePx) : QWidget(parent) {

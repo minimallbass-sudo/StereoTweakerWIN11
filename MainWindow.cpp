@@ -676,7 +676,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.32", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.33", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -12267,11 +12267,23 @@ QWidget* MainWindow::createQuickLookTab() {
     rowDelay->addWidget(delaySpin);
     rowDelay->addSpacing(18);
     auto* sizeCombo = new QComboBox(c1);
-    sizeCombo->addItems({"Компактный (580×440)", "Обычный Windows 11 (720×540)", "Крупный (900×660)"});
-    sizeCombo->setCurrentIndex(qBound(0, s.windowSizePreset, 2));
+    sizeCombo->addItems({"Компактный (580×440)", "Обычный Windows 11 (740×560)", "Крупный (940×680)", "Свой размер (задать ниже)"});
+    sizeCombo->setCurrentIndex(qBound(0, s.windowSizePreset, 3));
     rowDelay->addWidget(new QLabel("Размер окна:", c1));
     rowDelay->addWidget(sizeCombo);
     rowDelay->addStretch();
+
+    auto* rowCustomSz = new QHBoxLayout();
+    auto* wSpin = new QSpinBox(c1);
+    wSpin->setRange(360, 1600); wSpin->setSingleStep(20); wSpin->setValue(s.customWidth); wSpin->setSuffix(" px");
+    auto* hSpin = new QSpinBox(c1);
+    hSpin->setRange(280, 1100); hSpin->setSingleStep(20); hSpin->setValue(s.customHeight); hSpin->setSuffix(" px");
+    rowCustomSz->addWidget(new QLabel("Макс. ширина (для «Свой размер»):", c1));
+    rowCustomSz->addWidget(wSpin);
+    rowCustomSz->addSpacing(12);
+    rowCustomSz->addWidget(new QLabel("Макс. высота:", c1));
+    rowCustomSz->addWidget(hSpin);
+    rowCustomSz->addStretch();
 
     auto* chkOutside = new QCheckBox("Закрывать окно предпросмотра автоматически при клике в любом месте вне окна", c1);
     chkOutside->setChecked(s.closeOnOutsideClick);
@@ -12282,6 +12294,7 @@ QWidget* MainWindow::createQuickLookTab() {
     l1->addLayout(rowHk);
     l1->addWidget(chkHover);
     l1->addLayout(rowDelay);
+    l1->addLayout(rowCustomSz);
     l1->addWidget(chkOutside);
     l1->addWidget(chkAudioCompact);
 
@@ -12338,6 +12351,70 @@ QWidget* MainWindow::createQuickLookTab() {
     l2->addWidget(chkAutoPlay);
     l2->addLayout(volRow);
 
+    // 2.5 ИИ-распознавание изображений (Vision AI: Бесплатный / API / Локальный Ollama)
+    auto [cAi, lAi] = makeWin11Card("🤖 ИИ-распознавание изображений (Vision AI — API, Ollama и бесплатные облачные)");
+    auto* aiModeRow = new QHBoxLayout();
+    auto* visionProvCombo = new QComboBox(cAi);
+    visionProvCombo->addItems({
+        "Авто (Ваш API → Локальная Ollama → Бесплатный Pollinations.ai)",
+        "Бесплатный облачный ИИ без ключа (Pollinations.ai Vision)",
+        "Пользовательский API (Groq / Google Gemini / OpenRouter / OpenAI)",
+        "Локальная Ollama Vision (автопоиск llava / llama3.2-vision / qwen2.5vl)"
+    });
+    visionProvCombo->setCurrentIndex(qBound(0, s.visionProvider, 3));
+    aiModeRow->addWidget(new QLabel("Движок Vision AI:", cAi));
+    aiModeRow->addWidget(visionProvCombo, 1);
+
+    auto* aiPresetRow = new QHBoxLayout();
+    auto* btnPresetPoll = new QPushButton("🆓 Pollinations (без ключа)", cAi);
+    auto* btnPresetGroq = new QPushButton("⚡ Groq Vision (бесплатный ключ)", cAi);
+    auto* btnPresetGem  = new QPushButton("✨ Google Gemini 2.0 Flash", cAi);
+    auto* btnPresetOr   = new QPushButton("🌐 OpenRouter (:free)", cAi);
+    for (auto* b : {btnPresetPoll, btnPresetGroq, btnPresetGem, btnPresetOr}) {
+        b->setCursor(Qt::PointingHandCursor);
+        b->setStyleSheet("QPushButton{background:rgba(255,255,255,0.07);color:#F3F3F3;border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:4px 9px;font-size:11px;}QPushButton:hover{background:rgba(96,205,255,0.22);border-color:#60CDFF;}");
+        aiPresetRow->addWidget(b);
+    }
+    aiPresetRow->addStretch();
+
+    auto* aiUrlEdit = new QLineEdit(s.visionApiUrl, cAi);
+    aiUrlEdit->setPlaceholderText("URL API (оставьте пустым, чтобы брать из Stereo Agent или Pollinations)");
+    auto* aiKeyEdit = new QLineEdit(s.visionApiKey, cAi);
+    aiKeyEdit->setEchoMode(QLineEdit::PasswordEchoOnEdit);
+    aiKeyEdit->setPlaceholderText("API-ключ (для Pollinations и Ollama не нужен)");
+    auto* aiModEdit = new QLineEdit(s.visionModel, cAi);
+    aiModEdit->setPlaceholderText("Модель (напр.: meta-llama/llama-4-scout-17b-16e-instruct, llava, openai)");
+
+    auto* aiFieldsRow = new QHBoxLayout();
+    aiFieldsRow->addWidget(aiUrlEdit, 2);
+    aiFieldsRow->addWidget(aiModEdit, 1);
+    aiFieldsRow->addWidget(aiKeyEdit, 1);
+
+    connect(btnPresetPoll, &QPushButton::clicked, this, [visionProvCombo, aiUrlEdit, aiModEdit]() {
+        visionProvCombo->setCurrentIndex(1);
+        aiUrlEdit->setText("https://text.pollinations.ai/openai");
+        aiModEdit->setText("openai");
+    });
+    connect(btnPresetGroq, &QPushButton::clicked, this, [visionProvCombo, aiUrlEdit, aiModEdit]() {
+        visionProvCombo->setCurrentIndex(2);
+        aiUrlEdit->setText("https://api.groq.com/openai/v1/chat/completions");
+        aiModEdit->setText("meta-llama/llama-4-scout-17b-16e-instruct");
+    });
+    connect(btnPresetGem, &QPushButton::clicked, this, [visionProvCombo, aiUrlEdit, aiModEdit]() {
+        visionProvCombo->setCurrentIndex(2);
+        aiUrlEdit->setText("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent");
+        aiModEdit->setText("gemini-2.0-flash");
+    });
+    connect(btnPresetOr, &QPushButton::clicked, this, [visionProvCombo, aiUrlEdit, aiModEdit]() {
+        visionProvCombo->setCurrentIndex(2);
+        aiUrlEdit->setText("https://openrouter.ai/api/v1/chat/completions");
+        aiModEdit->setText("google/gemma-3-27b-it:free");
+    });
+
+    lAi->addLayout(aiModeRow);
+    lAi->addLayout(aiPresetRow);
+    lAi->addLayout(aiFieldsRow);
+
     // 3. Инструменты и тест
     auto [c3, l3] = makeWin11Card("Поддерживаемые инструменты предпросмотра");
     auto* featLbl = new QLabel(
@@ -12386,15 +12463,21 @@ QWidget* MainWindow::createQuickLookTab() {
         qlFeedback->setText("⏳ Запущена установка Gyan.FFmpeg через winget…");
         QProcess::startDetached("cmd.exe", {"/c", "winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements & pause"});
     });
-    connect(saveBtn, &QPushButton::clicked, this, [chkOn, hkCombo, chkHover, delaySpin, sizeCombo, chkOutside, chkAudioCompact, ffPathEdit, chkFfVid, chkFfAud, chkFfImg, chkWave, chkAutoPlay, volSpin, ffStatusLbl, qlFeedback]() {
+    connect(saveBtn, &QPushButton::clicked, this, [chkOn, hkCombo, chkHover, delaySpin, sizeCombo, wSpin, hSpin, chkOutside, chkAudioCompact, visionProvCombo, aiUrlEdit, aiKeyEdit, aiModEdit, ffPathEdit, chkFfVid, chkFfAud, chkFfImg, chkWave, chkAutoPlay, volSpin, ffStatusLbl, qlFeedback]() {
         StereoQuickLookSettings ns;
         ns.enabled                = chkOn->isChecked();
         ns.hotkeyPreset           = hkCombo->currentIndex();
         ns.hoverTriggerEnabled    = chkHover->isChecked();
         ns.hoverDelayMs           = delaySpin->value();
         ns.windowSizePreset       = sizeCombo->currentIndex();
+        ns.customWidth            = wSpin->value();
+        ns.customHeight           = hSpin->value();
         ns.closeOnOutsideClick    = chkOutside->isChecked();
         ns.audioCompactPlayerOnly = chkAudioCompact->isChecked();
+        ns.visionProvider         = visionProvCombo->currentIndex();
+        ns.visionApiUrl           = aiUrlEdit->text().trimmed();
+        ns.visionApiKey           = aiKeyEdit->text().trimmed();
+        ns.visionModel            = aiModEdit->text().trimmed();
         ns.ffmpegPath             = ffPathEdit->text().trimmed();
         ns.useFfmpegForVideo      = chkFfVid->isChecked();
         ns.useFfmpegForAudio      = chkFfAud->isChecked();
@@ -12404,7 +12487,7 @@ QWidget* MainWindow::createQuickLookTab() {
         ns.defaultVolume          = volSpin->value();
         StereoQuickLookEngine::instance().applySettings(ns);
         ffStatusLbl->setText(StereoQuickLookEngine::ffmpegVersionSummary());
-        qlFeedback->setText("✓ Все настройки Stereo Quick Look и FFmpeg сохранены и применены.");
+        qlFeedback->setText("✓ Все настройки Stereo Quick Look, FFmpeg и Vision AI сохранены и применены.");
     });
     connect(testBtn, &QPushButton::clicked, this, [this]() {
         QString f = QFileDialog::getOpenFileName(this, "Выберите файл (фото, видео, аудио, архив, текст) для Stereo Quick Look");

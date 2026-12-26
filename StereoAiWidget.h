@@ -81,6 +81,7 @@ class StereoAiOrb : public QWidget {
 public:
     explicit StereoAiOrb(QWidget* parent = nullptr, int sizePx = 112);
     static void drawOrb(class QPainter& p, QRectF box, qreal phase);
+    static void drawSplitCornerTiles(class QPainter& p, QRectF windowRect, qreal phase, qreal tileSize = 16.0);
 protected:
     void paintEvent(QPaintEvent*) override;
 private:
