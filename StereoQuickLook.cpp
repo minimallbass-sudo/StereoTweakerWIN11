@@ -38,6 +38,8 @@
 #include <QSettings>
 #include <QProcess>
 #include <QPropertyAnimation>
+#include <QVariantAnimation>
+#include <QEnterEvent>
 #include <QBuffer>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -74,7 +76,9 @@ namespace {
         wchar_t cls[128]{};
         GetClassNameW(hwnd, cls, 128);
         QString c = QString::fromWCharArray(cls);
-        return c == "DirectUIHWND" || c == "SysListView32" || c == "UIItemsView";
+        return c == "DirectUIHWND" || c == "SysListView32" || c == "UIItemsView" ||
+               c == "SHELLDLL_DefView" || c == "ShellTabWindowClass" ||
+               c.contains("DesktopChildSiteBridge", Qt::CaseInsensitive);
     }
 
     bool isEditingTextInForeground() {
@@ -550,6 +554,7 @@ namespace {
     }
 
     // Получить имя элемента Проводника / Рабочего стола строго под курсором через MSAA (oleacc.dll)
+    // С подъёмом по дереву родителей до ROLE_SYSTEM_LISTITEM (надёжно работает в плиточном/крупном виде Win 11)
     QString accessibleItemNameAtPoint(POINT pt, bool* isListItemOut = nullptr) {
         if (isListItemOut) *isListItemOut = false;
         static HMODULE hOleAcc = LoadLibraryW(L"oleacc.dll");
@@ -562,30 +567,60 @@ namespace {
         VARIANT varChild; VariantInit(&varChild);
         QString name;
         if (SUCCEEDED(fnAccFromPt(pt, &pAcc, &varChild)) && pAcc) {
-            VARIANT varRole; VariantInit(&varRole);
-            LONG role = 0;
-            if (SUCCEEDED(pAcc->get_accRole(varChild, &varRole)) && varRole.vt == VT_I4) {
-                role = varRole.lVal;
-            }
-            VariantClear(&varRole);
-            // Проводник Win 11 возвращает ROLE_SYSTEM_LISTITEM (0x22) или вложенный ROLE_SYSTEM_TEXT/GRAPHIC/EDIT
-            const bool isItem = (role == ROLE_SYSTEM_LISTITEM || role == ROLE_SYSTEM_GRAPHIC || role == ROLE_SYSTEM_TEXT);
-            if (isItem) {
+            auto readAccName = [](IAccessible* a, const VARIANT& child) -> QString {
                 BSTR bName = nullptr;
-                if (SUCCEEDED(pAcc->get_accName(varChild, &bName)) && bName) {
-                    name = QString::fromWCharArray(bName).trimmed();
+                QString res;
+                if (SUCCEEDED(a->get_accName(child, &bName)) && bName) {
+                    res = QString::fromWCharArray(bName).trimmed();
                     SysFreeString(bName);
                 }
-                if (name.isEmpty() && varChild.vt == VT_I4 && varChild.lVal != CHILDID_SELF) {
-                    VARIANT vSelf; VariantInit(&vSelf); vSelf.vt = VT_I4; vSelf.lVal = CHILDID_SELF;
-                    BSTR bParent = nullptr;
-                    if (SUCCEEDED(pAcc->get_accName(vSelf, &bParent)) && bParent) {
-                        name = QString::fromWCharArray(bParent).trimmed();
-                        SysFreeString(bParent);
+                return res;
+            };
+            auto readAccRole = [](IAccessible* a, const VARIANT& child) -> LONG {
+                VARIANT vr; VariantInit(&vr);
+                LONG r = 0;
+                if (SUCCEEDED(a->get_accRole(child, &vr)) && vr.vt == VT_I4) r = vr.lVal;
+                VariantClear(&vr);
+                return r;
+            };
+
+            IAccessible* cur = pAcc;
+            cur->AddRef();
+            VARIANT curChild = varChild;
+            for (int depth = 0; depth < 5 && cur; ++depth) {
+                LONG role = readAccRole(cur, curChild);
+                if (role == ROLE_SYSTEM_LISTITEM || role == ROLE_SYSTEM_OUTLINEITEM) {
+                    QString nm = readAccName(cur, curChild);
+                    if (nm.isEmpty() && curChild.vt == VT_I4 && curChild.lVal != CHILDID_SELF) {
+                        VARIANT vSelf; VariantInit(&vSelf); vSelf.vt = VT_I4; vSelf.lVal = CHILDID_SELF;
+                        nm = readAccName(cur, vSelf);
+                    }
+                    if (!nm.isEmpty()) {
+                        name = nm;
+                        if (isListItemOut) *isListItemOut = true;
+                        break;
+                    }
+                } else if (depth == 0 && (role == ROLE_SYSTEM_GRAPHIC || role == ROLE_SYSTEM_TEXT)) {
+                    QString nm = readAccName(cur, curChild);
+                    if (!nm.isEmpty() && nm != "Имя" && nm != "Name") {
+                        name = nm;
+                        if (isListItemOut) *isListItemOut = true;
                     }
                 }
-                if (!name.isEmpty() && isListItemOut) *isListItemOut = true;
+                // Поднимаемся к родителю, чтобы найти сам ListItem (если курсор попал на превью или столбец)
+                IDispatch* pParentDisp = nullptr;
+                IAccessible* pParentAcc = nullptr;
+                if (SUCCEEDED(cur->get_accParent(&pParentDisp)) && pParentDisp) {
+                    pParentDisp->QueryInterface(IID_PPV_ARGS(&pParentAcc));
+                    pParentDisp->Release();
+                }
+                cur->Release();
+                cur = pParentAcc;
+                VariantInit(&curChild);
+                curChild.vt = VT_I4;
+                curChild.lVal = CHILDID_SELF;
             }
+            if (cur) cur->Release();
             pAcc->Release();
         }
         VariantClear(&varChild);
@@ -725,7 +760,332 @@ void QuickLookImageCanvas::paintEvent(QPaintEvent*) {
 }
 
 // ============================================================
-// QuickLookBottomDock (плавно вылетает снизу предпросмотра)
+// Векторные иконки Windows 11 Fluent 2 + анимированная кнопка-пилюля
+// ============================================================
+namespace {
+void drawQuickLookVectorIcon(QPainter& p, const QRectF& box, QuickLookIcon icon, const QColor& col) {
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QPointF c = box.center();
+    const qreal s = qMin(box.width(), box.height()) * 0.5;
+    QPen pen(col, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+
+    switch (icon) {
+    case QuickLookIcon::Prev: {
+        QPainterPath path;
+        path.moveTo(c.x() + s * 0.24, c.y() - s * 0.44);
+        path.lineTo(c.x() - s * 0.24, c.y());
+        path.lineTo(c.x() + s * 0.24, c.y() + s * 0.44);
+        p.drawPath(path);
+        break;
+    }
+    case QuickLookIcon::Next: {
+        QPainterPath path;
+        path.moveTo(c.x() - s * 0.24, c.y() - s * 0.44);
+        path.lineTo(c.x() + s * 0.24, c.y());
+        path.lineTo(c.x() - s * 0.24, c.y() + s * 0.44);
+        p.drawPath(path);
+        break;
+    }
+    case QuickLookIcon::RotateLeft: {
+        QRectF arcR(c.x() - s * 0.46, c.y() - s * 0.46, s * 0.92, s * 0.92);
+        p.drawArc(arcR, 125 * 16, -280 * 16);
+        QPainterPath arr;
+        arr.moveTo(c.x() - s * 0.44, c.y() - s * 0.14);
+        arr.lineTo(c.x() - s * 0.26, c.y() - s * 0.44);
+        arr.lineTo(c.x() - s * 0.04, c.y() - s * 0.22);
+        p.drawPath(arr);
+        break;
+    }
+    case QuickLookIcon::RotateRight: {
+        QRectF arcR(c.x() - s * 0.46, c.y() - s * 0.46, s * 0.92, s * 0.92);
+        p.drawArc(arcR, 55 * 16, 280 * 16);
+        QPainterPath arr;
+        arr.moveTo(c.x() + s * 0.44, c.y() - s * 0.14);
+        arr.lineTo(c.x() + s * 0.26, c.y() - s * 0.44);
+        arr.lineTo(c.x() + s * 0.04, c.y() - s * 0.22);
+        p.drawPath(arr);
+        break;
+    }
+    case QuickLookIcon::Loupe: {
+        QPointF lc(c.x() - s * 0.12, c.y() - s * 0.12);
+        qreal r = s * 0.36;
+        p.drawEllipse(lc, r, r);
+        p.drawLine(QPointF(lc.x() + r * 0.72, lc.y() + r * 0.72), QPointF(c.x() + s * 0.48, c.y() + s * 0.48));
+        // Лёгкий плюсик внутри линзы
+        QPen thin(col, 1.35, Qt::SolidLine, Qt::RoundCap);
+        p.setPen(thin);
+        p.drawLine(QPointF(lc.x() - r * 0.42, lc.y()), QPointF(lc.x() + r * 0.42, lc.y()));
+        p.drawLine(QPointF(lc.x(), lc.y() - r * 0.42), QPointF(lc.x(), lc.y() + r * 0.42));
+        break;
+    }
+    case QuickLookIcon::Copy: {
+        QRectF backR(c.x() - s * 0.42, c.y() - s * 0.46, s * 0.56, s * 0.66);
+        QRectF frontR(c.x() - s * 0.14, c.y() - s * 0.20, s * 0.56, s * 0.66);
+        p.drawRoundedRect(frontR, 2.5, 2.5);
+        QPainterPath backP;
+        backP.moveTo(backR.left(), backR.bottom() - 2);
+        backP.lineTo(backR.left(), backR.top() + 2.5);
+        backP.quadTo(backR.left(), backR.top(), backR.left() + 2.5, backR.top());
+        backP.lineTo(backR.right() - 2, backR.top());
+        p.drawPath(backP);
+        break;
+    }
+    case QuickLookIcon::Edit: {
+        QPainterPath penP;
+        penP.moveTo(c.x() - s * 0.44, c.y() + s * 0.44);
+        penP.lineTo(c.x() - s * 0.34, c.y() + s * 0.10);
+        penP.lineTo(c.x() + s * 0.20, c.y() - s * 0.44);
+        penP.lineTo(c.x() + s * 0.44, c.y() - s * 0.20);
+        penP.lineTo(c.x() - s * 0.10, c.y() + s * 0.34);
+        penP.closeSubpath();
+        p.drawPath(penP);
+        p.drawLine(QPointF(c.x() + s * 0.08, c.y() - s * 0.32), QPointF(c.x() + s * 0.32, c.y() - s * 0.08));
+        break;
+    }
+    case QuickLookIcon::AiSparkle: {
+        // Главная 4-лучевая звезда ИИ
+        QPainterPath star;
+        qreal cx = c.x() - s * 0.10, cy = c.y() + s * 0.06, r = s * 0.46;
+        star.moveTo(cx, cy - r);
+        star.quadTo(cx, cy, cx + r, cy);
+        star.quadTo(cx, cy, cx, cy + r);
+        star.quadTo(cx, cy, cx - r, cy);
+        star.quadTo(cx, cy, cx, cy - r);
+        p.setBrush(col);
+        p.setPen(Qt::NoPen);
+        p.drawPath(star);
+        // Маленькая звезда-спутник справа сверху
+        QPainterPath mini;
+        qreal mx = c.x() + s * 0.34, my = c.y() - s * 0.34, mr = s * 0.22;
+        mini.moveTo(mx, my - mr);
+        mini.quadTo(mx, my, mx + mr, my);
+        mini.quadTo(mx, my, mx, my + mr);
+        mini.quadTo(mx, my, mx - mr, my);
+        mini.quadTo(mx, my, mx, my - mr);
+        p.drawPath(mini);
+        break;
+    }
+    case QuickLookIcon::SeekBack10:
+    case QuickLookIcon::SeekFwd10: {
+        bool isBack = (icon == QuickLookIcon::SeekBack10);
+        QRectF arcR(c.x() - s * 0.48, c.y() - s * 0.48, s * 0.96, s * 0.96);
+        p.drawArc(arcR, isBack ? (130 * 16) : (50 * 16), isBack ? (-275 * 16) : (275 * 16));
+        QFont f("Segoe UI Variable", 7, QFont::Bold);
+        f.setPixelSize(9);
+        p.setFont(f);
+        p.drawText(box.adjusted(0, 1, 0, 0), Qt::AlignCenter, "10");
+        break;
+    }
+    case QuickLookIcon::Camera: {
+        QRectF body(c.x() - s * 0.48, c.y() - s * 0.28, s * 0.96, s * 0.68);
+        p.drawRoundedRect(body, 2.8, 2.8);
+        QPainterPath topBump;
+        topBump.moveTo(c.x() - s * 0.22, body.top());
+        topBump.lineTo(c.x() - s * 0.14, c.y() - s * 0.44);
+        topBump.lineTo(c.x() + s * 0.14, c.y() - s * 0.44);
+        topBump.lineTo(c.x() + s * 0.22, body.top());
+        p.drawPath(topBump);
+        p.drawEllipse(QPointF(c.x(), c.y() + s * 0.06), s * 0.19, s * 0.19);
+        break;
+    }
+    case QuickLookIcon::AudioNote: {
+        p.drawLine(QPointF(c.x() - s * 0.14, c.y() + s * 0.30), QPointF(c.x() - s * 0.14, c.y() - s * 0.36));
+        p.drawLine(QPointF(c.x() + s * 0.36, c.y() + s * 0.20), QPointF(c.x() + s * 0.36, c.y() - s * 0.44));
+        p.drawLine(QPointF(c.x() - s * 0.14, c.y() - s * 0.36), QPointF(c.x() + s * 0.36, c.y() - s * 0.44));
+        p.setBrush(col);
+        p.drawEllipse(QPointF(c.x() - s * 0.26, c.y() + s * 0.30), s * 0.14, s * 0.11);
+        p.drawEllipse(QPointF(c.x() + s * 0.24, c.y() + s * 0.20), s * 0.14, s * 0.11);
+        break;
+    }
+    case QuickLookIcon::GifFilm: {
+        QRectF fr(c.x() - s * 0.50, c.y() - s * 0.36, s * 1.00, s * 0.72);
+        p.drawRoundedRect(fr, 2.8, 2.8);
+        QFont f("Segoe UI Variable", 7, QFont::Bold);
+        f.setPixelSize(8);
+        p.setFont(f);
+        p.drawText(fr, Qt::AlignCenter, "GIF");
+        break;
+    }
+    case QuickLookIcon::Play: {
+        QPainterPath tri;
+        tri.moveTo(c.x() - s * 0.26, c.y() - s * 0.38);
+        tri.lineTo(c.x() + s * 0.40, c.y());
+        tri.lineTo(c.x() - s * 0.26, c.y() + s * 0.38);
+        tri.closeSubpath();
+        p.setBrush(col);
+        p.drawPath(tri);
+        break;
+    }
+    case QuickLookIcon::LinkPath: {
+        p.save();
+        p.translate(c);
+        p.rotate(-45.0);
+        p.drawRoundedRect(QRectF(-s * 0.48, -s * 0.18, s * 0.46, s * 0.36), s * 0.18, s * 0.18);
+        p.drawRoundedRect(QRectF(s * 0.02, -s * 0.18, s * 0.46, s * 0.36), s * 0.18, s * 0.18);
+        p.drawLine(QPointF(-s * 0.16, 0), QPointF(s * 0.16, 0));
+        p.restore();
+        break;
+    }
+    case QuickLookIcon::OpenExternal: {
+        QPainterPath sq;
+        qreal l = c.x() - s * 0.42, t = c.y() - s * 0.42, r = c.x() + s * 0.42, b = c.y() + s * 0.42;
+        sq.moveTo(c.x() - s * 0.04, t);
+        sq.lineTo(l + 2.5, t);
+        sq.quadTo(l, t, l, t + 2.5);
+        sq.lineTo(l, b - 2.5);
+        sq.quadTo(l, b, l + 2.5, b);
+        sq.lineTo(r - 2.5, b);
+        sq.quadTo(r, b, r, b - 2.5);
+        sq.lineTo(r, c.y() + s * 0.04);
+        p.drawPath(sq);
+        p.drawLine(QPointF(c.x() - s * 0.06, c.y() + s * 0.06), QPointF(r, t));
+        QPainterPath arr;
+        arr.moveTo(c.x() + s * 0.10, t);
+        arr.lineTo(r, t);
+        arr.lineTo(r, c.y() - s * 0.10);
+        p.drawPath(arr);
+        break;
+    }
+    case QuickLookIcon::Folder: {
+        QPainterPath fld;
+        qreal l = c.x() - s * 0.48, t = c.y() - s * 0.36, r = c.x() + s * 0.48, b = c.y() + s * 0.38;
+        fld.moveTo(l, t + 2.2);
+        fld.quadTo(l, t, l + 2.2, t);
+        fld.lineTo(c.x() - s * 0.10, t);
+        fld.lineTo(c.x() + s * 0.04, t + s * 0.16);
+        fld.lineTo(r - 2.2, t + s * 0.16);
+        fld.quadTo(r, t + s * 0.16, r, t + s * 0.16 + 2.2);
+        fld.lineTo(r, b - 2.2);
+        fld.quadTo(r, b, r - 2.2, b);
+        fld.lineTo(l + 2.2, b);
+        fld.quadTo(l, b, l, b - 2.2);
+        fld.closeSubpath();
+        p.drawPath(fld);
+        break;
+    }
+    }
+    p.restore();
+}
+
+class QuickLookPillButton : public QPushButton {
+public:
+    QuickLookPillButton(QuickLookIcon icon, const QString& pillLabel, const QString& tooltip,
+                        bool accent, bool checkable, QuickLookBottomDock* dock)
+        : QPushButton(dock), m_icon(icon), m_label(pillLabel), m_accent(accent), m_dock(dock) {
+        setToolTip(tooltip);
+        setCheckable(checkable);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_Hover, true);
+
+        QFont f("Segoe UI Variable", 9, QFont::DemiBold);
+        f.setPixelSize(12);
+        QFontMetrics fm(f);
+        m_collapsedW = 36;
+        m_expandedW = m_collapsedW + fm.horizontalAdvance(m_label) + 14;
+        setFixedSize(m_collapsedW, 36);
+
+        m_anim = new QVariantAnimation(this);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
+            m_expandT = v.toReal();
+            int w = m_collapsedW + qRound((m_expandedW - m_collapsedW) * m_expandT);
+            if (width() != w) {
+                setFixedWidth(w);
+                if (m_dock) m_dock->recenterForDynamicWidth();
+            }
+            update();
+        });
+    }
+
+protected:
+    void enterEvent(QEnterEvent* ev) override {
+        QPushButton::enterEvent(ev);
+        if (!isEnabled()) return;
+        m_anim->stop();
+        m_anim->setDuration(190);
+        m_anim->setStartValue(m_expandT);
+        m_anim->setEndValue(1.0);
+        m_anim->start();
+    }
+
+    void leaveEvent(QEvent* ev) override {
+        QPushButton::leaveEvent(ev);
+        m_anim->stop();
+        m_anim->setDuration(160);
+        m_anim->setStartValue(m_expandT);
+        m_anim->setEndValue(0.0);
+        m_anim->start();
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const qreal rad = r.height() * 0.5;
+        const bool active = isChecked();
+        const qreal t = m_expandT;
+
+        QColor bg, border, fg;
+        if (!isEnabled()) {
+            bg = QColor(255, 255, 255, 10);
+            border = QColor(255, 255, 255, 18);
+            fg = QColor(255, 255, 255, 70);
+        } else if (m_accent) {
+            bg = QColor(int(96 + 28 * t), int(205 + 18 * t), 255, 248);
+            border = QColor(180, 238, 255, int(110 + 90 * t));
+            fg = QColor(10, 14, 20);
+        } else if (active) {
+            bg = QColor(96, 205, 255, int(92 + 38 * t));
+            border = QColor(96, 205, 255, 215);
+            fg = QColor(255, 255, 255);
+        } else {
+            bg = QColor(int(255 - 159 * t), int(255 - 50 * t), 255, int(20 + 46 * t));
+            border = QColor(int(255 - 159 * t), int(255 - 50 * t), 255, int(34 + 135 * t));
+            fg = QColor(244, 246, 250);
+        }
+
+        p.setBrush(bg);
+        p.setPen(QPen(border, 1.0));
+        p.drawRoundedRect(r, rad, rad);
+
+        // Векторная иконка слева в зоне 36x36
+        drawQuickLookVectorIcon(p, QRectF(4, 4, 28, 28), m_icon, fg);
+
+        // Плавное появление подписи внутри раздвинутой пилюли
+        if (t > 0.12 && width() > m_collapsedW + 4) {
+            const qreal textAlpha = qBound(0.0, (t - 0.15) / 0.85, 1.0);
+            QColor tc = fg;
+            tc.setAlpha(int(tc.alpha() * textAlpha));
+            p.setPen(tc);
+            QFont f("Segoe UI Variable", 9, QFont::DemiBold);
+            f.setPixelSize(12);
+            p.setFont(f);
+            QRectF textR(34, 0, width() - 42, height());
+            p.save();
+            p.setClipRect(r.adjusted(2, 0, -4, 0));
+            p.drawText(textR, Qt::AlignVCenter | Qt::AlignLeft, m_label);
+            p.restore();
+        }
+    }
+
+private:
+    QuickLookIcon m_icon;
+    QString m_label;
+    bool m_accent = false;
+    QuickLookBottomDock* m_dock = nullptr;
+    QVariantAnimation* m_anim = nullptr;
+    qreal m_expandT = 0.0;
+    int m_collapsedW = 36;
+    int m_expandedW = 100;
+};
+} // namespace
+
+// ============================================================
+// QuickLookBottomDock (плавно вылетает снизу предпросмотра, кнопки-пилюли)
 // ============================================================
 QuickLookBottomDock::QuickLookBottomDock(QWidget* parent)
     : QWidget(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool | Qt::WindowDoesNotAcceptFocus) {
@@ -737,6 +1097,13 @@ QuickLookBottomDock::QuickLookBottomDock(QWidget* parent)
     m_geoAnim = new QPropertyAnimation(this, "geometry", this);
     m_geoAnim->setEasingCurve(QEasingCurve::OutCubic);
     m_opAnim = new QPropertyAnimation(this, "windowOpacity", this);
+    connect(m_geoAnim, &QPropertyAnimation::finished, this, [this]() { m_isFlying = false; });
+    connect(m_opAnim, &QPropertyAnimation::finished, this, [this]() {
+        if (windowOpacity() <= 0.05) {
+            m_isFlying = false;
+            hide();
+        }
+    });
 }
 
 void QuickLookBottomDock::clearButtons() {
@@ -746,39 +1113,42 @@ void QuickLookBottomDock::clearButtons() {
     }
 }
 
-QPushButton* QuickLookBottomDock::addToolButton(const QString& glyph, const QString& tooltip, bool accent, bool checkable, bool isGlyph) {
-    auto* btn = new QPushButton(glyph, this);
-    btn->setToolTip(tooltip);
-    btn->setCheckable(checkable);
-    btn->setCursor(Qt::PointingHandCursor);
-    btn->setFocusPolicy(Qt::NoFocus);
-    if (isGlyph) {
-        btn->setFixedSize(34, 34);
-        btn->setStyleSheet(accent
-            ? "QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:17px;font-family:'Segoe Fluent Icons','Segoe MDL2 Assets','Segoe UI Symbol',sans-serif;font-size:15px;}QPushButton:hover{background:#7CD6FF;}"
-            : "QPushButton{background:rgba(255,255,255,0.08);color:#F3F3F3;border:1px solid rgba(255,255,255,0.12);border-radius:17px;font-family:'Segoe Fluent Icons','Segoe MDL2 Assets','Segoe UI Symbol',sans-serif;font-size:15px;}QPushButton:hover{background:rgba(96,205,255,0.24);border-color:#60CDFF;color:#FFFFFF;}QPushButton:checked{background:rgba(96,205,255,0.38);border-color:#60CDFF;color:#FFFFFF;}");
-    } else {
-        btn->setStyleSheet(accent
-            ? "QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:14px;padding:5px 12px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:11.5px;font-weight:600;}QPushButton:hover{background:#7CD6FF;}"
-            : "QPushButton{background:rgba(255,255,255,0.08);color:#F3F3F3;border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:5px 10px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:11.5px;font-weight:500;}QPushButton:hover{background:rgba(96,205,255,0.22);border-color:#60CDFF;color:#FFFFFF;}QPushButton:checked{background:rgba(96,205,255,0.34);border-color:#60CDFF;color:#FFFFFF;}");
-    }
+QPushButton* QuickLookBottomDock::addToolButton(QuickLookIcon icon, const QString& pillLabel, const QString& tooltip, bool accent, bool checkable) {
+    auto* btn = new QuickLookPillButton(icon, pillLabel, tooltip, accent, checkable, this);
     m_row->addWidget(btn);
     return btn;
 }
 
+void QuickLookBottomDock::recenterForDynamicWidth() {
+    if (!isVisible() || m_isFlying) return;
+    m_row->activate();
+    QSize sz = sizeHint();
+    int w = qMax(sz.width(), 120);
+    int h = qMax(sz.height(), 48);
+    QScreen* scr = QGuiApplication::screenAt(QPoint(m_anchorCenterX, m_anchorY));
+    if (!scr) scr = QGuiApplication::primaryScreen();
+    QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+    int x = qBound(avail.left() + 8, m_anchorCenterX - w / 2, avail.right() - w - 8);
+    setGeometry(x, m_anchorY, w, h);
+    update();
+}
+
 void QuickLookBottomDock::flyOutUnder(const QRect& popupRect) {
+    m_row->activate();
     adjustSize();
     QSize sz = sizeHint();
-    int w = qMax(sz.width(), 220);
-    int h = qMax(sz.height(), 40);
-    int cx = popupRect.center().x() - w / 2;
+    int w = qMax(sz.width(), 180);
+    int h = qMax(sz.height(), 48);
+    m_anchorCenterX = popupRect.center().x();
     QScreen* scr = QGuiApplication::screenAt(popupRect.center());
     if (!scr) scr = QGuiApplication::primaryScreen();
     QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
-    cx = qBound(avail.left() + 8, cx, avail.right() - w - 8);
+    int cx = qBound(avail.left() + 8, m_anchorCenterX - w / 2, avail.right() - w - 8);
     int endY = qMin(popupRect.bottom() + 8, avail.bottom() - h - 8);
     int startY = popupRect.bottom() - h + 4;
+    m_anchorY = endY;
 
+    m_isFlying = true;
     m_geoAnim->stop();
     m_opAnim->stop();
     setGeometry(cx, startY, w, h);
@@ -786,12 +1156,12 @@ void QuickLookBottomDock::flyOutUnder(const QRect& popupRect) {
     show();
     raise();
 
-    m_geoAnim->setDuration(240);
+    m_geoAnim->setDuration(230);
     m_geoAnim->setStartValue(QRect(cx, startY, w, h));
     m_geoAnim->setEndValue(QRect(cx, endY, w, h));
     m_geoAnim->start();
 
-    m_opAnim->setDuration(210);
+    m_opAnim->setDuration(200);
     m_opAnim->setStartValue(0.0);
     m_opAnim->setEndValue(1.0);
     m_opAnim->start();
@@ -799,19 +1169,17 @@ void QuickLookBottomDock::flyOutUnder(const QRect& popupRect) {
 
 void QuickLookBottomDock::flyInAndHide(const QRect& popupRect) {
     if (!isVisible()) return;
+    m_isFlying = true;
     m_geoAnim->stop();
     m_opAnim->stop();
     QRect cur = geometry();
     QRect target(cur.x(), popupRect.bottom() - cur.height() + 4, cur.width(), cur.height());
-    m_geoAnim->setDuration(160);
+    m_geoAnim->setDuration(150);
     m_geoAnim->setStartValue(cur);
     m_geoAnim->setEndValue(target);
-    m_opAnim->setDuration(150);
+    m_opAnim->setDuration(140);
     m_opAnim->setStartValue(windowOpacity());
     m_opAnim->setEndValue(0.0);
-    connect(m_opAnim, &QPropertyAnimation::finished, this, [this]() {
-        if (windowOpacity() <= 0.05) hide();
-    });
     m_geoAnim->start();
     m_opAnim->start();
 }
@@ -819,9 +1187,9 @@ void QuickLookBottomDock::flyInAndHide(const QRect& popupRect) {
 void QuickLookBottomDock::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.setBrush(QColor(32, 32, 32, 238));
-    p.setPen(QPen(QColor(255, 255, 255, 36), 1.0));
-    p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 18, 18);
+    p.setBrush(QColor(28, 28, 30, 240));
+    p.setPen(QPen(QColor(255, 255, 255, 38), 1.0));
+    p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 24, 24);
 }
 
 // ============================================================
@@ -1014,47 +1382,47 @@ void StereoQuickLookPopup::rebuildBottomDock() {
 
     int page = m_stack->currentIndex();
     if (page == 0) {
-        auto* prevB = m_dock->addToolButton("\uE76B", "Предыдущее фото (←)");
-        auto* nextB = m_dock->addToolButton("\uE76C", "Следующее фото (→)");
+        auto* prevB = m_dock->addToolButton(QuickLookIcon::Prev, "Назад", "Предыдущее фото (←)");
+        auto* nextB = m_dock->addToolButton(QuickLookIcon::Next, "Далее", "Следующее фото (→)");
         prevB->setEnabled(m_siblingImages.size() > 1);
         nextB->setEnabled(m_siblingImages.size() > 1);
         connect(prevB, &QPushButton::clicked, this, [this]() { stepSiblingImage(-1); });
         connect(nextB, &QPushButton::clicked, this, [this]() { stepSiblingImage(+1); });
 
-        auto* rotL = m_dock->addToolButton("\uE7A7", "Повернуть на -90°");
-        auto* rotR = m_dock->addToolButton("\uE7AD", "Повернуть на +90°");
+        auto* rotL = m_dock->addToolButton(QuickLookIcon::RotateLeft, "−90°", "Повернуть на −90°");
+        auto* rotR = m_dock->addToolButton(QuickLookIcon::RotateRight, "+90°", "Повернуть на +90°");
         connect(rotL, &QPushButton::clicked, this, [this]() { m_imgCanvas->rotateBy(-90); });
         connect(rotR, &QPushButton::clicked, this, [this]() { m_imgCanvas->rotateBy(+90); });
 
-        m_loupeBtn = m_dock->addToolButton("\uE721", "Экранная лупа 2.8x", false, true);
+        m_loupeBtn = m_dock->addToolButton(QuickLookIcon::Loupe, "Лупа", "Экранная лупа 2.8x", false, true);
         connect(m_loupeBtn, &QPushButton::clicked, this, [this](bool on) { m_imgCanvas->setLoupeEnabled(on); });
 
-        auto* copyB = m_dock->addToolButton("\uE8C8", "Копировать изображение");
+        auto* copyB = m_dock->addToolButton(QuickLookIcon::Copy, "Копировать", "Копировать изображение");
         connect(copyB, &QPushButton::clicked, this, [this]() {
             QImage im = m_imgCanvas->currentRenderedImage();
             if (!im.isNull()) { QApplication::clipboard()->setImage(im); m_statusLbl->setText("✓ Изображение скопировано."); }
         });
 
-        auto* editB = m_dock->addToolButton("\uE70F", "Изменить в «Фотографии Windows 11»");
+        auto* editB = m_dock->addToolButton(QuickLookIcon::Edit, "Изменить", "Изменить в «Фотографии Windows 11»");
         connect(editB, &QPushButton::clicked, this, &StereoQuickLookPopup::openInWin11PhotosEdit);
 
-        m_aiVisionBtn = m_dock->addToolButton("\uE99A", "Распознать и описать фото через ИИ");
+        m_aiVisionBtn = m_dock->addToolButton(QuickLookIcon::AiSparkle, "ИИ-описание", "Распознать и описать фото через ИИ");
         connect(m_aiVisionBtn, &QPushButton::clicked, this, &StereoQuickLookPopup::recognizeImageWithAi);
     } else if (page == 1) {
-        auto* b10 = m_dock->addToolButton("\uED3C", "Назад на 10 секунд");
-        auto* f10 = m_dock->addToolButton("\uED3D", "Вперёд на 10 секунд");
+        auto* b10 = m_dock->addToolButton(QuickLookIcon::SeekBack10, "−10 сек", "Назад на 10 секунд");
+        auto* f10 = m_dock->addToolButton(QuickLookIcon::SeekFwd10, "+10 сек", "Вперёд на 10 секунд");
         connect(b10, &QPushButton::clicked, this, [this]() { seekMediaMs(qMax<qint64>(0, m_currentPosMs - 10000)); });
         connect(f10, &QPushButton::clicked, this, [this]() { seekMediaMs(qMin(m_mediaDurationMs > 0 ? m_mediaDurationMs : m_currentPosMs + 10000, m_currentPosMs + 10000)); });
         if (m_mediaIsVideo) {
-            auto* snapB = m_dock->addToolButton("\uE722", "Сохранить текущий кадр PNG");
-            auto* mp3B  = m_dock->addToolButton("\uE8D6", "Извлечь аудиодорожку в MP3");
-            auto* gifB  = m_dock->addToolButton("\uE714", "Создать 5-сек GIF с текущей секунды");
+            auto* snapB = m_dock->addToolButton(QuickLookIcon::Camera, "Снимок", "Сохранить текущий кадр PNG");
+            auto* mp3B  = m_dock->addToolButton(QuickLookIcon::AudioNote, "В MP3", "Извлечь аудиодорожку в MP3");
+            auto* gifB  = m_dock->addToolButton(QuickLookIcon::GifFilm, "В GIF", "Создать 5-сек GIF с текущей секунды");
             connect(snapB, &QPushButton::clicked, this, &StereoQuickLookPopup::saveCurrentVideoFrame);
             connect(mp3B,  &QPushButton::clicked, this, [this]() { quickConvertMedia("mp3"); });
             connect(gifB,  &QPushButton::clicked, this, [this]() { quickConvertMedia("gif"); });
         }
         if (!StereoQuickLookEngine::findFfplayPath().isEmpty()) {
-            auto* ffB = m_dock->addToolButton("\uE768", "Открыть в полном плеере FFplay");
+            auto* ffB = m_dock->addToolButton(QuickLookIcon::Play, "FFplay", "Открыть в полном плеере FFplay");
             connect(ffB, &QPushButton::clicked, this, [this]() {
                 QString fp = StereoQuickLookEngine::findFfplayPath();
                 if (!fp.isEmpty() && !m_filePath.isEmpty()) {
@@ -1064,14 +1432,14 @@ void StereoQuickLookPopup::rebuildBottomDock() {
             });
         }
     } else if (page == 2) {
-        auto* cpT = m_dock->addToolButton("\uE8C8", "Скопировать текст");
-        auto* cpP = m_dock->addToolButton("\uE71B", "Скопировать путь к файлу");
+        auto* cpT = m_dock->addToolButton(QuickLookIcon::Copy, "Текст", "Скопировать текст");
+        auto* cpP = m_dock->addToolButton(QuickLookIcon::LinkPath, "Путь", "Скопировать путь к файлу");
         connect(cpT, &QPushButton::clicked, this, [this]() { QApplication::clipboard()->setText(m_textEdit->toPlainText()); m_statusLbl->setText("✓ Текст скопирован."); });
         connect(cpP, &QPushButton::clicked, this, [this]() { QApplication::clipboard()->setText(m_filePath); m_statusLbl->setText("✓ Путь скопирован."); });
     }
 
-    auto* openB = m_dock->addToolButton("\uE8A7", "Открыть файл стандартным приложением", true);
-    auto* dirB  = m_dock->addToolButton("\uE8B7", "Показать в Проводнике");
+    auto* openB = m_dock->addToolButton(QuickLookIcon::OpenExternal, "Открыть", "Открыть файл стандартным приложением", true);
+    auto* dirB  = m_dock->addToolButton(QuickLookIcon::Folder, "В папке", "Показать в Проводнике");
     connect(openB, &QPushButton::clicked, this, [this]() {
         if (!m_filePath.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_filePath));
     });
@@ -1140,6 +1508,8 @@ void StereoQuickLookPopup::adaptWindowRectForContent(const QSize& contentSz, con
 }
 
 void StereoQuickLookPopup::openForFile(const QString& filePath, const QPoint& anchorPos) {
+    m_closing = false;
+    for (auto* w : findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) w->show();
     m_filePath = QDir::toNativeSeparators(filePath);
     m_lastAnchorPos = anchorPos;
     loadCurrentFile();
@@ -1149,18 +1519,36 @@ void StereoQuickLookPopup::openForFile(const QString& filePath, const QPoint& an
 }
 
 void StereoQuickLookPopup::closeWithAnimation() {
+    if (m_closing || !isVisible()) return;
+    m_closing = true;
     stopMedia();
-    if (m_cornerTimer) m_cornerTimer->stop();
     if (m_dock) m_dock->flyInAndHide(geometry());
-    hide();
-    emit popupClosed();
+    // Скрываем внутренний контент — остаются 4 3D-квадратика, которые плавно слетаются обратно в центр!
+    for (auto* w : findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) w->hide();
+
+    QPoint centerPos = geometry().center();
+    QRect collapseR(centerPos.x() - 28, centerPos.y() - 28, 56, 56);
+    auto* geoAnim = new QPropertyAnimation(this, "geometry", this);
+    geoAnim->setDuration(180);
+    geoAnim->setStartValue(geometry());
+    geoAnim->setEndValue(collapseR);
+    geoAnim->setEasingCurve(QEasingCurve::InCubic);
+    connect(geoAnim, &QPropertyAnimation::finished, this, [this, centerPos]() {
+        if (m_cornerTimer) m_cornerTimer->stop();
+        hide();
+        m_closing = false;
+        emit popupClosed(centerPos);
+    });
+    geoAnim->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void StereoQuickLookPopup::closeEvent(QCloseEvent* event) {
+    QPoint centerPos = geometry().center();
     stopMedia();
     if (m_cornerTimer) m_cornerTimer->stop();
     if (m_dock) m_dock->hide();
-    emit popupClosed();
+    m_closing = false;
+    emit popupClosed(centerPos);
     QWidget::closeEvent(event);
 }
 
@@ -1817,11 +2205,10 @@ void StereoQuickLookEngine::previewFileAtCursor(const QString& filePath, const Q
     stopAudioOverlay();
     if (!m_popup) {
         m_popup = new StereoQuickLookPopup(nullptr);
-        connect(m_popup, &StereoQuickLookPopup::popupClosed, this, [this]() {
+        connect(m_popup, &StereoQuickLookPopup::popupClosed, this, [this](const QPoint& centerPos) {
             uninstallMouseHook();
             m_lastHoveredFile.clear();
-            StereoAiWidget::instance().showWidget();
-            StereoAiWidget::instance().returnFromQuickLook();
+            StereoAiWidget::instance().returnFromQuickLook(centerPos);
         });
     }
     m_popupOpenedAtMs = QDateTime::currentMSecsSinceEpoch();
@@ -1840,10 +2227,12 @@ void StereoQuickLookEngine::pollHoverTrigger() {
     if (!m_settings.enabled || !m_settings.hoverTriggerEnabled || isPopupVisible() || isAudioOverlayActive()) return;
     QPoint cur = QCursor::pos();
     qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if ((cur - m_lastCursorPos).manhattanLength() > 5) {
+    int movedDist = (cur - m_lastCursorPos).manhattanLength();
+    if (movedDist > 5) {
         m_lastCursorPos = cur;
         m_hoverStillSinceMs = now;
         m_hoverTriggeredForCurrentStop = false;
+        if (movedDist > 14) m_lastHoveredFile.clear();
         return;
     }
     if (m_hoverTriggeredForCurrentStop || m_hoverStillSinceMs == 0) return;
@@ -1942,18 +2331,28 @@ QString StereoQuickLookEngine::queryFileDirectlyUnderCursor(const QPoint& cursor
     if (SUCCEEDED(hrInit)) CoUninitialize();
 
     if (folderPath.isEmpty()) return {};
-    // 1. Точное совпадение имени файла/папки
-    QString exact = QDir(folderPath).filePath(hoveredName);
-    if (QFileInfo::exists(exact)) return QDir::toNativeSeparators(exact);
-
-    // 2. Если в Проводнике скрыты расширения файлов — ищем по completeBaseName
-    QDir d(folderPath);
-    const auto entries = d.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
-    for (const auto& e : entries) {
-        if (e.fileName().compare(hoveredName, Qt::CaseInsensitive) == 0 ||
-            e.completeBaseName().compare(hoveredName, Qt::CaseInsensitive) == 0) {
-            return QDir::toNativeSeparators(e.absoluteFilePath());
+    auto tryResolveInDir = [&](const QString& dirStr) -> QString {
+        if (dirStr.isEmpty()) return {};
+        QString exact = QDir(dirStr).filePath(hoveredName);
+        if (QFileInfo::exists(exact)) return QDir::toNativeSeparators(exact);
+        QDir d(dirStr);
+        const auto entries = d.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
+        for (const auto& e : entries) {
+            if (e.fileName().compare(hoveredName, Qt::CaseInsensitive) == 0 ||
+                e.completeBaseName().compare(hoveredName, Qt::CaseInsensitive) == 0) {
+                return QDir::toNativeSeparators(e.absoluteFilePath());
+            }
         }
+        return {};
+    };
+
+    QString resolved = tryResolveInDir(folderPath);
+    if (!resolved.isEmpty()) return resolved;
+
+    // Для Рабочего стола также проверяем общий Рабочий стол (C:\Users\Public\Desktop)
+    if (folderPath.compare(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation), Qt::CaseInsensitive) == 0) {
+        resolved = tryResolveInDir("C:/Users/Public/Desktop");
+        if (!resolved.isEmpty()) return resolved;
     }
     Q_UNUSED(cursorPos);
     return {};

@@ -99,6 +99,8 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
+        // Невидимая подложка alpha=1 гарантирует 100% приём наведения мыши по всей площади полоски
+        p.fillRect(rect(), QColor(0, 0, 0, 1));
         const qreal pulse = 0.60 + 0.40 * qSin(m_phase);
         QLinearGradient g(rightEdge ? QPointF(width(), 0) : QPointF(0, 0),
                           rightEdge ? QPointF(0, 0) : QPointF(width(), 0));
@@ -1643,7 +1645,15 @@ void StereoAiWidget::pollAutoHideAndCorner() {
         m_cornerLatched = false;
     }
 
-    if (!m_settings.autoHideEnabled || !isVisible() || m_expanded || m_dragging || m_capsulePopup || m_autoHidden) return;
+    // Проверка наведения на боковую светящуюся полоску (резерв поверх enterEvent для 100% срабатывания)
+    if (m_autoHidden && m_edgeGlowWin && m_edgeGlowWin->isVisible()) {
+        if (m_edgeGlowWin->frameGeometry().adjusted(-8, -8, 8, 8).contains(cur)) {
+            flyOutFromEdge();
+            return;
+        }
+    }
+
+    if (!m_settings.autoHideEnabled || !isVisible() || m_expanded || m_dragging || m_capsulePopup || m_autoHidden || m_quickLookActive || m_qlAudioActive) return;
     if (frameGeometry().adjusted(-14, -14, 14, 14).contains(cur)) {
         m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
         return;
@@ -1942,39 +1952,116 @@ void StereoAiWidget::animateTo(const QRect& r, int ms) {
 }
 
 void StereoAiWidget::flyToCursorForQuickLook(const QPoint& cursorPos, std::function<void()> onArrived) {
+    int token = ++m_qlFlyToken;
+    int sz = m_settings.orbSize;
     if (!m_quickLookActive) {
-        m_quickLookReturnRect = geometry();
+        m_wasHiddenBeforeQuickLook = (m_autoHidden || !isVisible());
+        if (m_wasHiddenBeforeQuickLook) {
+            QScreen* scr = QGuiApplication::primaryScreen();
+            QRect a = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+            QRect rest = m_savedPosBeforeHide;
+            if (!rest.isValid() || rest.width() != sz) {
+                QSettings st;
+                int sx = qBound(a.left() + 6, st.value("StereoAgent/PosX", a.right() - sz - 14).toInt(), a.right() - sz - 6);
+                int sy = qBound(a.top() + 6, st.value("StereoAgent/PosY", a.center().y() - sz / 2).toInt(), a.bottom() - sz - 6);
+                rest = QRect(sx, sy, sz, sz);
+            }
+            m_quickLookReturnRect = rest;
+            bool fromRight = (rest.center().x() >= a.center().x());
+            int startX = fromRight ? (a.right() - sz / 2) : (a.left() - sz / 2);
+            setGeometry(startX, rest.y(), sz, sz);
+        } else {
+            m_quickLookReturnRect = geometry();
+        }
         m_quickLookActive = true;
     }
     m_autoHidden = false;
     m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_edgeGlowWin) static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->hideGlow();
     if (m_expanded) expand(false);
-    if (!isVisible()) {
-        setWindowOpacity(1.0);
-        show();
-    }
+    setWindowOpacity(1.0);
+    if (!isVisible()) show();
     raise();
     enforceTop();
 
     QScreen* s = QGuiApplication::screenAt(cursorPos);
     if (!s) s = QGuiApplication::primaryScreen();
     QRect avail = s ? s->availableGeometry() : QRect(0, 0, 1920, 1080);
-    int sz = m_settings.orbSize;
-    int tx = qBound(avail.left() + 8, cursorPos.x() - sz - 8, avail.right() - sz - 8);
+    int tx = qBound(avail.left() + 8, cursorPos.x() - sz / 2, avail.right() - sz - 8);
     int ty = qBound(avail.top() + 8, cursorPos.y() - sz / 2, avail.bottom() - sz - 8);
-    animateTo(QRect(tx, ty, sz, sz), 240);
+    animateTo(QRect(tx, ty, sz, sz), 220);
     playEventSound(AgentSoundEvent::Select);
 
     if (onArrived) {
-        QTimer::singleShot(250, this, [onArrived]() { onArrived(); });
+        QTimer::singleShot(230, this, [this, token, onArrived]() {
+            if (m_qlFlyToken == token && m_quickLookActive) {
+                onArrived();
+            }
+        });
     }
 }
 
-void StereoAiWidget::returnFromQuickLook() {
+void StereoAiWidget::returnFromQuickLook(const QPoint& fromCenterPos) {
+    ++m_qlFlyToken;
     if (!m_quickLookActive) return;
     m_quickLookActive = false;
-    if (m_quickLookReturnRect.isValid() && !m_expanded) {
-        animateTo(m_quickLookReturnRect, 340);
+    const bool returnToEdge = m_wasHiddenBeforeQuickLook;
+    m_wasHiddenBeforeQuickLook = false;
+    m_autoHidden = false;
+    m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+
+    if (m_expanded) return;
+
+    int sz = m_settings.orbSize;
+    if (!fromCenterPos.isNull()) {
+        setGeometry(fromCenterPos.x() - sz / 2, fromCenterPos.y() - sz / 2, sz, sz);
+    }
+    setWindowOpacity(1.0);
+    if (!isVisible()) show();
+    raise();
+    enforceTop();
+
+    QRect dest = m_quickLookReturnRect;
+    if (!dest.isValid()) {
+        QScreen* scr = QGuiApplication::primaryScreen();
+        QRect a = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+        dest = QRect(a.right() - sz - 14, a.center().y() - sz / 2, sz, sz);
+    }
+
+    if (returnToEdge) {
+        // Если помощник вылетал из скрытого состояния у края — возвращаем прямо к его краю и снова показываем свечение
+        QScreen* scr = QGuiApplication::screenAt(dest.center());
+        if (!scr) scr = QGuiApplication::primaryScreen();
+        QRect a = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+        bool toRight = (dest.center().x() >= a.center().x());
+        m_savedPosBeforeHide = dest;
+        m_hiddenOnRightEdge = toRight;
+        int offX = toRight ? (a.right() + 10) : (a.left() - sz - 10);
+        QRect edgeTarget(offX, dest.y(), sz, sz);
+
+        m_geoAnim->stop();
+        m_geoAnim->setEasingCurve(QEasingCurve::InOutCubic);
+        m_geoAnim->setDuration(360);
+        m_geoAnim->setStartValue(geometry());
+        m_geoAnim->setEndValue(edgeTarget);
+        m_geoAnim->start();
+
+        int token = m_qlFlyToken;
+        QTimer::singleShot(370, this, [this, token, a]() {
+            if (m_qlFlyToken != token || m_expanded || m_quickLookActive) return;
+            m_autoHidden = true;
+            hide();
+            if (!m_edgeGlowWin) {
+                auto* eg = new EdgeGlowStripWidget(nullptr);
+                eg->onHoverWake = [this]() { flyOutFromEdge(); };
+                m_edgeGlowWin = eg;
+            }
+            static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->showAtEdge(a, m_savedPosBeforeHide.center().y(), m_hiddenOnRightEdge);
+        });
+    } else {
+        // Возвращаем квадратики точно на прежнее место на экране, откуда они вылетели
+        m_collapsedRect = dest;
+        animateTo(dest, 360);
     }
 }
 

@@ -76,15 +76,37 @@ private:
     QPoint m_mousePos;
 };
 
-// Плавающая нижняя панель инструментов (плавно вылетает снизу из-под предпросмотра и залетает обратно)
+// Векторные иконки кнопок нижней панели предпросмотра (Windows 11 Fluent 2)
+enum class QuickLookIcon {
+    Prev,
+    Next,
+    RotateLeft,
+    RotateRight,
+    Loupe,
+    Copy,
+    Edit,
+    AiSparkle,
+    SeekBack10,
+    SeekFwd10,
+    Camera,
+    AudioNote,
+    GifFilm,
+    Play,
+    LinkPath,
+    OpenExternal,
+    Folder
+};
+
+// Плавающая нижняя панель инструментов (кнопки плавно раздвигаются в пилюли с подписями при наведении)
 class QuickLookBottomDock : public QWidget {
     Q_OBJECT
 public:
     explicit QuickLookBottomDock(QWidget* parent = nullptr);
     void clearButtons();
-    QPushButton* addToolButton(const QString& glyph, const QString& tooltip, bool accent = false, bool checkable = false, bool isGlyph = true);
+    QPushButton* addToolButton(QuickLookIcon icon, const QString& pillLabel, const QString& tooltip, bool accent = false, bool checkable = false);
     void flyOutUnder(const QRect& popupRect);
     void flyInAndHide(const QRect& popupRect);
+    void recenterForDynamicWidth();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -93,6 +115,9 @@ private:
     QHBoxLayout* m_row = nullptr;
     QPropertyAnimation* m_geoAnim = nullptr;
     QPropertyAnimation* m_opAnim = nullptr;
+    int m_anchorCenterX = 0;
+    int m_anchorY = 0;
+    bool m_isFlying = false;
 };
 
 // Всплывающее окно предпросмотра Stereo Quick Look (Windows 11 Fluent 2 + 4 3D-квадратика по углам + FFmpeg)
@@ -108,7 +133,7 @@ public:
     bool isPointInsidePopupOrDockPhysical(POINT pt) const;
 
 signals:
-    void popupClosed();
+    void popupClosed(const QPoint& centerPos);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -180,6 +205,7 @@ private:
 
     QLabel* m_statusLbl = nullptr;
     qint64 m_openedAtMs = 0;
+    bool m_closing = false;
 };
 
 // Глобальный движок Stereo Quick Look (горячая клавиша + точный hover по файлам + FFmpeg + Vision AI)

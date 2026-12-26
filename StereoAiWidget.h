@@ -122,7 +122,7 @@ public:
     void startPomodoro(int minutes = -1);
     void stopPomodoro();
     void flyToCursorForQuickLook(const QPoint& cursorPos, std::function<void()> onArrived);
-    void returnFromQuickLook();
+    void returnFromQuickLook(const QPoint& fromCenterPos = QPoint());
     void startQuickLookAudioOverlay(const QPoint& cursorPos, const QString& trackTitle,
                                     std::function<void()> onPlayPause,
                                     std::function<void()> onPrev,
@@ -230,6 +230,8 @@ private:
     QRect m_collapsedRect;
     QRect m_quickLookReturnRect;
     bool m_quickLookActive = false;
+    bool m_wasHiddenBeforeQuickLook = false;
+    int m_qlFlyToken = 0;
     bool m_qlAudioActive = false;
     std::function<void()> m_qlAudioOnPlayPause;
     std::function<void()> m_qlAudioOnPrev;
