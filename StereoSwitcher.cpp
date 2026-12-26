@@ -6,6 +6,8 @@
 
 #include <windows.h>
 #include <mmsystem.h>
+#include <objbase.h>
+#include <spellcheck.h>
 #include <QApplication>
 #include <QCursor>
 #include <QGuiApplication>
@@ -19,6 +21,8 @@
 #include <QHash>
 #include <QFileInfo>
 #include <QDateTime>
+#include <QMutex>
+#include <QRegularExpression>
 #include <cmath>
 #include <thread>
 
@@ -129,7 +133,195 @@ const QSet<QString>& commonWrongRuToEnWords() {
     return s;
 }
 
+// ============================================================
+// Нативный движок словарей Windows 11 (ISpellChecker: ru-RU / en-US)
+// ============================================================
+class WinSpellBridge {
+public:
+    static WinSpellBridge& instance() {
+        static WinSpellBridge inst;
+        return inst;
+    }
+
+    bool isSupported(const QString& langTag) {
+        QMutexLocker lk(&m_mtx);
+        ensureInit();
+        return (langTag.startsWith("ru", Qt::CaseInsensitive) ? (m_ru != nullptr) : (m_en != nullptr));
+    }
+
+    bool checkWordValid(const QString& word, const QString& langTag) {
+        if (word.trimmed().isEmpty()) return true;
+        QMutexLocker lk(&m_mtx);
+        ensureInit();
+        ISpellChecker* chk = langTag.startsWith("ru", Qt::CaseInsensitive) ? m_ru : m_en;
+        if (!chk) return false;
+
+        const std::wstring w = word.toStdWString();
+        IEnumSpellingError* errs = nullptr;
+        HRESULT hr = chk->Check(w.c_str(), &errs);
+        if (FAILED(hr) || !errs) return false;
+        ISpellingError* err = nullptr;
+        bool hasError = (errs->Next(&err) == S_OK && err != nullptr);
+        if (err) err->Release();
+        errs->Release();
+        return !hasError;
+    }
+
+    QString suggestBest(const QString& word, const QString& langTag, bool* hadErrorOut = nullptr) {
+        if (hadErrorOut) *hadErrorOut = false;
+        if (word.trimmed().isEmpty()) return word;
+        QMutexLocker lk(&m_mtx);
+        ensureInit();
+        ISpellChecker* chk = langTag.startsWith("ru", Qt::CaseInsensitive) ? m_ru : m_en;
+        if (!chk) return word;
+
+        const std::wstring w = word.toStdWString();
+        IEnumSpellingError* errs = nullptr;
+        if (SUCCEEDED(chk->Check(w.c_str(), &errs)) && errs) {
+            ISpellingError* err = nullptr;
+            if (errs->Next(&err) == S_OK && err) {
+                if (hadErrorOut) *hadErrorOut = true;
+                CORRECTIVE_ACTION act = CORRECTIVE_ACTION_NONE;
+                err->get_CorrectiveAction(&act);
+                if (act == CORRECTIVE_ACTION_REPLACE) {
+                    LPWSTR repl = nullptr;
+                    if (SUCCEEDED(err->get_Replacement(&repl)) && repl) {
+                        QString out = QString::fromWCharArray(repl);
+                        CoTaskMemFree(repl);
+                        err->Release();
+                        errs->Release();
+                        return preserveWordCase(word, out);
+                    }
+                }
+                err->Release();
+            } else {
+                errs->Release();
+                return word; // Слово корректно
+            }
+            errs->Release();
+        }
+
+        IEnumString* sug = nullptr;
+        QString best = word;
+        if (SUCCEEDED(chk->Suggest(w.c_str(), &sug)) && sug) {
+            LPWSTR item = nullptr;
+            ULONG fetched = 0;
+            if (sug->Next(1, &item, &fetched) == S_OK && fetched > 0 && item) {
+                best = preserveWordCase(word, QString::fromWCharArray(item));
+                CoTaskMemFree(item);
+            }
+            sug->Release();
+        }
+        return best;
+    }
+
+    QString statusSummary() {
+        QMutexLocker lk(&m_mtx);
+        ensureInit();
+        QStringList langs;
+        if (m_ru) langs << "ru-RU";
+        if (m_en) langs << "en-US";
+        if (langs.isEmpty()) return "Словари Windows недоступны (используются встроенные правила)";
+        return "Словари Windows 11 активны: " + langs.join(", ");
+    }
+
+private:
+    WinSpellBridge() = default;
+    ~WinSpellBridge() {
+        if (m_ru) { m_ru->Release(); m_ru = nullptr; }
+        if (m_en) { m_en->Release(); m_en = nullptr; }
+        if (m_factory) { m_factory->Release(); m_factory = nullptr; }
+    }
+
+    static QString preserveWordCase(const QString& orig, const QString& repl) {
+        if (orig.isEmpty() || repl.isEmpty()) return repl;
+        bool allUpper = true;
+        int letters = 0;
+        for (QChar c : orig) {
+            if (c.isLetter()) {
+                ++letters;
+                if (!c.isUpper()) { allUpper = false; break; }
+            }
+        }
+        if (letters >= 2 && allUpper) return repl.toUpper();
+        if (orig[0].isUpper()) {
+            QString r = repl;
+            r[0] = r[0].toUpper();
+            return r;
+        }
+        return repl;
+    }
+
+    void ensureInit() {
+        if (m_inited) return;
+        m_inited = true;
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        static constexpr CLSID kClsidSpellCheckerFactory =
+            { 0x7ab36653, 0x1796, 0x484b, { 0xbd, 0xfa, 0xe7, 0x4f, 0x1d, 0xb7, 0xc1, 0xdc } };
+        static constexpr IID kIidISpellCheckerFactory =
+            { 0x8e018a9d, 0x2415, 0x4677, { 0xbf, 0x08, 0x79, 0x4e, 0xa6, 0x1f, 0x94, 0xbb } };
+        HRESULT hr = CoCreateInstance(kClsidSpellCheckerFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                      kIidISpellCheckerFactory, reinterpret_cast<void**>(&m_factory));
+        if (FAILED(hr) || !m_factory) return;
+
+        auto createLang = [&](const wchar_t* tag, ISpellChecker** out) {
+            BOOL sup = FALSE;
+            if (SUCCEEDED(m_factory->IsSupported(tag, &sup)) && sup) {
+                m_factory->CreateSpellChecker(tag, out);
+            }
+        };
+        createLang(L"ru-RU", &m_ru);
+        createLang(L"en-US", &m_en);
+    }
+
+    QMutex m_mtx;
+    bool m_inited = false;
+    ISpellCheckerFactory* m_factory = nullptr;
+    ISpellChecker* m_ru = nullptr;
+    ISpellChecker* m_en = nullptr;
+};
+
+int simpleEditDistance(const QString& a, const QString& b) {
+    const int n = a.size(), m = b.size();
+    if (std::abs(n - m) > 3) return 4;
+    QVector<int> prev(m + 1), cur(m + 1);
+    for (int j = 0; j <= m; ++j) prev[j] = j;
+    for (int i = 1; i <= n; ++i) {
+        cur[0] = i;
+        for (int j = 1; j <= m; ++j) {
+            int cost = (a[i - 1].toLower() == b[j - 1].toLower()) ? 0 : 1;
+            cur[j] = qMin(qMin(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
+        }
+        prev.swap(cur);
+    }
+    return prev[m];
+}
+
+void releaseModifiersIfPressed() {
+    QVector<INPUT> rel;
+    auto addUp = [&](WORD vk) {
+        if (GetAsyncKeyState(vk) & 0x8000) {
+            INPUT in{};
+            in.type = INPUT_KEYBOARD;
+            in.ki.wVk = vk;
+            in.ki.dwFlags = KEYEVENTF_KEYUP;
+            rel.push_back(in);
+        }
+    };
+    addUp(VK_LSHIFT);
+    addUp(VK_RSHIFT);
+    addUp(VK_SHIFT);
+    addUp(VK_LMENU);
+    addUp(VK_RMENU);
+    addUp(VK_MENU);
+    if (!rel.isEmpty()) {
+        SendInput(static_cast<UINT>(rel.size()), rel.data(), sizeof(INPUT));
+        Sleep(10);
+    }
+}
+
 void sendCtrlKey(WORD vk) {
+    releaseModifiersIfPressed();
     INPUT inputs[4]{};
     inputs[0].type = INPUT_KEYBOARD;
     inputs[0].ki.wVk = VK_CONTROL;
@@ -590,11 +782,13 @@ StereoSwitcherSettings StereoSwitcherEngine::loadSettings() {
     s.autoSwitchOnSpace = st.value("AutoSwitchOnSpace", true).toBool();
     s.fixDoubleCaps = st.value("FixDoubleCaps", true).toBool();
     s.autoCorrectTypos = st.value("AutoCorrectTypos", true).toBool();
+    s.autoFixSpellingOnSpace = st.value("AutoFixSpellingOnSpace", true).toBool();
     s.learnExceptionsOnBackspace = st.value("LearnExceptionsOnBackspace", true).toBool();
     s.playSound = st.value("PlaySound", true).toBool();
 
     s.aiAssistEnabled = st.value("AiAssistEnabled", true).toBool();
     s.aiHotkeyEnabled = st.value("AiHotkeyEnabled", true).toBool();
+    s.spellHotkey = st.value("SpellHotkey", "Alt+Shift+F").toString();
     s.syncStereoTalkReplaces = st.value("SyncStereoTalkReplaces", true).toBool();
     s.translatorBridgeEnabled = st.value("TranslatorBridgeEnabled", true).toBool();
 
@@ -639,11 +833,13 @@ void StereoSwitcherEngine::saveSettings(const StereoSwitcherSettings& s) {
     st.setValue("AutoSwitchOnSpace", s.autoSwitchOnSpace);
     st.setValue("FixDoubleCaps", s.fixDoubleCaps);
     st.setValue("AutoCorrectTypos", s.autoCorrectTypos);
+    st.setValue("AutoFixSpellingOnSpace", s.autoFixSpellingOnSpace);
     st.setValue("LearnExceptionsOnBackspace", s.learnExceptionsOnBackspace);
     st.setValue("PlaySound", s.playSound);
 
     st.setValue("AiAssistEnabled", s.aiAssistEnabled);
     st.setValue("AiHotkeyEnabled", s.aiHotkeyEnabled);
+    st.setValue("SpellHotkey", s.spellHotkey);
     st.setValue("SyncStereoTalkReplaces", s.syncStereoTalkReplaces);
     st.setValue("TranslatorBridgeEnabled", s.translatorBridgeEnabled);
 
@@ -702,14 +898,94 @@ QString StereoSwitcherEngine::convertLayoutSmart(const QString& text) {
     return convertEnToRu(text);
 }
 
+bool StereoSwitcherEngine::isDictionaryWord(const QString& word, const QString& langTag) {
+    return WinSpellBridge::instance().checkWordValid(word, langTag);
+}
+
+QString StereoSwitcherEngine::suggestSpellingWord(const QString& word, const QString& langTag) {
+    QString lang = langTag;
+    if (lang.isEmpty()) {
+        int ru = 0, en = 0;
+        for (QChar c : word) {
+            if (isRussianLetter(c)) ++ru;
+            else if (isLatinLetter(c)) ++en;
+        }
+        lang = (ru >= en) ? QStringLiteral("ru-RU") : QStringLiteral("en-US");
+    }
+    return WinSpellBridge::instance().suggestBest(word, lang);
+}
+
+QString StereoSwitcherEngine::correctTextWithWindowsSpellChecker(const QString& text, int* fixedCountOut) {
+    if (fixedCountOut) *fixedCountOut = 0;
+    if (text.isEmpty()) return text;
+
+    // Токенизируем текст с полным сохранением пробелов, переносов и знаков препинания
+    QRegularExpression rx(QStringLiteral("[A-Za-zА-Яа-яЁё\\[\\];',.]+"));
+    QString out;
+    out.reserve(text.size() + 16);
+    int lastPos = 0;
+    int fixedCount = 0;
+
+    auto it = rx.globalMatch(text);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        out.append(text.mid(lastPos, m.capturedStart() - lastPos));
+        lastPos = m.capturedEnd();
+
+        QString tok = m.captured(0);
+        // Отделяем конечные знаки препинания (. , ; ' ]) если они не часть русского слова в EN раскладке
+        QString trailing;
+        while (!tok.isEmpty() && (tok.endsWith('.') || tok.endsWith(',') || tok.endsWith(';')) &&
+               !looksLikeWrongEnToRu(tok, false)) {
+            trailing.prepend(tok.back());
+            tok.chop(1);
+        }
+
+        if (tok.size() >= 2) {
+            QString fixed = tok;
+            if (looksLikeWrongEnToRu(tok, false)) {
+                fixed = convertEnToRu(tok);
+            } else if (looksLikeWrongRuToEn(tok, false)) {
+                fixed = convertRuToEn(tok);
+            }
+            fixed = fixDoubleCapitalWord(fixed);
+
+            // Проверяем орфографию слова в словаре Windows 11
+            int ru = 0, en = 0;
+            for (QChar c : fixed) {
+                if (isRussianLetter(c)) ++ru;
+                else if (isLatinLetter(c)) ++en;
+            }
+            if ((ru >= 3 && en == 0) || (en >= 3 && ru == 0)) {
+                const QString lang = (ru > 0) ? QStringLiteral("ru-RU") : QStringLiteral("en-US");
+                bool hadErr = false;
+                const QString sug = WinSpellBridge::instance().suggestBest(fixed, lang, &hadErr);
+                if (hadErr && !sug.isEmpty() && sug != fixed) {
+                    fixed = sug;
+                }
+            }
+            if (fixed != tok) ++fixedCount;
+            out.append(fixed);
+        } else {
+            out.append(tok);
+        }
+        out.append(trailing);
+    }
+    out.append(text.mid(lastPos));
+    if (fixedCountOut) *fixedCountOut = fixedCount;
+    return out;
+}
+
+QString StereoSwitcherEngine::spellCheckerStatusText() {
+    return WinSpellBridge::instance().statusSummary();
+}
+
 bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word, bool livePrefix) {
     const QString w = word.trimmed();
     const int minLen = livePrefix ? 3 : 2;
     if (w.size() < minLen || w.size() > 36) return false;
     const QString lower = w.toLower();
     if (protectedEnglishWords().contains(lower)) return false;
-    if (!livePrefix && commonWrongEnToRuWords().contains(lower)) return true;
-    if (livePrefix && w.size() >= 4 && commonWrongEnToRuWords().contains(lower)) return true;
 
     // Не трогаем URL, email, пути, числа и смешанные слова с цифрами
     if (w.contains("://") || w.contains('@') || w.contains('/') || w.contains('\\')) return false;
@@ -729,6 +1005,22 @@ bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word, bool livePr
     if (latin == 0 && ruPunctInside == 0) return false;
 
     const QString candRu = convertEnToRu(w);
+
+    // 1. Словарь Windows 11 (самый точный критерий при завершённом слове!)
+    if (!livePrefix && ruPunctInside == 0 && WinSpellBridge::instance().isSupported("en-US")) {
+        if (WinSpellBridge::instance().checkWordValid(w, "en-US")) {
+            return false; // Настоящее английское слово — НЕ трогаем!
+        }
+    }
+    if (!livePrefix && WinSpellBridge::instance().isSupported("ru-RU")) {
+        if (WinSpellBridge::instance().checkWordValid(candRu, "ru-RU")) {
+            return true; // Не английское, но 100% настоящее русское слово!
+        }
+    }
+
+    if (!livePrefix && commonWrongEnToRuWords().contains(lower)) return true;
+    if (livePrefix && w.size() >= 4 && commonWrongEnToRuWords().contains(lower)) return true;
+
     int ruVowels = 0, enVowels = 0;
     for (QChar ch : candRu) if (isRussianVowel(ch)) ++ruVowels;
     for (QChar ch : w) if (isEnglishVowel(ch)) ++enVowels;
@@ -740,14 +1032,10 @@ bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word, bool livePr
 
     if (w.size() < 3) return false;
 
-    // Нет английских гласных (a,e,i,o,u,y), но после конвертации в RU гласные есть
-    // В livePrefix требуем >= 4 букв (чтобы не ломать короткие EN-префиксы типа "str", "chr", "sch"),
-    // либо точное совпадение с невозможной триграммой ниже
     if (enVowels == 0 && ruVowels > 0 && latin >= (livePrefix ? 4 : 3)) {
         return true;
     }
 
-    // Невозможные в английском 3-буквенные сочетания, но частые в русском на QWERTY
     static const QStringList impossibleEnTrigrams = {
         "ghb","ghj","ghf","ght","rfr","ltk","gjb","cgf","xnj","rnj","ulf","rju","njk","ctq",
         "dtx","enh","yfx","gjv","[jh","gkj","rjz","vj;","ytk","yfl","ye;","[jx","lfd","cvj",
@@ -766,8 +1054,6 @@ bool StereoSwitcherEngine::looksLikeWrongRuToEn(const QString& word, bool livePr
     const QString w = word.trimmed();
     if (w.size() < 3 || w.size() > 36) return false;
     const QString lower = w.toLower();
-    if (!livePrefix && commonWrongRuToEnWords().contains(lower)) return true;
-    if (livePrefix && w.size() >= 4 && commonWrongRuToEnWords().contains(lower)) return true;
 
     int ru = 0, other = 0;
     for (QChar ch : w) {
@@ -777,6 +1063,22 @@ bool StereoSwitcherEngine::looksLikeWrongRuToEn(const QString& word, bool livePr
     if (other > 0 || ru < 3) return false;
 
     const QString candEn = convertRuToEn(w);
+
+    // 1. Словарь Windows 11 (самый точный критерий!)
+    if (!livePrefix && WinSpellBridge::instance().isSupported("ru-RU")) {
+        if (WinSpellBridge::instance().checkWordValid(w, "ru-RU")) {
+            return false; // Настоящее русское слово — НЕ трогаем!
+        }
+    }
+    if (!livePrefix && WinSpellBridge::instance().isSupported("en-US")) {
+        if (WinSpellBridge::instance().checkWordValid(candEn, "en-US")) {
+            return true; // Не русское, но 100% настоящее английское слово!
+        }
+    }
+
+    if (!livePrefix && commonWrongRuToEnWords().contains(lower)) return true;
+    if (livePrefix && w.size() >= 4 && commonWrongRuToEnWords().contains(lower)) return true;
+
     int ruVowels = 0, enVowels = 0;
     for (QChar ch : w) if (isRussianVowel(ch)) ++ruVowels;
     for (QChar ch : candEn) if (isEnglishVowel(ch)) ++enVowels;
@@ -784,10 +1086,8 @@ bool StereoSwitcherEngine::looksLikeWrongRuToEn(const QString& word, bool livePr
     if (!livePrefix && protectedEnglishWords().contains(candEn.toLower())) return true;
     if (livePrefix && w.size() >= 4 && protectedEnglishWords().contains(candEn.toLower())) return true;
 
-    // Если в "русском" слове нет русских гласных, но в EN-кандидате есть гласные
     if (ruVowels == 0 && enVowels > 0 && ru >= (livePrefix ? 4 : 3)) return true;
 
-    // Невозможные в русском сочетания (на лету с 3–4 символов)
     static const QStringList impossibleRuTrigrams = {
         "рудд","цщк","пщщ","нщг","срк","цшт","знер","пше","вшы","ыеу","ашк","увп","сщв",
         "ашд","увш","мшу","сщз","зфы","ыфм","щзу","ыеф","ыещ","здф","еуы","фвь","гыу","оее"
@@ -796,7 +1096,6 @@ bool StereoSwitcherEngine::looksLikeWrongRuToEn(const QString& word, bool livePr
         if (lower.contains(tri) && enVowels > 0) return true;
     }
 
-    // Невозможные начала русских слов
     if (lower.startsWith(QStringLiteral("ъ")) || lower.startsWith(QStringLiteral("ь")) ||
         lower.startsWith(QStringLiteral("ы")) || lower.contains(QStringLiteral("щщ")) ||
         lower.contains(QStringLiteral("цщ")) || lower.contains(QStringLiteral("знер"))) {
@@ -926,6 +1225,15 @@ StereoSwitcherEngine::StereoSwitcherEngine(QObject* parent) : QObject(parent) {
     m_lastMousePos = QCursor::pos();
     m_lastConvertClock.start();
     m_lastTypingClock.start();
+    m_lastTypedClock.start();
+    updateParsedSpellHotkey();
+
+    m_singleShiftTimer = new QTimer(this);
+    m_singleShiftTimer->setSingleShot(true);
+    m_singleShiftTimer->setInterval(280);
+    connect(m_singleShiftTimer, &QTimer::timeout, this, [this]() {
+        if (m_settings.singleShiftSwitch) switchForegroundLayout();
+    });
 
     m_pollTimer = new QTimer(this);
     m_pollTimer->setInterval(85);
@@ -933,6 +1241,41 @@ StereoSwitcherEngine::StereoSwitcherEngine(QObject* parent) : QObject(parent) {
     m_pollTimer->start();
 
     installOrRemoveHook();
+}
+
+void StereoSwitcherEngine::updateParsedSpellHotkey() {
+    QString seq = m_settings.spellHotkey.trimmed();
+    if (seq.isEmpty()) seq = "Alt+Shift+F";
+    const QStringList parts = seq.split('+', Qt::SkipEmptyParts);
+    bool ctrl = false, alt = false, shift = false;
+    quint32 vk = 0;
+    for (const QString& raw : parts) {
+        const QString p = raw.trimmed().toUpper();
+        if (p == "CTRL" || p == "CONTROL") ctrl = true;
+        else if (p == "ALT") alt = true;
+        else if (p == "SHIFT") shift = true;
+        else if (p.startsWith('F') && p.size() >= 2 && p.mid(1).toInt() >= 1 && p.mid(1).toInt() <= 12) {
+            vk = VK_F1 + static_cast<quint32>(p.mid(1).toInt() - 1);
+        } else if (p == "PAUSE" || p == "BREAK") {
+            vk = VK_PAUSE;
+        } else if (p == "SPACE") {
+            vk = VK_SPACE;
+        } else if (p == "INSERT" || p == "INS") {
+            vk = VK_INSERT;
+        } else if (p.size() == 1) {
+            QChar c = p[0];
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                vk = static_cast<quint32>(c.unicode());
+            }
+        }
+    }
+    if (vk == 0) {
+        vk = 'F'; alt = true; shift = true; ctrl = false;
+    }
+    m_spellHotkeyCtrl.store(ctrl);
+    m_spellHotkeyAlt.store(alt);
+    m_spellHotkeyShift.store(shift);
+    m_spellHotkeyVk.store(vk);
 }
 
 StereoSwitcherEngine::~StereoSwitcherEngine() {
@@ -1000,6 +1343,7 @@ void StereoSwitcherEngine::updateSettings(const StereoSwitcherSettings& s) {
     const bool enChanged = (m_settings.enabled != s.enabled);
     m_settings = s;
     saveSettings(m_settings);
+    updateParsedSpellHotkey();
     if (m_badge) m_badge->applySettings(m_settings);
     m_cachedExcludeHwnd = nullptr;
     installOrRemoveHook();
@@ -1203,59 +1547,8 @@ void StereoSwitcherEngine::onHookCharacter(wchar_t ch, quint32 /*vk*/) {
         m_currentWord.clear();
     }
     m_currentWord.append(QChar(ch));
-
-    // Мгновенное автопереключение НА ЛЕТУ прямо во время печати (с 4 символов или при [] ; ' внутри слова)
-    const bool hasRuPunctTrigger = isRuPunctInEn(QChar(ch)) && m_currentWord.size() >= 3;
-    if (m_settings.enabled && (m_currentWord.size() >= 4 || hasRuPunctTrigger) && !isCurrentWindowExcluded()) {
-        const QString word = m_currentWord;
-        const QString lowWord = word.toLower();
-        bool isExcludedWord = false;
-        for (const QString& ex : m_settings.userExceptions) {
-            if (ex.trimmed().toLower() == lowWord) { isExcludedWord = true; break; }
-        }
-        if (!isExcludedWord) {
-            if (looksLikeWrongEnToRu(word, true)) {
-                QString ru = convertEnToRu(word);
-                if (m_settings.fixDoubleCaps) ru = fixDoubleCapitalWord(ru);
-                m_currentWord = ru;
-                replaceTypedWordInPlace(word.size(), ru, QStringLiteral("RU"));
-                ++m_switchesCount;
-                m_lastConvertedOriginal = word;
-                m_lastConvertedResult = ru;
-                m_lastConvertedDelim.clear();
-                m_lastConvertClock.restart();
-                m_lastActionSummary = QString("На лету EN→RU: %1 → %2").arg(word, ru);
-                emit actionLogged(m_lastActionSummary);
-                playSwitchCue(false);
-                if (m_settings.showLayoutBadge && m_badge) {
-                    QPoint anchor;
-                    queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
-                    m_badge->showLayout("RU", anchor, true, "RU", QColor("#24D37F"));
-                }
-                return;
-            }
-            if (looksLikeWrongRuToEn(word, true)) {
-                QString en = convertRuToEn(word);
-                if (m_settings.fixDoubleCaps) en = fixDoubleCapitalWord(en);
-                m_currentWord = en;
-                replaceTypedWordInPlace(word.size(), en, QStringLiteral("EN"));
-                ++m_switchesCount;
-                m_lastConvertedOriginal = word;
-                m_lastConvertedResult = en;
-                m_lastConvertedDelim.clear();
-                m_lastConvertClock.restart();
-                m_lastActionSummary = QString("На лету RU→EN: %1 → %2").arg(word, en);
-                emit actionLogged(m_lastActionSummary);
-                playSwitchCue(false);
-                if (m_settings.showLayoutBadge && m_badge) {
-                    QPoint anchor;
-                    queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
-                    m_badge->showLayout("EN", anchor, true, "EN", QColor("#24D37F"));
-                }
-                return;
-            }
-        }
-    }
+    m_lastTypedWord.clear();
+    m_lastTypedDelim.clear();
 
     if (m_settings.showLayoutBadge && m_badge && m_settings.badgeVisibilityMode != 0) {
         QPoint anchor;
@@ -1286,6 +1579,8 @@ void StereoSwitcherEngine::onHookBackspace() {
 
 void StereoSwitcherEngine::onHookResetWord() {
     m_currentWord.clear();
+    m_lastTypedWord.clear();
+    m_lastTypedDelim.clear();
 }
 
 void StereoSwitcherEngine::onHookDelimiter(wchar_t delimCh, quint32 /*vk*/) {
@@ -1294,6 +1589,9 @@ void StereoSwitcherEngine::onHookDelimiter(wchar_t delimCh, quint32 /*vk*/) {
     if (word.isEmpty() || isCurrentFocusPasswordField() || isCurrentWindowExcluded()) return;
 
     const QString delim = (delimCh != 0) ? QString(QChar(delimCh)) : QString();
+    m_lastTypedWord = word;
+    m_lastTypedDelim = delim;
+    m_lastTypedClock.restart();
     const QString lowWord = word.toLower();
 
     // Проверка пользовательских исключений
@@ -1373,20 +1671,64 @@ void StereoSwitcherEngine::onHookDelimiter(wchar_t delimCh, quint32 /*vk*/) {
         const QString fixed = fixDoubleCapitalWord(word);
         if (fixed != word) {
             const int eraseN = word.size() + (delim.isEmpty() ? 0 : 1);
+            m_lastTypedWord = fixed;
             replaceTypedWordInPlace(eraseN, fixed + delim);
             ++m_switchesCount;
             m_lastActionSummary = QString("Регистр: %1 → %2").arg(word, fixed);
             emit actionLogged(m_lastActionSummary);
+            return;
+        }
+    }
+
+    // 4. Автоисправление опечаток по системному словарю Windows 11 (ISpellChecker)
+    if (m_settings.autoFixSpellingOnSpace && word.size() >= 4) {
+        int ru = 0, en = 0, other = 0;
+        for (QChar c : word) {
+            if (isRussianLetter(c)) ++ru;
+            else if (isLatinLetter(c)) ++en;
+            else ++other;
+        }
+        // Не трогаем слова с цифрами/символами и имена собственные с заглавной (чтобы не портить фамилии/бренды)
+        if (other == 0 && !word[0].isUpper() && ((ru >= 4 && en == 0) || (en >= 4 && ru == 0))) {
+            const QString lang = (ru > 0) ? QStringLiteral("ru-RU") : QStringLiteral("en-US");
+            bool hadErr = false;
+            const QString sug = WinSpellBridge::instance().suggestBest(word, lang, &hadErr);
+            if (hadErr && !sug.isEmpty() && sug != word && !sug.contains(' ') &&
+                simpleEditDistance(word, sug) <= 2) {
+                const int eraseN = word.size() + (delim.isEmpty() ? 0 : 1);
+                m_lastTypedWord = sug;
+                m_lastConvertedOriginal = word;
+                m_lastConvertedResult = sug;
+                m_lastConvertedDelim = delim;
+                m_lastConvertClock.restart();
+                replaceTypedWordInPlace(eraseN, sug + delim);
+                ++m_switchesCount;
+                m_lastActionSummary = QString("Орфография (Win11): %1 → %2").arg(word, sug);
+                emit actionLogged(m_lastActionSummary);
+                if (m_settings.showLayoutBadge && m_badge) {
+                    QPoint anchor;
+                    queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
+                    m_badge->showLayout(currentForegroundLayoutCode(), anchor, true, "✓", QColor("#24D37F"));
+                }
+            }
         }
     }
 }
 
 void StereoSwitcherEngine::onHookSingleShift() {
     if (!m_settings.singleShiftSwitch) return;
-    switchForegroundLayout();
+    if (m_settings.doubleShiftConvert && m_singleShiftTimer) {
+        // Ждём 280 мс на случай если это Double Shift — чтобы не сбивать Double Shift!
+        m_singleShiftTimer->start();
+    } else {
+        switchForegroundLayout();
+    }
 }
 
 void StereoSwitcherEngine::onHookDoubleShift() {
+    if (m_singleShiftTimer && m_singleShiftTimer->isActive()) {
+        m_singleShiftTimer->stop();
+    }
     if (!m_settings.doubleShiftConvert) return;
     convertLastWordOrSelection();
 }
@@ -1408,7 +1750,7 @@ void StereoSwitcherEngine::onHookBothShifts() {
 }
 
 void StereoSwitcherEngine::onHookAiFixHotkey() {
-    if (!m_settings.aiAssistEnabled || !m_settings.aiHotkeyEnabled) return;
+    if (!m_settings.aiHotkeyEnabled) return;
     aiFixSelectedTextAsync();
 }
 
@@ -1432,6 +1774,7 @@ void StereoSwitcherEngine::convertLastWordOrSelection() {
         const QString conv = convertLayoutSmart(orig);
         const QString targetLang = (convertEnToRu(orig) == conv) ? QStringLiteral("RU") : QStringLiteral("EN");
         m_currentWord = conv;
+        m_lastTypedWord = conv;
         replaceTypedWordInPlace(orig.size(), conv, targetLang);
         ++m_switchesCount;
         m_lastActionSummary = QString("Double Shift: %1 → %2").arg(orig, conv);
@@ -1444,7 +1787,86 @@ void StereoSwitcherEngine::convertLastWordOrSelection() {
         }
         return;
     }
-    convertSelectedTextInPlace();
+
+    // Если m_currentWord пуст: сначала проверяем выделение; если выделения нет — конвертируем последнее слово до пробела!
+    const QString fallbackWord = m_lastTypedWord;
+    const QString fallbackDelim = m_lastTypedDelim;
+    const bool hasFreshLast = !fallbackWord.isEmpty() && m_lastTypedClock.elapsed() < 15000;
+
+    QPointer<StereoSwitcherEngine> selfPtr = this;
+    m_injecting.store(true);
+    SelectionTranslator::suppressClipboardNotificationsForMs(450);
+
+    std::thread([selfPtr, fallbackWord, fallbackDelim, hasFreshLast]() {
+        QString oldClip;
+        const bool hadOld = readClipUnicode(oldClip);
+        const DWORD seqBefore = GetClipboardSequenceNumber();
+        sendCtrlKey('C');
+        QString selected;
+        bool changed = false;
+        for (int i = 0; i < 10; ++i) {
+            Sleep(14);
+            if (GetClipboardSequenceNumber() != seqBefore) { changed = true; break; }
+        }
+        if (changed) readClipUnicode(selected);
+
+        if (!selected.isEmpty()) {
+            const QString conv = StereoSwitcherEngine::convertLayoutSmart(selected);
+            SelectionTranslator::suppressClipboardNotificationsForMs(450);
+            writeClipUnicode(conv);
+            Sleep(20);
+            sendCtrlKey('V');
+            Sleep(65);
+            if (hadOld) {
+                SelectionTranslator::suppressClipboardNotificationsForMs(300);
+                writeClipUnicode(oldClip);
+            }
+            const QString targetLang = (StereoSwitcherEngine::convertEnToRu(selected) == conv)
+                ? QStringLiteral("RU") : QStringLiteral("EN");
+            QMetaObject::invokeMethod(qApp, [selfPtr, conv, targetLang]() {
+                if (!selfPtr) return;
+                selfPtr->m_injecting.store(false);
+                requestLayoutSwitch(GetForegroundWindow(), targetLang);
+                ++selfPtr->m_switchesCount;
+                selfPtr->m_lastActionSummary = QString("Double Shift (выделение) ⇄ %1").arg(targetLang);
+                emit selfPtr->actionLogged(selfPtr->m_lastActionSummary);
+                selfPtr->playSwitchCue(false);
+                if (selfPtr->m_settings.showLayoutBadge && selfPtr->m_badge) {
+                    QPoint anchor;
+                    queryCaretOrCursorAnchor(selfPtr->m_settings.badgePositionMode, anchor);
+                    selfPtr->m_badge->showLayout(targetLang, anchor, true, "⇄", QColor("#38BDF8"));
+                }
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        if (hadOld) {
+            SelectionTranslator::suppressClipboardNotificationsForMs(250);
+            writeClipUnicode(oldClip);
+        }
+
+        // Выделения нет -> конвертируем последнее набранное слово (до пробела)
+        QMetaObject::invokeMethod(qApp, [selfPtr, fallbackWord, fallbackDelim, hasFreshLast]() {
+            if (!selfPtr) return;
+            selfPtr->m_injecting.store(false);
+            if (!hasFreshLast) return;
+            const QString conv = StereoSwitcherEngine::convertLayoutSmart(fallbackWord);
+            const QString targetLang = (StereoSwitcherEngine::convertEnToRu(fallbackWord) == conv)
+                ? QStringLiteral("RU") : QStringLiteral("EN");
+            selfPtr->m_lastTypedWord = conv;
+            selfPtr->m_lastTypedClock.restart();
+            selfPtr->replaceTypedWordInPlace(fallbackWord.size() + fallbackDelim.size(), conv + fallbackDelim, targetLang);
+            ++selfPtr->m_switchesCount;
+            selfPtr->m_lastActionSummary = QString("Double Shift: %1 → %2").arg(fallbackWord, conv);
+            emit selfPtr->actionLogged(selfPtr->m_lastActionSummary);
+            selfPtr->playSwitchCue(false);
+            if (selfPtr->m_settings.showLayoutBadge && selfPtr->m_badge) {
+                QPoint anchor;
+                queryCaretOrCursorAnchor(selfPtr->m_settings.badgePositionMode, anchor);
+                selfPtr->m_badge->showLayout(targetLang, anchor, true, "⇄", QColor("#38BDF8"));
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void StereoSwitcherEngine::convertSelectedTextInPlace() {
@@ -1539,44 +1961,48 @@ void StereoSwitcherEngine::aiFixSelectedTextAsync(const QString& preCapturedText
             return;
         }
 
-        // Сначала проверяем, не набран ли весь текст в неверной раскладке
-        QString prepped = srcText;
-        if (StereoSwitcherEngine::looksLikeWrongEnToRu(srcText)) {
-            prepped = StereoSwitcherEngine::convertEnToRu(srcText);
-        } else if (StereoSwitcherEngine::looksLikeWrongRuToEn(srcText)) {
-            prepped = StereoSwitcherEngine::convertRuToEn(srcText);
-        }
+        // 1. Сначала мгновенная проверка официальным словарём Windows 11 (ISpellChecker: ru-RU / en-US)
+        int winFixedCount = 0;
+        QString winFixed = StereoSwitcherEngine::correctTextWithWindowsSpellChecker(srcText, &winFixedCount);
+        QString fixed = winFixed;
+        QString provider = "Словарь Windows 11";
 
-        const QString sysPrompt =
-            "Ты умный корректор текста Stereo Switcher (StereoTalk). "
-            "Исправь ошибочную раскладку (если текст набран в неверной раскладке RU/EN), "
-            "орфографию, опечатки и пунктуацию, сохранив смысл и язык автора. "
-            "Верни ТОЛЬКО исправленный текст без пояснений, без кавычек и без вводных фраз.";
-
-        bool usedLlm = false;
-        QString provider;
-        QString fixed = AiAssistant::ask(sysPrompt, prepped, &usedLlm, &provider).trimmed();
-
-        // Если ИИ недоступен — применяем локальную очистку StereoTalk + конвертацию раскладки
-        if (fixed.isEmpty() || !usedLlm) {
-            fixed = prepped;
-            if (selfPtr && selfPtr->m_talkEngine) {
-                fixed = selfPtr->m_talkEngine->applyCleanupAndRules(fixed);
+        // 2. Если включён ИИ-корректор StereoTalk и текст длиннее 1 слова — улучшаем пунктуацию/стиль через ИИ
+        const bool wantAi = (selfPtr && selfPtr->m_settings.aiAssistEnabled && srcText.contains(' '));
+        if (wantAi) {
+            const QString sysPrompt =
+                "Ты корректор орфографии и пунктуации Stereo Switcher (StereoTalk). "
+                "Исправь орфографические, грамматические ошибки, опечатки и пунктуацию, сохранив точный смысл и язык автора. "
+                "Верни ТОЛЬКО исправленный текст без пояснений, без кавычек и без комментариев.";
+            bool usedLlm = false;
+            QString aiProv;
+            QString aiRes = AiAssistant::ask(sysPrompt, winFixed, &usedLlm, &aiProv).trimmed();
+            // Защита от галлюцинаций/отказов: принимаем ответ ИИ только если он адекватной длины
+            if (usedLlm && !aiRes.isEmpty() && aiRes.size() <= winFixed.size() * 2 + 40 &&
+                !aiRes.startsWith("Извините") && !aiRes.startsWith("Sorry")) {
+                fixed = aiRes;
+                provider = aiProv.isEmpty() ? "StereoTalk ИИ" : ("Win11 + " + aiProv);
             }
-            if (provider.isEmpty()) provider = "Локальный корректор";
         }
+
+        if (fixed.isEmpty()) fixed = srcText;
 
         bool replaced = false;
         if (!fixed.isEmpty() && preCapturedText.isEmpty()) {
             if (selfPtr) selfPtr->m_injecting.store(true);
+            SelectionTranslator::suppressClipboardNotificationsForMs(450);
             writeClipUnicode(fixed);
             Sleep(25);
             sendCtrlKey('V');
             Sleep(70);
-            if (hadOld) writeClipUnicode(oldClip);
+            if (hadOld) {
+                SelectionTranslator::suppressClipboardNotificationsForMs(300);
+                writeClipUnicode(oldClip);
+            }
             if (selfPtr) selfPtr->m_injecting.store(false);
             replaced = true;
         } else if (hadOld && preCapturedText.isEmpty()) {
+            SelectionTranslator::suppressClipboardNotificationsForMs(250);
             writeClipUnicode(oldClip);
         }
 
@@ -1668,8 +2094,12 @@ intptr_t __stdcall StereoSwitcherEngine::lowLevelKeyboardProc(int nCode, uintptr
                 const bool alt  = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
                 const bool win  = ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0) || ((GetAsyncKeyState(VK_RWIN) & 0x8000) != 0);
 
-                // Alt+Shift+F -> ИИ-корректор StereoTalk
-                if (alt && (s_lShiftDown || s_rShiftDown) && !ctrl && vk == 'F') {
+                // Настраиваемая горячая клавиша проверки орфографии (по умолчанию Alt+Shift+F)
+                const bool shiftNow = s_lShiftDown || s_rShiftDown || ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
+                if (vk == s_instance->m_spellHotkeyVk.load() &&
+                    ctrl == s_instance->m_spellHotkeyCtrl.load() &&
+                    alt == s_instance->m_spellHotkeyAlt.load() &&
+                    shiftNow == s_instance->m_spellHotkeyShift.load()) {
                     QMetaObject::invokeMethod(s_instance, &StereoSwitcherEngine::onHookAiFixHotkey, Qt::QueuedConnection);
                     return CallNextHookEx(nullptr, nCode, wParam, lParam);
                 }

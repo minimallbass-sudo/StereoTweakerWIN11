@@ -192,12 +192,13 @@ void StereoSwitcherWidget::setupUi() {
     m_chkSingleShift = new QCheckBox("Single Shift — одиночный Shift меняет раскладку", cardSwitch);
     m_chkBothShifts = new QCheckBox("Shift + Shift (левый + правый) — вкл./выкл. автопереключение", cardSwitch);
     m_chkDoubleCaps = new QCheckBox("Исправлять двойные заглавные буквы (ПРивет → Привет)", cardSwitch);
-    m_chkAutoTypos = new QCheckBox("Автозамена опечаток и пользовательских сниппетов", cardSwitch);
+    m_chkAutoTypos = new QCheckBox("Автозамена пользовательских сниппетов", cardSwitch);
+    m_chkAutoSpellWin = new QCheckBox("Автоисправление опечаток по словарю Windows 11 (ISpellChecker)", cardSwitch);
     m_chkLearnBksp = new QCheckBox("Обучение: отмена Backspace запоминает слово в исключения", cardSwitch);
-    m_chkPlaySound = new QCheckBox("Короткий звуковой сигнал при переключении / ИИ-правке", cardSwitch);
+    m_chkPlaySound = new QCheckBox("Короткий звуковой сигнал при переключении / правке", cardSwitch);
 
     for (auto* c : {m_chkAutoSpace, m_chkDoubleShift, m_chkSingleShift, m_chkBothShifts,
-                    m_chkDoubleCaps, m_chkAutoTypos, m_chkLearnBksp, m_chkPlaySound}) {
+                    m_chkDoubleCaps, m_chkAutoTypos, m_chkAutoSpellWin, m_chkLearnBksp, m_chkPlaySound}) {
         c->setStyleSheet(chkStyle);
         csLay->addWidget(c);
     }
@@ -214,14 +215,48 @@ void StereoSwitcherWidget::setupUi() {
     cbTitle->setStyleSheet("color: #24D37F; font-size: 13px; font-weight: 700; border: none; background: transparent;");
     cbLay->addWidget(cbTitle);
 
-    m_chkAiAssist = new QCheckBox("Включить ИИ-корректор StereoTalk (орфография, пунктуация, раскладка)", cardBridge);
-    m_chkAiHotkey = new QCheckBox("Горячая клавиша Alt + Shift + F — исправить выделенный текст через ИИ", cardBridge);
+    m_chkAiAssist = new QCheckBox("Подключать StereoTalk ИИ для пунктуации и длинных фраз", cardBridge);
+    m_chkAiHotkey = new QCheckBox("Включить глобальную горячую клавишу проверки орфографии", cardBridge);
     m_chkSyncTalk = new QCheckBox("Синхронизировать словарь автозамен со StereoTalk", cardBridge);
     m_chkTranslatorBridge = new QCheckBox("Показывать кнопки «⇄ Раскладка» и «✨ ИИ» в мини-панели переводчика", cardBridge);
     for (auto* c : {m_chkAiAssist, m_chkAiHotkey, m_chkSyncTalk, m_chkTranslatorBridge}) {
         c->setStyleSheet(chkStyle);
         cbLay->addWidget(c);
     }
+
+    // Настройка горячей клавиши проверки орфографии
+    auto* hkRow = new QHBoxLayout();
+    auto* hkLbl = new QLabel("Клавиша орфографии:", cardBridge);
+    hkLbl->setStyleSheet("color: #CFE9FF; font-size: 12px; font-weight: 600; border: none; background: transparent;");
+    m_spellHotkeyEdit = new QKeySequenceEdit(cardBridge);
+    m_spellHotkeyEdit->setMaximumSequenceLength(1);
+    m_spellHotkeyEdit->setFixedWidth(135);
+    m_spellHotkeyEdit->setStyleSheet(
+        "QKeySequenceEdit { background: rgba(10,16,28,0.85); color: #60CDFF; "
+        "border: 1px solid rgba(96,205,255,0.40); border-radius: 6px; padding: 4px 8px; font-size: 12px; font-weight: 700; }"
+    );
+    auto makePresetHk = [&](const QString& seq) {
+        auto* b = new QPushButton(seq, cardBridge);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setStyleSheet("QPushButton{background:rgba(255,255,255,0.06);color:#CFE9FF;border:1px solid rgba(255,255,255,0.14);border-radius:5px;padding:3px 7px;font-size:10.5px;}QPushButton:hover{background:rgba(96,205,255,0.22);color:#fff;}");
+        connect(b, &QPushButton::clicked, this, [this, seq]() {
+            m_spellHotkeyEdit->setKeySequence(QKeySequence(seq));
+            if (!m_syncing) saveUiToEngine();
+        });
+        return b;
+    };
+    hkRow->addWidget(hkLbl);
+    hkRow->addWidget(m_spellHotkeyEdit);
+    hkRow->addWidget(makePresetHk("Alt+Shift+F"));
+    hkRow->addWidget(makePresetHk("F7"));
+    hkRow->addWidget(makePresetHk("Ctrl+Shift+S"));
+    hkRow->addStretch();
+    cbLay->addLayout(hkRow);
+
+    m_spellDictStatusLbl = new QLabel("📚 " + StereoSwitcherEngine::spellCheckerStatusText(), cardBridge);
+    m_spellDictStatusLbl->setWordWrap(true);
+    m_spellDictStatusLbl->setStyleSheet("color: #6CCB5F; font-size: 11px; font-weight: 600; border: none; background: transparent;");
+    cbLay->addWidget(m_spellDictStatusLbl);
 
     auto* trNote = new QLabel(
         "Мини-панель (Перевести • Копировать • Вырезать • ⇄ • ✨) появляется только при выделении текста "
@@ -482,11 +517,14 @@ void StereoSwitcherWidget::setupUi() {
         connect(c, &QCheckBox::toggled, this, [this]() { if (!m_syncing) saveUiToEngine(); });
     };
     for (auto* c : {m_chkAutoSpace, m_chkDoubleShift, m_chkSingleShift, m_chkBothShifts,
-                    m_chkDoubleCaps, m_chkAutoTypos, m_chkLearnBksp, m_chkPlaySound,
+                    m_chkDoubleCaps, m_chkAutoTypos, m_chkAutoSpellWin, m_chkLearnBksp, m_chkPlaySound,
                     m_chkAiAssist, m_chkAiHotkey, m_chkSyncTalk, m_chkTranslatorBridge,
                     m_chkShowBadge, m_chkBadgePulse}) {
         bindAutoSave(c);
     }
+    connect(m_spellHotkeyEdit, &QKeySequenceEdit::editingFinished, this, [this]() {
+        if (!m_syncing) saveUiToEngine();
+    });
     connect(m_badgePosCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this]() { if (!m_syncing) saveUiToEngine(); });
     connect(m_badgeVisCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this]() { if (!m_syncing) saveUiToEngine(); });
     connect(m_badgeSizeSlider, &QSlider::sliderReleased, this, [this]() { if (!m_syncing) saveUiToEngine(); });
@@ -612,11 +650,13 @@ void StereoSwitcherWidget::refreshFromEngine() {
     m_chkBothShifts->setChecked(s.bothShiftsToggle);
     m_chkDoubleCaps->setChecked(s.fixDoubleCaps);
     m_chkAutoTypos->setChecked(s.autoCorrectTypos);
+    m_chkAutoSpellWin->setChecked(s.autoFixSpellingOnSpace);
     m_chkLearnBksp->setChecked(s.learnExceptionsOnBackspace);
     m_chkPlaySound->setChecked(s.playSound);
 
     m_chkAiAssist->setChecked(s.aiAssistEnabled);
     m_chkAiHotkey->setChecked(s.aiHotkeyEnabled);
+    m_spellHotkeyEdit->setKeySequence(QKeySequence(s.spellHotkey.isEmpty() ? "Alt+Shift+F" : s.spellHotkey));
     m_chkSyncTalk->setChecked(s.syncStereoTalkReplaces);
     m_chkTranslatorBridge->setChecked(s.translatorBridgeEnabled);
 
@@ -645,11 +685,14 @@ void StereoSwitcherWidget::saveUiToEngine() {
     s.bothShiftsToggle = m_chkBothShifts->isChecked();
     s.fixDoubleCaps = m_chkDoubleCaps->isChecked();
     s.autoCorrectTypos = m_chkAutoTypos->isChecked();
+    s.autoFixSpellingOnSpace = m_chkAutoSpellWin->isChecked();
     s.learnExceptionsOnBackspace = m_chkLearnBksp->isChecked();
     s.playSound = m_chkPlaySound->isChecked();
 
     s.aiAssistEnabled = m_chkAiAssist->isChecked();
     s.aiHotkeyEnabled = m_chkAiHotkey->isChecked();
+    const QString seqStr = m_spellHotkeyEdit->keySequence().toString(QKeySequence::PortableText).trimmed();
+    s.spellHotkey = seqStr.isEmpty() ? QStringLiteral("Alt+Shift+F") : seqStr;
     s.syncStereoTalkReplaces = m_chkSyncTalk->isChecked();
     s.translatorBridgeEnabled = m_chkTranslatorBridge->isChecked();
 

@@ -94,8 +94,8 @@ if(MINGW)
         "1 24 \"${SRC_DIR}/app.manifest\"\n"
         "IDI_ICON1 ICON \"${SRC_DIR}/assets/app.ico\"\n"
         "1 VERSIONINFO\n"
-        "FILEVERSION 1,2,22,0\n"
-        "PRODUCTVERSION 1,2,22,0\n"
+        "FILEVERSION 1,2,23,0\n"
+        "PRODUCTVERSION 1,2,23,0\n"
         "BEGIN\n"
         "  BLOCK \"StringFileInfo\"\n"
         "  BEGIN\n"
@@ -103,12 +103,12 @@ if(MINGW)
         "    BEGIN\n"
         "      VALUE \"CompanyName\", \"StereoTipLab\\0\"\n"
         "      VALUE \"FileDescription\", \"StereoTweaker Windows 11\\0\"\n"
-        "      VALUE \"FileVersion\", \"1.2.22.0\\0\"\n"
+        "      VALUE \"FileVersion\", \"1.2.23.0\\0\"\n"
         "      VALUE \"InternalName\", \"StereoTweakerWin11\\0\"\n"
         "      VALUE \"LegalCopyright\", \"Copyright (C) 2026 StereoTipLab\\0\"\n"
         "      VALUE \"OriginalFilename\", \"StereoTweakerWin11.exe\\0\"\n"
         "      VALUE \"ProductName\", \"StereoTweaker Windows 11\\0\"\n"
-        "      VALUE \"ProductVersion\", \"1.2.22\\0\"\n"
+        "      VALUE \"ProductVersion\", \"1.2.23\\0\"\n"
         "    END\n"
         "  END\n"
         "  BLOCK \"VarFileInfo\"\n"
@@ -132,6 +132,8 @@ target_link_libraries(Win11Tweaker PRIVATE
     shell32
     shlwapi
     user32
+    ole32
+    uuid
     psapi
     dxgi
     dnsapi

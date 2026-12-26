@@ -22,13 +22,15 @@ struct StereoSwitcherSettings {
     bool bothShiftsToggle = true;           // Left+Right Shift вкл./выкл. автопереключение
     bool autoSwitchOnSpace = true;          // Автопереключение по пробелу / Enter / знакам препинания
     bool fixDoubleCaps = true;              // Исправлять двойные заглавные (ПРивет -> Привет)
-    bool autoCorrectTypos = true;           // Автозамена опечаток и пользовательских сниппетов
+    bool autoCorrectTypos = true;           // Автозамена пользовательских сниппетов
+    bool autoFixSpellingOnSpace = true;     // Автоисправление опечаток по словарю Windows (ISpellChecker)
     bool learnExceptionsOnBackspace = true; // Отмена Backspace запоминает слово в исключения
     bool playSound = true;                  // Короткий звук при автопереключении
 
     // Интеграция со StereoTalk / ИИ и Переводчиком
-    bool aiAssistEnabled = true;            // Связь со StereoTalk ИИ (орфография / раскладка / пунктуация)
-    bool aiHotkeyEnabled = true;            // Alt+Shift+F — исправить выделенный текст через ИИ
+    bool aiAssistEnabled = true;            // Связь со StereoTalk ИИ (пунктуация / стиль / сложные правки)
+    bool aiHotkeyEnabled = true;            // Горячая клавиша проверки орфографии
+    QString spellHotkey = "Alt+Shift+F";    // Настраиваемая горячая клавиша проверки орфографии
     bool syncStereoTalkReplaces = true;     // Синхронизировать автозамены со StereoTalk
     bool translatorBridgeEnabled = true;    // Добавить кнопки «Раскладка» и «ИИ» в мини-панель переводчика
 
@@ -105,6 +107,10 @@ public:
     static QString convertLayoutSmart(const QString& text);
     static bool looksLikeWrongEnToRu(const QString& word, bool livePrefix = false);
     static bool looksLikeWrongRuToEn(const QString& word, bool livePrefix = false);
+    static bool isDictionaryWord(const QString& word, const QString& langTag);
+    static QString suggestSpellingWord(const QString& word, const QString& langTag = QString());
+    static QString correctTextWithWindowsSpellChecker(const QString& text, int* fixedCountOut = nullptr);
+    static QString spellCheckerStatusText();
     static QString fixDoubleCapitalWord(const QString& word);
     static QString currentForegroundLayoutCode();
     static QIcon createCrispTrayIcon(const QString& langCode, bool enabled);
@@ -164,11 +170,22 @@ private:
 
     void* m_kbHook = nullptr;
     QString m_currentWord;
+    QString m_lastTypedWord;
+    QString m_lastTypedDelim;
+    QElapsedTimer m_lastTypedClock;
     QString m_lastConvertedOriginal;
     QString m_lastConvertedResult;
     QString m_lastConvertedDelim;
     QElapsedTimer m_lastConvertClock;
     QElapsedTimer m_lastTypingClock;
+    QTimer* m_singleShiftTimer = nullptr;
+
+    // Распарсенная горячая клавиша проверки орфографии (для быстрого доступа из хука)
+    std::atomic_uint32_t m_spellHotkeyVk{'F'};
+    std::atomic_bool m_spellHotkeyCtrl{false};
+    std::atomic_bool m_spellHotkeyAlt{true};
+    std::atomic_bool m_spellHotkeyShift{true};
+    void updateParsedSpellHotkey();
 
     QString m_lastLayoutCode = "RU";
     QPoint m_lastMousePos;

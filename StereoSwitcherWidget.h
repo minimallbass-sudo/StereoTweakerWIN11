@@ -9,6 +9,7 @@
 #include <QTableWidget>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QKeySequenceEdit>
 #include "StereoSwitcher.h"
 
 class StereoSwitcherWidget : public QWidget {
@@ -41,10 +42,13 @@ private:
     QCheckBox* m_chkBothShifts = nullptr;
     QCheckBox* m_chkDoubleCaps = nullptr;
     QCheckBox* m_chkAutoTypos = nullptr;
+    QCheckBox* m_chkAutoSpellWin = nullptr;
     QCheckBox* m_chkLearnBksp = nullptr;
     QCheckBox* m_chkPlaySound = nullptr;
     QCheckBox* m_chkAiAssist = nullptr;
     QCheckBox* m_chkAiHotkey = nullptr;
+    QKeySequenceEdit* m_spellHotkeyEdit = nullptr;
+    QLabel* m_spellDictStatusLbl = nullptr;
     QCheckBox* m_chkSyncTalk = nullptr;
     QCheckBox* m_chkTranslatorBridge = nullptr;
     QPlainTextEdit* m_sandboxEdit = nullptr;
