@@ -667,7 +667,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.29", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.30", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -2535,23 +2535,6 @@ QWidget* MainWindow::createBuiltinAppsTab() {
         QString c = cur->text(0);
         reloadBuiltinAppsTable(c == "Все программы" ? QString() : c);
     });
-    connect(m_builtinAppsTable, &QTableWidget::cellChanged, this, [this](int row, int col) {
-        if (col != 0 || row < 0) return;
-        QTableWidgetItem* it = m_builtinAppsTable->item(row, 0);
-        if (!it) return;
-        int idx = it->data(Qt::UserRole).toInt();
-        if (idx < 0 || idx >= m_builtinApps.size()) return;
-        bool present = (it->checkState() == Qt::Checked);
-        QString msg;
-        if (!BuiltinAppsManager::setAppPresent(m_builtinApps[idx], present, &msg)) {
-            m_appsFeedbackLabel->setStyleSheet("color: #FF99A4; font-size: 12px;");
-            m_appsFeedbackLabel->setText(msg);
-            reloadBuiltinAppsTable();
-            return;
-        }
-        m_appsFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12px;");
-        m_appsFeedbackLabel->setText(msg);
-    });
 
     return page;
 }
@@ -2608,6 +2591,7 @@ void MainWindow::reloadBuiltinAppsTable(const QString& categoryFilter) {
         auto* sortStub = new NumericSortItem();
         sortStub->setData(Qt::UserRole, i);
         sortStub->setData(Qt::UserRole + 1, static_cast<int>(a.state));
+        sortStub->setData(Qt::UserRole + 2, a.id);
         m_builtinAppsTable->setItem(row, 0, sortStub);
 
         QIcon baseIcon = BuiltinAppsManager::iconForApp(a);
@@ -2629,38 +2613,80 @@ void MainWindow::reloadBuiltinAppsTable(const QString& categoryFilter) {
         };
         styleCombo(stateCombo, a.state);
 
-        connect(stateCombo, &QComboBox::currentIndexChanged, this, [this, i, row, stateCombo, baseIcon, makeIconWithPercent, styleCombo](int newIdx) {
-            if (i < 0 || i >= m_builtinApps.size()) return;
+        QString appId = a.id;
+        connect(stateCombo, &QComboBox::currentIndexChanged, this, [this, appId, stateCombo, makeIconWithPercent, styleCombo](int newIdx) {
+            int curIdx = -1;
+            for (int k = 0; k < m_builtinApps.size(); ++k) {
+                if (m_builtinApps[k].id == appId) { curIdx = k; break; }
+            }
+            if (curIdx < 0) return;
             auto target = static_cast<BuiltinAppState>(newIdx);
-            if (m_builtinApps[i].state == target) return;
+            if (m_builtinApps[curIdx].state == target) return;
+
+            auto findRowByAppId = [this, appId]() -> int {
+                if (!m_builtinAppsTable) return -1;
+                for (int r = 0; r < m_builtinAppsTable->rowCount(); ++r) {
+                    if (QTableWidgetItem* stIt = m_builtinAppsTable->item(r, 0)) {
+                        if (stIt->data(Qt::UserRole + 2).toString() == appId) return r;
+                    }
+                }
+                return -1;
+            };
+
             stateCombo->setEnabled(false);
-            if (QTableWidgetItem* tIt = m_builtinAppsTable->item(row, 1)) {
-                tIt->setIcon(makeIconWithPercent(baseIcon, 5));
+            int rNow = findRowByAppId();
+            if (rNow >= 0) {
+                if (QTableWidgetItem* tIt = m_builtinAppsTable->item(rNow, 1)) {
+                    tIt->setIcon(makeIconWithPercent(BuiltinAppsManager::iconForApp(m_builtinApps[curIdx]), 5));
+                }
             }
             if (m_appsFeedbackLabel) {
                 m_appsFeedbackLabel->setStyleSheet("color:#60CDFF;font-size:12px;");
-                m_appsFeedbackLabel->setText(QString("⏳ Применяем режим для «%1»…").arg(m_builtinApps[i].title));
+                m_appsFeedbackLabel->setText(QString("⏳ Применяем режим для «%1»…").arg(m_builtinApps[curIdx].title));
             }
-            BuiltinAppEntry copyEntry = m_builtinApps[i];
+            BuiltinAppEntry copyEntry = m_builtinApps[curIdx];
+            QPointer<MainWindow> self(this);
             QPointer<QComboBox> cbPtr(stateCombo);
-            std::thread([this, i, row, copyEntry, target, cbPtr, baseIcon, makeIconWithPercent, styleCombo]() mutable {
+            // ВАЖНО: не захватываем QIcon/QPixmap в std::thread — только POD/QString/QPointer!
+            std::thread([self, appId, copyEntry, target, cbPtr, makeIconWithPercent, styleCombo]() mutable {
                 QString msg;
                 bool ok = BuiltinAppsManager::setAppState(copyEntry, target,
-                    [this, row, baseIcon, makeIconWithPercent](int pct, const QString& stText) {
-                        QMetaObject::invokeMethod(this, [this, row, pct, stText, baseIcon, makeIconWithPercent]() {
-                            if (m_builtinAppsTable && row < m_builtinAppsTable->rowCount()) {
-                                if (QTableWidgetItem* tIt = m_builtinAppsTable->item(row, 1)) {
-                                    tIt->setIcon(makeIconWithPercent(baseIcon, pct));
+                    [self, appId, makeIconWithPercent](int pct, const QString& stText) {
+                        QMetaObject::invokeMethod(qApp, [self, appId, pct, stText, makeIconWithPercent]() {
+                            if (!self || !self->m_builtinAppsTable) return;
+                            for (int r = 0; r < self->m_builtinAppsTable->rowCount(); ++r) {
+                                QTableWidgetItem* stIt = self->m_builtinAppsTable->item(r, 0);
+                                if (stIt && stIt->data(Qt::UserRole + 2).toString() == appId) {
+                                    int idx = stIt->data(Qt::UserRole).toInt();
+                                    if (idx >= 0 && idx < self->m_builtinApps.size()) {
+                                        if (QTableWidgetItem* tIt = self->m_builtinAppsTable->item(r, 1)) {
+                                            tIt->setIcon(makeIconWithPercent(BuiltinAppsManager::iconForApp(self->m_builtinApps[idx]), pct));
+                                        }
+                                    }
+                                    break;
                                 }
                             }
-                            if (m_appsFeedbackLabel) m_appsFeedbackLabel->setText("⏳ " + stText);
+                            if (self->m_appsFeedbackLabel) self->m_appsFeedbackLabel->setText("⏳ " + stText);
                         }, Qt::QueuedConnection);
                     }, &msg);
-                QMetaObject::invokeMethod(this, [this, i, row, copyEntry, ok, msg, cbPtr, baseIcon, styleCombo]() {
-                    if (i >= 0 && i < m_builtinApps.size()) m_builtinApps[i] = copyEntry;
-                    if (m_builtinAppsTable && row < m_builtinAppsTable->rowCount()) {
-                        if (QTableWidgetItem* tIt = m_builtinAppsTable->item(row, 1)) {
-                            tIt->setIcon(baseIcon);
+                QMetaObject::invokeMethod(qApp, [self, appId, copyEntry, ok, msg, cbPtr, styleCombo]() {
+                    if (!self) return;
+                    for (int k = 0; k < self->m_builtinApps.size(); ++k) {
+                        if (self->m_builtinApps[k].id == appId) {
+                            self->m_builtinApps[k] = copyEntry;
+                            break;
+                        }
+                    }
+                    if (self->m_builtinAppsTable) {
+                        for (int r = 0; r < self->m_builtinAppsTable->rowCount(); ++r) {
+                            QTableWidgetItem* stIt = self->m_builtinAppsTable->item(r, 0);
+                            if (stIt && stIt->data(Qt::UserRole + 2).toString() == appId) {
+                                stIt->setData(Qt::UserRole + 1, static_cast<int>(copyEntry.state));
+                                if (QTableWidgetItem* tIt = self->m_builtinAppsTable->item(r, 1)) {
+                                    tIt->setIcon(BuiltinAppsManager::iconForApp(copyEntry));
+                                }
+                                break;
+                            }
                         }
                     }
                     if (cbPtr) {
@@ -2670,9 +2696,9 @@ void MainWindow::reloadBuiltinAppsTable(const QString& categoryFilter) {
                         cbPtr->setEnabled(true);
                         cbPtr->blockSignals(false);
                     }
-                    if (m_appsFeedbackLabel) {
-                        m_appsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
-                        m_appsFeedbackLabel->setText(msg);
+                    if (self->m_appsFeedbackLabel) {
+                        self->m_appsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
+                        self->m_appsFeedbackLabel->setText(msg);
                     }
                 }, Qt::QueuedConnection);
             }).detach();
@@ -2709,17 +2735,45 @@ void MainWindow::reloadBuiltinAppsTable(const QString& categoryFilter) {
             auto* nameLbl = new QLabel(a.title, card);
             nameLbl->setWordWrap(true);
             nameLbl->setStyleSheet("color: #FFFFFF; font-size: 11.5px; font-weight: 600; border: none; background: transparent;");
-            auto* chk = new QCheckBox(a.installedOrEnabled ? "Вкл." : "Удал.", card);
-            chk->setChecked(a.installedOrEnabled);
-            chk->setStyleSheet(QString("color: %1; font-size: 10.5px; border: none; background: transparent;")
-                                   .arg(a.installedOrEnabled ? "#6CCB5F" : "rgba(255,255,255,0.55)"));
-            connect(chk, &QCheckBox::toggled, this, [this, i, categoryFilter](bool present) {
-                if (i < 0 || i >= m_builtinApps.size()) return;
-                QString msg;
-                BuiltinAppsManager::setAppPresent(m_builtinApps[i], present, &msg);
-                if (m_appsFeedbackLabel) m_appsFeedbackLabel->setText(msg);
-                reloadBuiltinAppsTable(categoryFilter);
+            auto* tileCombo = new QComboBox(card);
+            tileCombo->addItem("🟢 Установлен", static_cast<int>(BuiltinAppState::Installed));
+            tileCombo->addItem("❄ Заморожен",  static_cast<int>(BuiltinAppState::Frozen));
+            tileCombo->addItem("🔴 Удалён",     static_cast<int>(BuiltinAppState::Removed));
+            tileCombo->setCurrentIndex(static_cast<int>(a.state));
+            tileCombo->setStyleSheet("QComboBox{background:rgba(16,22,34,0.92);color:#FFFFFF;border:1px solid rgba(255,255,255,0.20);border-radius:5px;padding:2px 6px;font-size:10.5px;}");
+            QString tileAppId = a.id;
+            connect(tileCombo, &QComboBox::currentIndexChanged, this, [this, tileAppId, tileCombo, categoryFilter](int newIdx) {
+                int curIdx = -1;
+                for (int k = 0; k < m_builtinApps.size(); ++k) {
+                    if (m_builtinApps[k].id == tileAppId) { curIdx = k; break; }
+                }
+                if (curIdx < 0) return;
+                auto target = static_cast<BuiltinAppState>(newIdx);
+                if (m_builtinApps[curIdx].state == target) return;
+                tileCombo->setEnabled(false);
+                if (m_appsFeedbackLabel) {
+                    m_appsFeedbackLabel->setStyleSheet("color:#60CDFF;font-size:12px;");
+                    m_appsFeedbackLabel->setText(QString("⏳ Применяем режим для «%1»…").arg(m_builtinApps[curIdx].title));
+                }
+                BuiltinAppEntry copyEntry = m_builtinApps[curIdx];
+                QPointer<MainWindow> self(this);
+                std::thread([self, tileAppId, copyEntry, target, categoryFilter]() mutable {
+                    QString msg;
+                    bool ok = BuiltinAppsManager::setAppState(copyEntry, target, nullptr, &msg);
+                    QMetaObject::invokeMethod(qApp, [self, tileAppId, copyEntry, ok, msg, categoryFilter]() {
+                        if (!self) return;
+                        for (int k = 0; k < self->m_builtinApps.size(); ++k) {
+                            if (self->m_builtinApps[k].id == tileAppId) { self->m_builtinApps[k] = copyEntry; break; }
+                        }
+                        if (self->m_appsFeedbackLabel) {
+                            self->m_appsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
+                            self->m_appsFeedbackLabel->setText(msg);
+                        }
+                        self->reloadBuiltinAppsTable(categoryFilter);
+                    }, Qt::QueuedConnection);
+                }).detach();
             });
+            auto* chk = tileCombo;
 
             if (vMode == 2) {
                 card->setFixedHeight(128);

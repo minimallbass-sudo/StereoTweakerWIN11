@@ -37,10 +37,15 @@ namespace {
 
     QString oneDriveSetupPath() {
         QString win = qEnvironmentVariable("SystemRoot", "C:\\Windows");
-        QString p1 = win + "\\System32\\OneDriveSetup.exe";
-        if (QFileInfo::exists(p1)) return p1;
-        QString p2 = win + "\\SysWOW64\\OneDriveSetup.exe";
-        if (QFileInfo::exists(p2)) return p2;
+        QString local = qEnvironmentVariable("LOCALAPPDATA");
+        const QStringList candidates = {
+            win + "\\System32\\OneDriveSetup.exe",
+            win + "\\SysWOW64\\OneDriveSetup.exe",
+            local + "\\Microsoft\\OneDrive\\Update\\OneDriveSetup.exe"
+        };
+        for (const QString& p : candidates) {
+            if (!p.isEmpty() && QFileInfo::exists(p)) return p;
+        }
         return QString();
     }
 
@@ -258,20 +263,42 @@ bool BuiltinAppsManager::setAppState(BuiltinAppEntry& app, BuiltinAppState targe
         report(20, "Удаление «" + app.title + "»…");
 
         if (app.kind == BuiltinAppKind::OneDriveApp) {
-            QProcess::execute("taskkill", {"/f", "/im", "OneDrive.exe"});
-            report(45, "Деинсталляция OneDrive…");
+            {
+                QProcess tk;
+                tk.start("taskkill.exe", {"/f", "/im", "OneDrive.exe"});
+                tk.waitForFinished(5000);
+            }
+            report(40, "Деинсталляция OneDrive…");
             QString setup = oneDriveSetupPath();
             if (!setup.isEmpty()) {
-                QProcess::execute(setup, {"/uninstall"});
-            } else {
+                QProcess uninst;
+                uninst.start(setup, {"/uninstall"});
+                if (uninst.waitForStarted(5000)) {
+                    if (!uninst.waitForFinished(60000)) {
+                        uninst.kill();
+                        uninst.waitForFinished(3000);
+                    }
+                }
+            }
+            if (isOneDriveInstalled()) {
+                report(70, "Дополнительное удаление OneDrive через winget…");
                 runPowerShell("winget uninstall --id Microsoft.OneDrive --silent --accept-source-agreements 2>$null", 45000);
             }
-            runPowerShell("Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'OneDrive' -ErrorAction SilentlyContinue", 8000);
-            app.installedOrEnabled = false;
-            app.state = BuiltinAppState::Removed;
-            report(100, "Удалён");
-            if (outputOrError) *outputOrError = "🔴 OneDrive полностью удалён.";
-            return true;
+            report(88, "Очистка автозапуска OneDrive…");
+            runPowerShell(
+                "Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'OneDrive' -ErrorAction SilentlyContinue; "
+                "Remove-ItemProperty -Path 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'OneDrive' -ErrorAction SilentlyContinue",
+                8000);
+            bool stillThere = isOneDriveInstalled();
+            app.installedOrEnabled = stillThere;
+            app.state = stillThere ? BuiltinAppState::Installed : BuiltinAppState::Removed;
+            report(100, stillThere ? "Требуется перезагрузка" : "Удалён");
+            if (outputOrError) {
+                *outputOrError = stillThere
+                    ? "⚠ Деинсталляция OneDrive выполнена, но часть файлов занята — перезагрузите ПК или повторите."
+                    : "🔴 OneDrive полностью удалён.";
+            }
+            return !stillThere;
         }
 
         if (app.kind == BuiltinAppKind::EdgeBrowser) {
