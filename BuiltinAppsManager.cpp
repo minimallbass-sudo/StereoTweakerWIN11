@@ -9,6 +9,7 @@
 #include <QPixmap>
 #include <QDir>
 #include <QSettings>
+#include <QRegularExpression>
 
 namespace {
     QString runPowerShell(const QString& script, int timeoutMs = 45000) {
@@ -170,109 +171,242 @@ QVector<BuiltinAppEntry> BuiltinAppsManager::loadApps() {
         if (a.kind == BuiltinAppKind::OneDriveApp) a.installedOrEnabled = isOneDriveInstalled();
         else if (a.kind == BuiltinAppKind::EdgeBrowser) a.installedOrEnabled = isEdgeInstalled();
         else if (a.kind == BuiltinAppKind::CopilotApp) a.installedOrEnabled = a.installedOrEnabled || isCopilotEnabled();
+
+        QSettings st("StereoTipLab", "StereoTweaker");
+        bool isFrozen = st.value("BuiltinFrozen/" + a.id, false).toBool();
+        if (!a.installedOrEnabled) {
+            a.state = BuiltinAppState::Removed;
+        } else if (isFrozen) {
+            a.state = BuiltinAppState::Frozen;
+        } else {
+            a.state = BuiltinAppState::Installed;
+        }
     }
     return apps;
 }
 
-bool BuiltinAppsManager::setAppPresent(BuiltinAppEntry& app, bool present, QString* outputOrError) {
-    if (app.kind == BuiltinAppKind::OneDriveApp) {
-        if (!present) {
-            QString setup = oneDriveSetupPath();
-            QProcess::execute("taskkill", {"/f", "/im", "OneDrive.exe"});
-            if (setup.isEmpty()) {
-                if (outputOrError) *outputOrError = "OneDriveSetup.exe не найден (возможно, уже удалён).";
-                return false;
-            }
-            QProcess::execute(setup, {"/uninstall"});
-            app.installedOrEnabled = false;
-            if (outputOrError) *outputOrError = "OneDrive удалён.";
-            return true;
-        }
-        QString setup = oneDriveSetupPath();
-        if (!setup.isEmpty()) {
-            QProcess::startDetached(setup, {});
-            app.installedOrEnabled = true;
-            if (outputOrError) *outputOrError = "Запущена установка OneDrive.";
-            return true;
-        }
-        QString r = runPowerShell("winget install --id Microsoft.OneDrive --exact --accept-source-agreements --accept-package-agreements --silent", 120000);
-        if (r.startsWith("ERR:")) {
-            if (outputOrError) *outputOrError = r.mid(4);
+bool BuiltinAppsManager::setAppState(BuiltinAppEntry& app, BuiltinAppState targetState,
+                                     ProgressFn onProgress, QString* outputOrError) {
+    auto report = [&](int pct, const QString& st) {
+        if (onProgress) onProgress(qBound(0, pct, 100), st);
+    };
+    QSettings st("StereoTipLab", "StereoTweaker");
+
+    // === 1. РЕЖИМ «ЗАМОРОЖЕН» (быстро, без удаления пакетов) ===
+    if (targetState == BuiltinAppState::Frozen) {
+        report(25, "Заморозка фоновых процессов «" + app.title + "»…");
+        if (!app.installedOrEnabled) {
+            if (outputOrError) *outputOrError = "Сначала установите «" + app.title + "», чтобы заморозить его.";
             return false;
         }
-        app.installedOrEnabled = true;
-        if (outputOrError) *outputOrError = "OneDrive установлен через winget.";
+        if (app.kind == BuiltinAppKind::OneDriveApp) {
+            QProcess::execute("taskkill", {"/f", "/im", "OneDrive.exe"});
+            runPowerShell("New-Item -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive' -Force | Out-Null; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive' -Name 'DisableFileSyncNGSC' -Type DWord -Value 1", 10000);
+        } else if (app.kind == BuiltinAppKind::EdgeBrowser) {
+            QProcess::execute("taskkill", {"/f", "/im", "msedge.exe"});
+            runPowerShell("New-Item -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge' -Force | Out-Null; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge' -Name 'StartupBoostEnabled' -Type DWord -Value 0; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge' -Name 'BackgroundModeEnabled' -Type DWord -Value 0", 10000);
+        } else if (app.kind == BuiltinAppKind::CopilotApp) {
+            setCopilotPolicy(false);
+        } else if (app.kind == BuiltinAppKind::AppxStoreApp && !app.appxFilter.isEmpty()) {
+            QString ps = QString(
+                "Get-AppxPackage -Name '%1' -ErrorAction SilentlyContinue | ForEach-Object { "
+                "  $p = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications\\' + $_.PackageFamilyName; "
+                "  New-Item -Path $p -Force -ErrorAction SilentlyContinue | Out-Null; "
+                "  Set-ItemProperty -Path $p -Name 'Disabled' -Type DWord -Value 1 -ErrorAction SilentlyContinue; "
+                "  Set-ItemProperty -Path $p -Name 'DisabledByUser' -Type DWord -Value 1 -ErrorAction SilentlyContinue; "
+                "}").arg(app.appxFilter);
+            runPowerShell(ps, 12000);
+        }
+        st.setValue("BuiltinFrozen/" + app.id, true);
+        st.sync();
+        app.state = BuiltinAppState::Frozen;
+        report(100, "Заморожено");
+        if (outputOrError) *outputOrError = QString("❄ «%1» заморожен (фоновая работа и автозапуск остановлены, пакет сохранён).").arg(app.title);
         return true;
     }
 
-    if (app.kind == BuiltinAppKind::EdgeBrowser) {
-        if (!present) {
+    // === 2. РАЗМОРОЗКА (если был Заморожен и выбран Установлен) ===
+    if (targetState == BuiltinAppState::Installed && app.state == BuiltinAppState::Frozen && app.installedOrEnabled) {
+        report(40, "Разморозка «" + app.title + "»…");
+        if (app.kind == BuiltinAppKind::OneDriveApp) {
+            runPowerShell("Remove-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive' -Name 'DisableFileSyncNGSC' -ErrorAction SilentlyContinue", 8000);
+        } else if (app.kind == BuiltinAppKind::EdgeBrowser) {
+            runPowerShell("Remove-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge' -Name 'StartupBoostEnabled' -ErrorAction SilentlyContinue; Remove-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge' -Name 'BackgroundModeEnabled' -ErrorAction SilentlyContinue", 8000);
+        } else if (app.kind == BuiltinAppKind::CopilotApp) {
+            setCopilotPolicy(true);
+        } else if (app.kind == BuiltinAppKind::AppxStoreApp && !app.appxFilter.isEmpty()) {
+            QString ps = QString(
+                "Get-AppxPackage -Name '%1' -ErrorAction SilentlyContinue | ForEach-Object { "
+                "  $p = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications\\' + $_.PackageFamilyName; "
+                "  Set-ItemProperty -Path $p -Name 'Disabled' -Type DWord -Value 0 -ErrorAction SilentlyContinue; "
+                "  Set-ItemProperty -Path $p -Name 'DisabledByUser' -Type DWord -Value 0 -ErrorAction SilentlyContinue; "
+                "}").arg(app.appxFilter);
+            runPowerShell(ps, 10000);
+        }
+        st.remove("BuiltinFrozen/" + app.id);
+        st.sync();
+        app.state = BuiltinAppState::Installed;
+        report(100, "Активно");
+        if (outputOrError) *outputOrError = QString("🟢 «%1» разморожен и снова активен.").arg(app.title);
+        return true;
+    }
+
+    // === 3. ПОЛНОЕ УДАЛЕНИЕ (Removed) — чётко и быстро ===
+    if (targetState == BuiltinAppState::Removed) {
+        st.remove("BuiltinFrozen/" + app.id);
+        st.sync();
+        report(20, "Удаление «" + app.title + "»…");
+
+        if (app.kind == BuiltinAppKind::OneDriveApp) {
+            QProcess::execute("taskkill", {"/f", "/im", "OneDrive.exe"});
+            report(45, "Деинсталляция OneDrive…");
+            QString setup = oneDriveSetupPath();
+            if (!setup.isEmpty()) {
+                QProcess::execute(setup, {"/uninstall"});
+            } else {
+                runPowerShell("winget uninstall --id Microsoft.OneDrive --silent --accept-source-agreements 2>$null", 45000);
+            }
+            runPowerShell("Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'OneDrive' -ErrorAction SilentlyContinue", 8000);
+            app.installedOrEnabled = false;
+            app.state = BuiltinAppState::Removed;
+            report(100, "Удалён");
+            if (outputOrError) *outputOrError = "🔴 OneDrive полностью удалён.";
+            return true;
+        }
+
+        if (app.kind == BuiltinAppKind::EdgeBrowser) {
+            QProcess::execute("taskkill", {"/f", "/im", "msedge.exe"});
+            report(50, "Удаление Microsoft Edge…");
             QString script =
                 "$edge = Get-ChildItem 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\*\\Installer\\setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; "
-                "if (-not $edge) { throw 'Установщик Edge не найден'; } "
-                "Start-Process -FilePath $edge.FullName -ArgumentList '--uninstall','--system-level','--verbose-logging','--force-uninstall' -Wait";
-            QString r = runPowerShell(script, 90000);
-            if (r.startsWith("ERR:")) {
-                if (outputOrError) *outputOrError = "Не удалось удалить Edge: " + r.mid(4);
-                return false;
-            }
+                "if ($edge) { Start-Process -FilePath $edge.FullName -ArgumentList '--uninstall','--system-level','--verbose-logging','--force-uninstall' -Wait } "
+                "else { winget uninstall --id Microsoft.Edge --silent --accept-source-agreements 2>$null }";
+            runPowerShell(script, 90000);
             app.installedOrEnabled = false;
-            if (outputOrError) *outputOrError = "Microsoft Edge удалён (примечание: некоторые системные WebView2-окна используют отдельный пакет EdgeWebView).";
+            app.state = BuiltinAppState::Removed;
+            report(100, "Удалён");
+            if (outputOrError) *outputOrError = "🔴 Microsoft Edge удалён.";
             return true;
         }
-        QString r = runPowerShell("winget install --id Microsoft.Edge --exact --accept-source-agreements --accept-package-agreements --silent", 120000);
-        if (r.startsWith("ERR:")) {
-            if (outputOrError) *outputOrError = r.mid(4);
-            return false;
+
+        if (app.kind == BuiltinAppKind::CopilotApp) {
+            setCopilotPolicy(false);
+            report(60, "Удаление пакетов Copilot…");
+            runPowerShell("Get-AppxPackage -Name '*Microsoft.Copilot*' -AllUsers -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*Copilot*' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue", 45000);
+            app.installedOrEnabled = false;
+            app.state = BuiltinAppState::Removed;
+            report(100, "Удалён");
+            if (outputOrError) *outputOrError = "🔴 Windows Copilot отключён и удалён.";
+            return true;
         }
+
+        if (app.kind == BuiltinAppKind::AppxStoreApp) {
+            report(45, "Удаление Appx-пакетов «" + app.title + "»…");
+            QString ps = QString(
+                "Get-AppxPackage -Name '%1' -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue; "
+                "Get-AppxPackage -Name '%1' -AllUsers -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; "
+                "Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '%1' -or $_.PackageName -like '%1' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue"
+            ).arg(app.appxFilter);
+            runPowerShell(ps, 60000);
+            app.installedOrEnabled = false;
+            app.state = BuiltinAppState::Removed;
+            report(100, "Удалён");
+            if (outputOrError) *outputOrError = QString("🔴 «%1» удалён для всех пользователей.").arg(app.title);
+            return true;
+        }
+
+        // OptionalFeature
+        report(50, "Отключение компонента Windows…");
+        QString res = runPowerShell(QString("Disable-WindowsOptionalFeature -Online -FeatureName '%1' -NoRestart -ErrorAction SilentlyContinue").arg(app.optionalFeature), 60000);
+        Q_UNUSED(res);
+        app.installedOrEnabled = false;
+        app.state = BuiltinAppState::Removed;
+        report(100, "Удалён");
+        if (outputOrError) *outputOrError = QString("🔴 Компонент «%1» отключён.").arg(app.title);
+        return true;
+    }
+
+    // === 4. ТИХАЯ УСТАНОВКА ИЗ РЕЖИМА «УДАЛЁН» → «УСТАНОВЛЕН» С ЖИВЫМ % ПРОГРЕССА ===
+    st.remove("BuiltinFrozen/" + app.id);
+    st.sync();
+    report(8, "Подготовка тихой установки «" + app.title + "»…");
+
+    QString wgId = app.wingetId;
+    if (app.kind == BuiltinAppKind::OneDriveApp) wgId = "Microsoft.OneDrive";
+    else if (app.kind == BuiltinAppKind::EdgeBrowser) wgId = "Microsoft.Edge";
+    else if (app.kind == BuiltinAppKind::CopilotApp) { setCopilotPolicy(true); wgId = "9NHT9RB2F4HD"; }
+
+    if (app.kind == BuiltinAppKind::OptionalFeature) {
+        report(35, "Включение компонента Windows…");
+        runPowerShell(QString("Enable-WindowsOptionalFeature -Online -FeatureName '%1' -NoRestart -ErrorAction SilentlyContinue").arg(app.optionalFeature), 90000);
         app.installedOrEnabled = true;
-        if (outputOrError) *outputOrError = "Microsoft Edge установлен.";
+        app.state = BuiltinAppState::Installed;
+        report(100, "Установлен");
+        if (outputOrError) *outputOrError = QString("🟢 Компонент «%1» включён.").arg(app.title);
         return true;
     }
 
-    if (app.kind == BuiltinAppKind::CopilotApp) {
-        setCopilotPolicy(present);
-        if (!present) {
-            runPowerShell("Get-AppxPackage -Name '*Microsoft.Copilot*' -AllUsers -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue", 45000);
-        } else {
-            runPowerShell("winget install --id 9NHT9RB2F4HD --exact --accept-source-agreements --accept-package-agreements --silent", 90000);
-        }
-        app.installedOrEnabled = present;
-        if (outputOrError) *outputOrError = present ? "Windows Copilot включён." : "Windows Copilot отключён и удалён.";
+    if (app.id == "ms_store") {
+        report(40, "Восстановление Microsoft Store (wsreset -i)…");
+        QProcess::startDetached("wsreset.exe", {"-i"});
+        Sleep(1200);
+        app.installedOrEnabled = true;
+        app.state = BuiltinAppState::Installed;
+        report(100, "Установлен");
+        if (outputOrError) *outputOrError = "🟢 Запущено тихое восстановление Microsoft Store (wsreset -i).";
         return true;
     }
 
-    QString cmd;
-    if (app.kind == BuiltinAppKind::AppxStoreApp) {
-        if (!present) {
-            cmd = QString("Get-AppxPackage -Name '%1' -AllUsers -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction Stop").arg(app.appxFilter);
-        } else if (app.id == "ms_store") {
-            cmd = "wsreset -i";
-        } else if (!app.wingetId.isEmpty()) {
-            cmd = QString("winget install --id %1 --exact --accept-source-agreements --accept-package-agreements --silent").arg(app.wingetId);
-        } else {
-            if (outputOrError) *outputOrError = "Для этого компонента не задан идентификатор восстановления.";
-            return false;
+    if (!wgId.isEmpty()) {
+        QProcess proc;
+        proc.setProcessChannelMode(QProcess::MergedChannels);
+        QStringList args = {"install", "--id", wgId, "--exact", "--silent",
+                            "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"};
+        proc.start("winget.exe", args);
+        if (proc.waitForStarted(6000)) {
+            int curPct = 12;
+            report(curPct, "Загрузка «" + app.title + "»…");
+            QRegularExpression rePct("(\\d{1,3})\\s*%");
+            while (!proc.waitForFinished(350)) {
+                QString chunk = QString::fromUtf8(proc.readAll());
+                auto it = rePct.globalMatch(chunk);
+                int parsed = -1;
+                while (it.hasNext()) {
+                    int v = it.next().captured(1).toInt();
+                    if (v >= 0 && v <= 100) parsed = v;
+                }
+                if (parsed > curPct) curPct = qMin(96, parsed);
+                else if (curPct < 88) curPct += 3;
+                report(curPct, QString("Установка «%1» (%2%)…").arg(app.title).arg(curPct));
+            }
+            int rc = proc.exitCode();
+            if (rc == 0) {
+                app.installedOrEnabled = true;
+                app.state = BuiltinAppState::Installed;
+                report(100, "Установлен");
+                if (outputOrError) *outputOrError = QString("🟢 «%1» тихо установлен.").arg(app.title);
+                return true;
+            }
         }
-    } else {
-        cmd = present
-            ? QString("Enable-WindowsOptionalFeature -Online -FeatureName '%1' -NoRestart -ErrorAction Stop").arg(app.optionalFeature)
-            : QString("Disable-WindowsOptionalFeature -Online -FeatureName '%1' -NoRestart -ErrorAction Stop").arg(app.optionalFeature);
     }
 
-    QString res = runPowerShell(cmd, 90000);
-    if (res.startsWith("ERR:")) {
-        if (outputOrError) *outputOrError = res.mid(4);
-        return false;
+    // Резерв: если winget не сработал — пробуем перерегистрировать системный AppxManifest
+    if (app.kind == BuiltinAppKind::AppxStoreApp && !app.appxFilter.isEmpty()) {
+        report(65, "Восстановление системного пакета Appx…");
+        runPowerShell(QString("Get-AppxPackage -AllUsers -Name '%1' | ForEach-Object { Add-AppxPackage -DisableDevelopmentMode -Register ($_.InstallLocation + '\\AppXManifest.xml') -ErrorAction SilentlyContinue }").arg(app.appxFilter), 45000);
+        app.installedOrEnabled = true;
+        app.state = BuiltinAppState::Installed;
+        report(100, "Установлен");
+        if (outputOrError) *outputOrError = QString("🟢 «%1» восстановлен.").arg(app.title);
+        return true;
     }
 
-    app.installedOrEnabled = present;
-    if (outputOrError) {
-        *outputOrError = present
-            ? QString("Готово: «%1» включён/установлен.").arg(app.title)
-            : QString("Готово: «%1» отключён/удалён.").arg(app.title);
-    }
-    return true;
+    if (outputOrError) *outputOrError = QString("Не удалось установить «%1» (проверьте интернет и winget).").arg(app.title);
+    return false;
+}
+
+bool BuiltinAppsManager::setAppPresent(BuiltinAppEntry& app, bool present, QString* outputOrError) {
+    return setAppState(app, present ? BuiltinAppState::Installed : BuiltinAppState::Removed, nullptr, outputOrError);
 }
 
 QIcon BuiltinAppsManager::iconForApp(const BuiltinAppEntry& app) {

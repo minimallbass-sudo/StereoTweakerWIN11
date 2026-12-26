@@ -33,6 +33,13 @@
 #include <QProcess>
 #include <QPointer>
 #include <QFrame>
+#include <QPlainTextEdit>
+#include <QLineEdit>
+#include <QMovie>
+#include <QFileIconProvider>
+#include <QConicalGradient>
+#include <QRadialGradient>
+#include <cmath>
 #include <algorithm>
 #include <thread>
 #include <mutex>
@@ -390,6 +397,82 @@ void StereoTreemapWidget::leaveEvent(QEvent*) {
 }
 
 // ============================================================
+// StereoTreeScanOrb — красивая круглая анимированная кнопка «Сканировать»
+// ============================================================
+StereoTreeScanOrb::StereoTreeScanOrb(QWidget* parent) : QAbstractButton(parent) {
+    setFixedSize(56, 56);
+    setCursor(Qt::PointingHandCursor);
+    setToolTip("Нажмите, чтобы запустить или остановить сканирование диска");
+
+    m_animTimer = new QTimer(this);
+    m_animTimer->setInterval(24);
+    connect(m_animTimer, &QTimer::timeout, this, [this]() {
+        m_angle = std::fmod(m_angle + (m_scanning ? 6.5 : (m_hovered ? 2.6 : 1.0)), 360.0);
+        m_pulse = std::fmod(m_pulse + (m_scanning ? 0.14 : 0.07), 6.28318);
+        update();
+    });
+    m_animTimer->start();
+}
+
+void StereoTreeScanOrb::setScanning(bool scanning) {
+    m_scanning = scanning;
+    setToolTip(scanning ? "Нажмите, чтобы остановить сканирование" : "Нажмите, чтобы запустить сканирование диска");
+    update();
+}
+
+void StereoTreeScanOrb::enterEvent(QEnterEvent* event) {
+    m_hovered = true;
+    QAbstractButton::enterEvent(event);
+    update();
+}
+
+void StereoTreeScanOrb::leaveEvent(QEvent* event) {
+    m_hovered = false;
+    QAbstractButton::leaveEvent(event);
+    update();
+}
+
+void StereoTreeScanOrb::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPointF c = rect().center();
+    qreal r = 23.0;
+
+    qreal glowAlpha = (m_scanning ? 125 : (m_hovered ? 95 : 52)) + std::sin(m_pulse) * 20.0;
+    QRadialGradient glow(c, r + 5.0);
+    glow.setColorAt(0.5, m_scanning ? QColor(108, 203, 95, static_cast<int>(glowAlpha))
+                                    : QColor(96, 205, 255, static_cast<int>(glowAlpha)));
+    glow.setColorAt(1.0, QColor(96, 205, 255, 0));
+    p.setBrush(glow);
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(c, r + 5.0, r + 5.0);
+
+    QConicalGradient ring(c, m_angle);
+    if (m_scanning) {
+        ring.setColorAt(0.0, QColor("#6CCB5F"));
+        ring.setColorAt(0.45, QColor("#38BDF8"));
+        ring.setColorAt(0.85, QColor("#FF6E7D"));
+        ring.setColorAt(1.0, QColor("#6CCB5F"));
+    } else {
+        ring.setColorAt(0.0, QColor("#38BDF8"));
+        ring.setColorAt(0.5, QColor("#A78BFA"));
+        ring.setColorAt(1.0, QColor("#38BDF8"));
+    }
+    p.setPen(QPen(QBrush(ring), m_scanning ? 3.2 : 2.4));
+    p.setBrush(m_scanning ? QColor("#122620") : QColor("#111B2B"));
+    p.drawEllipse(c, r - 2.0, r - 2.0);
+
+    QFont f("Segoe UI", 14, QFont::Bold);
+    p.setFont(f);
+    p.setPen(m_scanning ? QColor("#FF99A4") : QColor("#60CDFF"));
+    p.drawText(QRectF(c.x() - 18, c.y() - 15, 36, 22), Qt::AlignCenter, m_scanning ? "⏹" : "▶");
+    QFont f2("Segoe UI", 7, QFont::Bold);
+    p.setFont(f2);
+    p.setPen(QColor("#E2E8F0"));
+    p.drawText(QRectF(c.x() - 20, c.y() + 6, 40, 12), Qt::AlignCenter, m_scanning ? "СТОП" : "СКАН");
+}
+
+// ============================================================
 // StereoTreeWidget — главный интерфейс Stereo Tree
 // ============================================================
 StereoTreeWidget::StereoTreeWidget(QWidget* parent) : QWidget(parent) {
@@ -399,20 +482,23 @@ StereoTreeWidget::StereoTreeWidget(QWidget* parent) : QWidget(parent) {
 
 StereoTreeWidget::~StereoTreeWidget() {
     stopScan();
+    if (m_prevMovie) { m_prevMovie->stop(); delete m_prevMovie; m_prevMovie = nullptr; }
 }
 
 void StereoTreeWidget::setupUi() {
     setStyleSheet("background: transparent;");
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 4, 0, 0);
-    root->setSpacing(10);
+    root->setSpacing(8);
 
-    // Верхняя панель управления
+    // Верхняя панель управления с круглой анимированной кнопкой Сканировать и переключателем Второго окна
     auto* topCard = new QFrame(this);
     topCard->setStyleSheet("QFrame{background:rgba(255,255,255,0.045);border:1px solid rgba(56,189,248,0.22);border-radius:10px;}QLabel{border:none;background:transparent;}");
     auto* tl = new QHBoxLayout(topCard);
-    tl->setContentsMargins(12, 9, 12, 9);
-    tl->setSpacing(8);
+    tl->setContentsMargins(12, 6, 12, 6);
+    tl->setSpacing(10);
+
+    m_scanOrb = new StereoTreeScanOrb(topCard);
 
     auto* titleLbl = new QLabel("🌳 Stereo Tree", topCard);
     titleLbl->setStyleSheet("color:#60CDFF;font-size:14px;font-weight:700;");
@@ -420,22 +506,30 @@ void StereoTreeWidget::setupUi() {
     m_driveCombo->setMinimumWidth(220);
     m_driveCombo->setStyleSheet("QComboBox{background:rgba(12,18,30,0.85);color:#fff;border:1px solid rgba(96,205,255,0.35);border-radius:7px;padding:5px 10px;font-size:12px;}");
 
-    const QString btnSub = "QPushButton{background:rgba(255,255,255,0.08);color:#E2E8F0;border:1px solid rgba(255,255,255,0.16);border-radius:7px;padding:6px 12px;font-size:12px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.22);color:#fff;}";
+    const QString btnSub = "QPushButton{background:rgba(255,255,255,0.08);color:#E2E8F0;border:1px solid rgba(255,255,255,0.16);border-radius:7px;padding:6px 11px;font-size:12px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.22);color:#fff;}";
     m_browseBtn = new QPushButton("📂 Папка…", topCard);
+    m_browseBtn->setCursor(Qt::PointingHandCursor);
     m_browseBtn->setStyleSheet(btnSub);
-    m_scanBtn = new QPushButton("▶ Сканировать", topCard);
-    m_scanBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:7px;padding:6px 16px;font-size:12px;font-weight:700;}QPushButton:hover{background:#8AE0FF;}");
-    m_stopBtn = new QPushButton("⏹ Стоп", topCard);
-    m_stopBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.20);color:#FF99A4;border:1px solid rgba(255,110,125,0.45);border-radius:7px;padding:6px 12px;font-size:12px;font-weight:700;}");
-    m_stopBtn->setEnabled(false);
-    m_exportBtn = new QPushButton("📄 Экспорт CSV", topCard);
+
+    m_dualPaneBtn = new QPushButton("🪟 Второе окно", topCard);
+    m_dualPaneBtn->setCheckable(true);
+    m_dualPaneBtn->setCursor(Qt::PointingHandCursor);
+    m_dualPaneBtn->setToolTip("Открыть вторую панель файлов (как двухпанельный файловый менеджер) для копирования и перемещения");
+    m_dualPaneBtn->setStyleSheet(
+        "QPushButton{background:rgba(180,160,255,0.16);color:#E9D5FF;border:1px solid rgba(180,160,255,0.40);border-radius:7px;padding:6px 11px;font-size:12px;font-weight:600;}"
+        "QPushButton:checked{background:rgba(180,160,255,0.35);color:#FFFFFF;border-color:#C084FC;}"
+        "QPushButton:hover{background:rgba(180,160,255,0.28);}"
+    );
+
+    m_exportBtn = new QPushButton("📄 CSV", topCard);
+    m_exportBtn->setCursor(Qt::PointingHandCursor);
     m_exportBtn->setStyleSheet(btnSub);
 
+    tl->addWidget(m_scanOrb);
     tl->addWidget(titleLbl);
     tl->addWidget(m_driveCombo, 1);
     tl->addWidget(m_browseBtn);
-    tl->addWidget(m_scanBtn);
-    tl->addWidget(m_stopBtn);
+    tl->addWidget(m_dualPaneBtn);
     tl->addWidget(m_exportBtn);
     root->addWidget(topCard);
 
@@ -443,10 +537,10 @@ void StereoTreeWidget::setupUi() {
     auto* progRow = new QHBoxLayout();
     m_progressBar = new QProgressBar(this);
     m_progressBar->setRange(0, 0);
-    m_progressBar->setMaximumHeight(6);
+    m_progressBar->setMaximumHeight(5);
     m_progressBar->setVisible(false);
-    m_progressBar->setStyleSheet("QProgressBar{background:rgba(255,255,255,0.08);border:none;border-radius:3px;}QProgressBar::chunk{background:#60CDFF;border-radius:3px;}");
-    m_statusLbl = new QLabel("Выберите диск или папку и нажмите «Сканировать» — мгновенный Win32-анализ как в TreeSize.", this);
+    m_progressBar->setStyleSheet("QProgressBar{background:rgba(255,255,255,0.08);border:none;border-radius:2px;}QProgressBar::chunk{background:#60CDFF;border-radius:2px;}");
+    m_statusLbl = new QLabel("Выберите диск и нажмите круглую кнопку «СКАН» — быстрый анализ как в TreeSize.", this);
     m_statusLbl->setStyleSheet("color:rgba(255,255,255,0.75);font-size:11.5px;");
     m_summaryLbl = new QLabel(this);
     m_summaryLbl->setStyleSheet("color:#6CCB5F;font-size:11.5px;font-weight:700;");
@@ -455,7 +549,7 @@ void StereoTreeWidget::setupUi() {
     root->addLayout(progRow);
     root->addWidget(m_progressBar);
 
-    // Сплиттер: слева дерево папок TreeSize, справа Treemap + Топ файлов + Типы файлов
+    // Главный сплиттер: [1) Дерево Stereo Tree] | [2) Второе окно (файловый менеджер, скрыто по умолчанию)] | [3) Предпросмотр и Карта справа]
     auto* split = new QSplitter(Qt::Horizontal, this);
     split->setHandleWidth(6);
 
@@ -463,61 +557,168 @@ void StereoTreeWidget::setupUi() {
     m_tree->setColumnCount(6);
     m_tree->setHeaderLabels({"Папка / Файл", "Размер", "%", "Файлов", "Папок", "Изменён"});
     m_tree->header()->setSectionResizeMode(QHeaderView::Interactive);
-    m_tree->setColumnWidth(0, 290);
-    m_tree->setColumnWidth(1, 125);
-    m_tree->setColumnWidth(2, 58);
-    m_tree->setColumnWidth(3, 72);
-    m_tree->setColumnWidth(4, 65);
-    m_tree->setColumnWidth(5, 110);
+    m_tree->setColumnWidth(0, 260);
+    m_tree->setColumnWidth(1, 118);
+    m_tree->setColumnWidth(2, 54);
+    m_tree->setColumnWidth(3, 66);
+    m_tree->setColumnWidth(4, 58);
+    m_tree->setColumnWidth(5, 102);
     m_tree->setSortingEnabled(true);
     m_tree->sortByColumn(1, Qt::DescendingOrder);
     m_tree->setItemDelegate(new TreeSizeBarDelegate(m_tree));
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_tree->setStyleSheet(
         "QTreeWidget{background:rgba(12,18,30,0.78);color:#F1F5F9;border:1px solid rgba(255,255,255,0.12);border-radius:8px;font-size:12px;}"
-        "QTreeWidget::item{height:26px;}"
+        "QTreeWidget::item{height:24px;}"
         "QTreeWidget::item:selected{background:rgba(96,205,255,0.22);color:#FFFFFF;}"
         "QHeaderView::section{background:#161E2E;color:#94A3B8;border:none;border-bottom:1px solid rgba(255,255,255,0.1);padding:5px;font-weight:600;}"
     );
     split->addWidget(m_tree);
 
+    // 2) Второе окно (двухпанельный файловый менеджер)
+    m_secondPane = new QWidget(split);
+    m_secondPane->setVisible(false);
+    auto* spL = new QVBoxLayout(m_secondPane);
+    spL->setContentsMargins(0, 0, 0, 0);
+    spL->setSpacing(5);
+
+    auto* spBar = new QHBoxLayout();
+    spBar->setSpacing(4);
+    auto* spUpBtn = new QPushButton("⬆", m_secondPane);
+    spUpBtn->setFixedWidth(30);
+    spUpBtn->setCursor(Qt::PointingHandCursor);
+    spUpBtn->setStyleSheet(btnSub);
+    m_secondPathEdit = new QLineEdit("C:\\", m_secondPane);
+    m_secondPathEdit->setStyleSheet("QLineEdit{background:rgba(12,18,30,0.85);color:#FFFFFF;border:1px solid rgba(180,160,255,0.35);border-radius:6px;padding:4px 8px;font-size:11.5px;}");
+    auto* spBrowseBtn = new QPushButton("📂", m_secondPane);
+    spBrowseBtn->setFixedWidth(32);
+    spBrowseBtn->setCursor(Qt::PointingHandCursor);
+    spBrowseBtn->setStyleSheet(btnSub);
+    spBar->addWidget(spUpBtn);
+    spBar->addWidget(m_secondPathEdit, 1);
+    spBar->addWidget(spBrowseBtn);
+    spL->addLayout(spBar);
+
+    auto* spTransferRow = new QHBoxLayout();
+    spTransferRow->setSpacing(4);
+    auto* copyTo2Btn = new QPushButton("📋 Копировать → сюда", m_secondPane);
+    auto* moveTo2Btn = new QPushButton("✂ Переместить → сюда", m_secondPane);
+    copyTo2Btn->setCursor(Qt::PointingHandCursor);
+    moveTo2Btn->setCursor(Qt::PointingHandCursor);
+    copyTo2Btn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#FFFFFF;border:1px solid rgba(96,205,255,0.40);border-radius:5px;padding:4px 8px;font-size:11px;font-weight:600;}");
+    moveTo2Btn->setStyleSheet("QPushButton{background:rgba(252,225,0,0.16);color:#FCE100;border:1px solid rgba(252,225,0,0.40);border-radius:5px;padding:4px 8px;font-size:11px;font-weight:600;}");
+    spTransferRow->addWidget(copyTo2Btn, 1);
+    spTransferRow->addWidget(moveTo2Btn, 1);
+    spL->addLayout(spTransferRow);
+
+    m_secondTree = new QTreeWidget(m_secondPane);
+    m_secondTree->setColumnCount(3);
+    m_secondTree->setHeaderLabels({"Имя", "Размер", "Изменён"});
+    m_secondTree->header()->setSectionResizeMode(QHeaderView::Interactive);
+    m_secondTree->setColumnWidth(0, 180);
+    m_secondTree->setColumnWidth(1, 80);
+    m_secondTree->setStyleSheet(m_tree->styleSheet());
+    spL->addWidget(m_secondTree, 1);
+    split->addWidget(m_secondPane);
+
+    connect(m_dualPaneBtn, &QPushButton::toggled, this, [this](bool on) {
+        m_secondPane->setVisible(on);
+        if (on && m_secondCurrentDir.isEmpty()) loadSecondPaneDir("C:\\");
+    });
+    connect(spUpBtn, &QPushButton::clicked, this, [this]() {
+        QDir d(m_secondCurrentDir);
+        if (d.cdUp()) loadSecondPaneDir(QDir::toNativeSeparators(d.absolutePath()));
+    });
+    connect(m_secondPathEdit, &QLineEdit::returnPressed, this, [this]() {
+        loadSecondPaneDir(m_secondPathEdit->text().trimmed());
+    });
+    connect(spBrowseBtn, &QPushButton::clicked, this, [this]() {
+        QString dir = QFileDialog::getExistingDirectory(this, "Папка второго окна", m_secondCurrentDir);
+        if (!dir.isEmpty()) loadSecondPaneDir(QDir::toNativeSeparators(dir));
+    });
+    connect(m_secondTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it, int) {
+        if (!it) return;
+        QString p = it->data(0, Qt::UserRole).toString();
+        if (QFileInfo(p).isDir()) loadSecondPaneDir(p);
+        else QDesktopServices::openUrl(QUrl::fromLocalFile(p));
+    });
+    connect(m_secondTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* cur, QTreeWidgetItem*) {
+        if (cur) updateFilePreview(cur->data(0, Qt::UserRole).toString());
+    });
+    connect(copyTo2Btn, &QPushButton::clicked, this, [this]() { transferBetweenPanes(false); });
+    connect(moveTo2Btn, &QPushButton::clicked, this, [this]() { transferBetweenPanes(true); });
+
+    // 3) Правая панель: Предпросмотр + Treemap + Топ файлов + Типы файлов
     m_rightTabs = new QTabWidget(split);
     m_rightTabs->setStyleSheet(
         "QTabWidget::pane{border:1px solid rgba(255,255,255,0.12);border-radius:8px;background:rgba(12,18,30,0.75);}"
-        "QTabBar::tab{background:rgba(255,255,255,0.05);color:#CBD5E1;padding:6px 12px;border-top-left-radius:6px;border-top-right-radius:6px;margin-right:3px;font-size:11.5px;}"
+        "QTabBar::tab{background:rgba(255,255,255,0.05);color:#CBD5E1;padding:6px 10px;border-top-left-radius:6px;border-top-right-radius:6px;margin-right:3px;font-size:11.5px;}"
         "QTabBar::tab:selected{background:rgba(96,205,255,0.22);color:#FFFFFF;font-weight:700;}"
     );
 
+    // Вкладка Предпросмотр справа
+    auto* prevPage = new QWidget(m_rightTabs);
+    auto* pvl = new QVBoxLayout(prevPage);
+    pvl->setContentsMargins(8, 8, 8, 8);
+    pvl->setSpacing(6);
+    m_prevImageLbl = new QLabel("Выберите файл слева для предпросмотра", prevPage);
+    m_prevImageLbl->setAlignment(Qt::AlignCenter);
+    m_prevImageLbl->setMinimumHeight(180);
+    m_prevImageLbl->setStyleSheet("background:rgba(0,0,0,0.32);border:1px solid rgba(255,255,255,0.10);border-radius:8px;color:rgba(255,255,255,0.62);font-size:12px;");
+    m_prevTextEdit = new QPlainTextEdit(prevPage);
+    m_prevTextEdit->setReadOnly(true);
+    m_prevTextEdit->setVisible(false);
+    m_prevTextEdit->setStyleSheet("QPlainTextEdit{background:rgba(0,0,0,0.38);color:#E2E8F0;border:1px solid rgba(255,255,255,0.12);border-radius:8px;font-family:'Consolas',monospace;font-size:11px;}");
+    m_prevMetaLbl = new QLabel("Информация о выбранном файле появится здесь.", prevPage);
+    m_prevMetaLbl->setWordWrap(true);
+    m_prevMetaLbl->setStyleSheet("color:#CFE9FF;font-size:11.5px;background:rgba(255,255,255,0.04);border:1px solid rgba(96,205,255,0.18);border-radius:7px;padding:6px 8px;");
+    auto* prevBtnRow = new QHBoxLayout();
+    auto* prevOpenBtn = new QPushButton("▶ Открыть файл", prevPage);
+    prevOpenBtn->setCursor(Qt::PointingHandCursor);
+    prevOpenBtn->setStyleSheet("QPushButton{background:#38BDF8;color:#001F2A;border:none;border-radius:6px;padding:5px 10px;font-size:11.5px;font-weight:700;}");
+    connect(prevOpenBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_prevCurrentPath.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_prevCurrentPath));
+    });
+    prevBtnRow->addWidget(prevOpenBtn);
+    prevBtnRow->addStretch();
+
+    pvl->addWidget(m_prevImageLbl, 1);
+    pvl->addWidget(m_prevTextEdit, 1);
+    pvl->addWidget(m_prevMetaLbl);
+    pvl->addLayout(prevBtnRow);
+    m_rightTabs->addTab(prevPage, "👁 Предпросмотр");
+
     m_treemap = new StereoTreemapWidget(m_rightTabs);
-    m_rightTabs->addTab(m_treemap, "🗺 Карта блоков (Treemap)");
+    m_rightTabs->addTab(m_treemap, "🗺 Карта блоков");
 
     m_topFilesTable = new QTableWidget(m_rightTabs);
     m_topFilesTable->setColumnCount(3);
     m_topFilesTable->setHorizontalHeaderLabels({"Файл", "Размер", "Путь"});
     m_topFilesTable->horizontalHeader()->setStretchLastSection(true);
-    m_topFilesTable->setColumnWidth(0, 175);
-    m_topFilesTable->setColumnWidth(1, 88);
+    m_topFilesTable->setColumnWidth(0, 165);
+    m_topFilesTable->setColumnWidth(1, 84);
     m_topFilesTable->verticalHeader()->setVisible(false);
     m_topFilesTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_topFilesTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_topFilesTable->setStyleSheet("QTableWidget{background:transparent;color:#F1F5F9;border:none;font-size:11.5px;}");
-    m_rightTabs->addTab(m_topFilesTable, "🔥 Топ-100 больших файлов");
+    m_rightTabs->addTab(m_topFilesTable, "🔥 Топ-100");
 
     m_catTable = new QTableWidget(m_rightTabs);
     m_catTable->setColumnCount(4);
     m_catTable->setHorizontalHeaderLabels({"Категория", "Размер", "Доля", "Файлов"});
     m_catTable->horizontalHeader()->setStretchLastSection(true);
-    m_catTable->setColumnWidth(0, 150);
-    m_catTable->setColumnWidth(1, 95);
-    m_catTable->setColumnWidth(2, 65);
+    m_catTable->setColumnWidth(0, 140);
+    m_catTable->setColumnWidth(1, 90);
+    m_catTable->setColumnWidth(2, 60);
     m_catTable->verticalHeader()->setVisible(false);
     m_catTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_catTable->setStyleSheet("QTableWidget{background:transparent;color:#F1F5F9;border:none;font-size:11.5px;}");
-    m_rightTabs->addTab(m_catTable, "📊 Типы файлов");
+    m_rightTabs->addTab(m_catTable, "📊 Типы");
 
     split->addWidget(m_rightTabs);
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
+    split->setStretchFactor(2, 2);
     root->addWidget(split, 1);
 
     // Нижние быстрые действия
@@ -540,11 +741,14 @@ void StereoTreeWidget::setupUi() {
             startScan(nat);
         }
     });
-    connect(m_scanBtn, &QPushButton::clicked, this, [this]() {
-        const QString path = m_driveCombo->currentData().toString();
-        if (!path.isEmpty()) startScan(path);
+    connect(m_scanOrb, &QAbstractButton::clicked, this, [this]() {
+        if (m_scanning.load()) {
+            stopScan();
+        } else {
+            const QString path = m_driveCombo->currentData().toString();
+            if (!path.isEmpty()) startScan(path);
+        }
     });
-    connect(m_stopBtn, &QPushButton::clicked, this, [this]() { stopScan(); });
     connect(m_exportBtn, &QPushButton::clicked, this, [this]() { exportCsvReport(); });
     connect(openBtn, &QPushButton::clicked, this, [this]() { openSelectedInExplorer(); });
     connect(delBtn, &QPushButton::clicked, this, [this]() { deleteSelectedToRecycleBin(); });
@@ -558,8 +762,9 @@ void StereoTreeWidget::setupUi() {
     });
     connect(m_tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* cur, QTreeWidgetItem*) {
         StereoTreeNode* node = m_itemMap.value(cur, nullptr);
-        if (node && node->isDir && m_treemap) {
-            m_treemap->setNode(node);
+        if (node) {
+            if (node->isDir && m_treemap) m_treemap->setNode(node);
+            updateFilePreview(node->fullPath);
         }
     });
     connect(m_tree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
@@ -603,11 +808,20 @@ void StereoTreeWidget::refreshDrivesCombo() {
 }
 
 void StereoTreeWidget::startScan(const QString& rootPath) {
-    if (m_scanning.load()) return;
+    if (m_scanning.load()) { stopScan(); }
+    if (m_driveCombo && !rootPath.isEmpty()) {
+        QString nat = QDir::toNativeSeparators(rootPath);
+        int idx = m_driveCombo->findData(nat);
+        if (idx < 0 && nat.size() == 2 && nat[1] == ':') idx = m_driveCombo->findData(nat + "\\");
+        if (idx >= 0) m_driveCombo->setCurrentIndex(idx);
+        else {
+            m_driveCombo->addItem("📁 " + nat, nat);
+            m_driveCombo->setCurrentIndex(m_driveCombo->count() - 1);
+        }
+    }
     m_scanning.store(true);
     m_cancel.store(false);
-    m_scanBtn->setEnabled(false);
-    m_stopBtn->setEnabled(true);
+    if (m_scanOrb) m_scanOrb->setScanning(true);
     m_progressBar->setVisible(true);
     m_statusLbl->setText("⏳ Сканирование " + rootPath + " …");
     m_summaryLbl->clear();
@@ -660,8 +874,7 @@ void StereoTreeWidget::startScan(const QString& rootPath) {
         QMetaObject::invokeMethod(qApp, [selfPtr, rootNode, top = accum->topFiles, cats, wasCanceled]() {
             if (!selfPtr) return;
             selfPtr->m_scanning.store(false);
-            selfPtr->m_scanBtn->setEnabled(true);
-            selfPtr->m_stopBtn->setEnabled(false);
+            if (selfPtr->m_scanOrb) selfPtr->m_scanOrb->setScanning(false);
             selfPtr->m_progressBar->setVisible(false);
             selfPtr->m_rootNode = rootNode;
             selfPtr->m_topFiles = top;
@@ -802,4 +1015,108 @@ void StereoTreeWidget::exportCsvReport() {
            << "\";" << ch->fileCount << ";" << ch->dirCount << "\n";
     }
     m_statusLbl->setText("✓ Отчёт сохранён: " + path);
+}
+
+void StereoTreeWidget::updateFilePreview(const QString& path) {
+    m_prevCurrentPath = path;
+    if (!m_prevImageLbl || !m_prevTextEdit || !m_prevMetaLbl) return;
+    if (m_prevMovie) { m_prevMovie->stop(); delete m_prevMovie; m_prevMovie = nullptr; }
+
+    QFileInfo fi(path);
+    if (!fi.exists()) {
+        m_prevImageLbl->setVisible(true);
+        m_prevTextEdit->setVisible(false);
+        m_prevImageLbl->setPixmap(QPixmap());
+        m_prevImageLbl->setText("Файл недоступен");
+        m_prevMetaLbl->setText(path);
+        return;
+    }
+
+    QString meta = QString("<b>%1</b><br>Путь: %2<br>Размер: %3  •  Изменён: %4")
+        .arg(fi.fileName().isEmpty() ? path : fi.fileName(),
+             QDir::toNativeSeparators(path),
+             fi.isDir() ? "Папка" : formatBytesRu(static_cast<quint64>(fi.size())),
+             fi.lastModified().toString("dd.MM.yyyy HH:mm"));
+    m_prevMetaLbl->setText(meta);
+
+    const QString ext = fi.suffix().toLower();
+    static const QStringList kImgExts = {"png", "jpg", "jpeg", "bmp", "webp", "ico", "gif"};
+    static const QStringList kTxtExts = {"txt", "md", "json", "xml", "ini", "log", "csv", "cpp", "h", "hpp", "c", "py", "js", "ts", "html", "css", "bat", "ps1", "cfg", "yml", "yaml"};
+
+    if (!fi.isDir() && kImgExts.contains(ext)) {
+        m_prevTextEdit->setVisible(false);
+        m_prevImageLbl->setVisible(true);
+        if (ext == "gif") {
+            m_prevMovie = new QMovie(path);
+            if (m_prevMovie->isValid()) {
+                m_prevImageLbl->setMovie(m_prevMovie);
+                m_prevMovie->start();
+                return;
+            }
+            delete m_prevMovie; m_prevMovie = nullptr;
+        }
+        QPixmap pm(path);
+        if (!pm.isNull()) {
+            m_prevImageLbl->setPixmap(pm.scaled(m_prevImageLbl->size().boundedTo(QSize(360, 260)), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            m_prevMetaLbl->setText(meta + QString("<br>Разрешение: %1 × %2 px").arg(pm.width()).arg(pm.height()));
+            return;
+        }
+    } else if (!fi.isDir() && kTxtExts.contains(ext)) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) {
+            QByteArray raw = f.read(16384);
+            m_prevImageLbl->setVisible(false);
+            m_prevTextEdit->setVisible(true);
+            m_prevTextEdit->setPlainText(QString::fromUtf8(raw));
+            return;
+        }
+    }
+
+    // Иконка файла/папки
+    m_prevTextEdit->setVisible(false);
+    m_prevImageLbl->setVisible(true);
+    static QFileIconProvider iconProv;
+    QIcon ic = iconProv.icon(fi);
+    m_prevImageLbl->setPixmap(ic.pixmap(72, 72));
+}
+
+void StereoTreeWidget::loadSecondPaneDir(const QString& dirPath) {
+    if (!m_secondTree) return;
+    QDir d(dirPath);
+    if (!d.exists()) return;
+    m_secondCurrentDir = QDir::toNativeSeparators(d.absolutePath());
+    if (m_secondPathEdit) m_secondPathEdit->setText(m_secondCurrentDir);
+    m_secondTree->clear();
+    static QFileIconProvider iconProv;
+    const auto entries = d.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name);
+    for (const QFileInfo& fi : entries) {
+        auto* it = new QTreeWidgetItem(m_secondTree);
+        it->setIcon(0, iconProv.icon(fi));
+        it->setText(0, fi.fileName());
+        it->setText(1, fi.isDir() ? "<Папка>" : formatBytesRu(static_cast<quint64>(fi.size())));
+        it->setText(2, fi.lastModified().toString("dd.MM.yyyy"));
+        it->setData(0, Qt::UserRole, QDir::toNativeSeparators(fi.absoluteFilePath()));
+    }
+}
+
+void StereoTreeWidget::transferBetweenPanes(bool moveFiles) {
+    StereoTreeNode* src = currentSelectedNode();
+    if (!src || m_secondCurrentDir.isEmpty()) {
+        m_statusLbl->setText("Выберите файл/папку в левом окне Stereo Tree и откройте папку назначения во втором окне.");
+        return;
+    }
+    QString srcPath = QDir::toNativeSeparators(src->fullPath);
+    QString dstDir = QDir::toNativeSeparators(m_secondCurrentDir);
+    std::wstring wSrc = srcPath.toStdWString(); wSrc.push_back(L'\0'); wSrc.push_back(L'\0');
+    std::wstring wDst = dstDir.toStdWString();  wDst.push_back(L'\0'); wDst.push_back(L'\0');
+
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = moveFiles ? FO_MOVE : FO_COPY;
+    op.pFrom = wSrc.c_str();
+    op.pTo = wDst.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
+    if (SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted) {
+        m_statusLbl->setText(QString("✓ %1 завершено → %2").arg(moveFiles ? "Перемещение" : "Копирование", dstDir));
+        loadSecondPaneDir(m_secondCurrentDir);
+    }
 }

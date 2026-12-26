@@ -99,4 +99,7 @@ public:
     QWidget* createVolumesTab();
     QWidget* createOsAndUsbTab();
     QWidget* createDuplicatesAiTab();
+
+signals:
+    void openDriveInTreeRequested(const QString& rootPath);
 };

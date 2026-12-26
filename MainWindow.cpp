@@ -27,6 +27,7 @@
 #include "WindhawkSourceParser.h"
 #include "WindhawkModSandboxWidget.h"
 #include "Win11PerformanceWidget.h"
+#include "StereoDiskHealthWidget.h"
 
 #include <QPainter>
 // Плавный круговой индикатор загрузки поверх активной вкладки (60 FPS, не блокирует интерфейс)
@@ -422,7 +423,7 @@ void MainWindow::setupUi() {
         "Stereo Clean Program",
         "Автозапуск",
         "Службы",
-        "Очистка и ОЗУ",
+        "Stereo BinRAM",
         "Stereo Диспетчер",
         "Обновления",
         "Рекомендуемый софт",
@@ -665,7 +666,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.27", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.28", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -2485,15 +2486,16 @@ QWidget* MainWindow::createBuiltinAppsTab() {
     m_appsViewStack = new QStackedWidget(page);
     m_builtinAppsTable = new QTableWidget(m_appsViewStack);
     m_builtinAppsTable->setColumnCount(4);
-    m_builtinAppsTable->setHorizontalHeaderLabels({"Активно", "Программа / Компонент", "Категория", "Описание"});
+    m_builtinAppsTable->setHorizontalHeaderLabels({"Режим", "Программа / Компонент", "Категория", "Описание"});
     m_builtinAppsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_builtinAppsTable->horizontalHeader()->setStretchLastSection(true);
-    m_builtinAppsTable->setColumnWidth(0, 74);
-    m_builtinAppsTable->setColumnWidth(1, 210);
-    m_builtinAppsTable->setColumnWidth(2, 150);
-    m_builtinAppsTable->setColumnWidth(3, 360);
+    m_builtinAppsTable->setColumnWidth(0, 128);
+    m_builtinAppsTable->setColumnWidth(1, 220);
+    m_builtinAppsTable->setColumnWidth(2, 138);
+    m_builtinAppsTable->setColumnWidth(3, 350);
     m_builtinAppsTable->verticalHeader()->setVisible(false);
-    m_builtinAppsTable->setIconSize(QSize(24, 24));
+    m_builtinAppsTable->verticalHeader()->setDefaultSectionSize(30);
+    m_builtinAppsTable->setIconSize(QSize(26, 26));
     m_builtinAppsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_builtinAppsTable->setStyleSheet(
         "QTableWidget { background-color: rgba(255,255,255,0.05); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; font-size: 12.5px; }"
@@ -2573,6 +2575,26 @@ void MainWindow::reloadBuiltinAppsTable(const QString& categoryFilter) {
     m_builtinAppsTable->setSortingEnabled(false);
     m_builtinAppsTable->blockSignals(true);
     m_builtinAppsTable->setRowCount(0);
+
+    auto makeIconWithPercent = [](const QIcon& base, int pct) -> QIcon {
+        QPixmap pm(32, 32);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setOpacity(0.45);
+        base.paint(&p, 2, 2, 28, 28);
+        p.setOpacity(1.0);
+        p.setPen(QPen(QColor(255, 255, 255, 50), 3.0));
+        p.setBrush(QColor(10, 16, 28, 175));
+        p.drawEllipse(3, 3, 26, 26);
+        p.setPen(QPen(QColor("#38BDF8"), 3.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(3, 3, 26, 26, 90 * 16, -qRound(360.0 * qBound(0, pct, 100) / 100.0) * 16);
+        p.setPen(QColor("#FFFFFF"));
+        p.setFont(QFont("Segoe UI", 7, QFont::Bold));
+        p.drawText(pm.rect(), Qt::AlignCenter, QString("%1%").arg(qBound(0, pct, 100)));
+        return QIcon(pm);
+    };
+
     for (int i = 0; i < m_builtinApps.size(); ++i) {
         const auto& a = m_builtinApps[i];
         QString cat = builtinAppCategory(a);
@@ -2580,17 +2602,80 @@ void MainWindow::reloadBuiltinAppsTable(const QString& categoryFilter) {
 
         int row = m_builtinAppsTable->rowCount();
         m_builtinAppsTable->insertRow(row);
-        auto* chk = new NumericSortItem();
-        chk->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        chk->setCheckState(a.installedOrEnabled ? Qt::Checked : Qt::Unchecked);
-        chk->setData(Qt::UserRole, i);
-        chk->setData(Qt::UserRole + 1, a.installedOrEnabled ? 1 : 0);
 
-        auto* titleItem = new NumericSortItem(BuiltinAppsManager::iconForApp(a), a.title);
-        m_builtinAppsTable->setItem(row, 0, chk);
+        auto* sortStub = new NumericSortItem();
+        sortStub->setData(Qt::UserRole, i);
+        sortStub->setData(Qt::UserRole + 1, static_cast<int>(a.state));
+        m_builtinAppsTable->setItem(row, 0, sortStub);
+
+        QIcon baseIcon = BuiltinAppsManager::iconForApp(a);
+        auto* titleItem = new NumericSortItem(baseIcon, a.title);
         m_builtinAppsTable->setItem(row, 1, titleItem);
         m_builtinAppsTable->setItem(row, 2, new NumericSortItem(cat));
         m_builtinAppsTable->setItem(row, 3, new NumericSortItem(a.description));
+
+        auto* stateCombo = new QComboBox(m_builtinAppsTable);
+        stateCombo->addItem("🟢 Установлен", static_cast<int>(BuiltinAppState::Installed));
+        stateCombo->addItem("❄ Заморожен",  static_cast<int>(BuiltinAppState::Frozen));
+        stateCombo->addItem("🔴 Удалён",     static_cast<int>(BuiltinAppState::Removed));
+        stateCombo->setCurrentIndex(static_cast<int>(a.state));
+        auto styleCombo = [](QComboBox* cb, BuiltinAppState st) {
+            QString bd = (st == BuiltinAppState::Installed) ? "rgba(108,203,95,0.50)"
+                       : (st == BuiltinAppState::Frozen)    ? "rgba(96,205,255,0.55)"
+                                                            : "rgba(255,110,125,0.50)";
+            cb->setStyleSheet(QString("QComboBox{background:rgba(16,22,34,0.92);color:#FFFFFF;border:1px solid %1;border-radius:5px;padding:2px 6px;font-size:11px;font-weight:600;}").arg(bd));
+        };
+        styleCombo(stateCombo, a.state);
+
+        connect(stateCombo, &QComboBox::currentIndexChanged, this, [this, i, row, stateCombo, baseIcon, makeIconWithPercent, styleCombo](int newIdx) {
+            if (i < 0 || i >= m_builtinApps.size()) return;
+            auto target = static_cast<BuiltinAppState>(newIdx);
+            if (m_builtinApps[i].state == target) return;
+            stateCombo->setEnabled(false);
+            if (QTableWidgetItem* tIt = m_builtinAppsTable->item(row, 1)) {
+                tIt->setIcon(makeIconWithPercent(baseIcon, 5));
+            }
+            if (m_appsFeedbackLabel) {
+                m_appsFeedbackLabel->setStyleSheet("color:#60CDFF;font-size:12px;");
+                m_appsFeedbackLabel->setText(QString("⏳ Применяем режим для «%1»…").arg(m_builtinApps[i].title));
+            }
+            BuiltinAppEntry copyEntry = m_builtinApps[i];
+            QPointer<QComboBox> cbPtr(stateCombo);
+            std::thread([this, i, row, copyEntry, target, cbPtr, baseIcon, makeIconWithPercent, styleCombo]() mutable {
+                QString msg;
+                bool ok = BuiltinAppsManager::setAppState(copyEntry, target,
+                    [this, row, baseIcon, makeIconWithPercent](int pct, const QString& stText) {
+                        QMetaObject::invokeMethod(this, [this, row, pct, stText, baseIcon, makeIconWithPercent]() {
+                            if (m_builtinAppsTable && row < m_builtinAppsTable->rowCount()) {
+                                if (QTableWidgetItem* tIt = m_builtinAppsTable->item(row, 1)) {
+                                    tIt->setIcon(makeIconWithPercent(baseIcon, pct));
+                                }
+                            }
+                            if (m_appsFeedbackLabel) m_appsFeedbackLabel->setText("⏳ " + stText);
+                        }, Qt::QueuedConnection);
+                    }, &msg);
+                QMetaObject::invokeMethod(this, [this, i, row, copyEntry, ok, msg, cbPtr, baseIcon, styleCombo]() {
+                    if (i >= 0 && i < m_builtinApps.size()) m_builtinApps[i] = copyEntry;
+                    if (m_builtinAppsTable && row < m_builtinAppsTable->rowCount()) {
+                        if (QTableWidgetItem* tIt = m_builtinAppsTable->item(row, 1)) {
+                            tIt->setIcon(baseIcon);
+                        }
+                    }
+                    if (cbPtr) {
+                        cbPtr->blockSignals(true);
+                        cbPtr->setCurrentIndex(static_cast<int>(copyEntry.state));
+                        styleCombo(cbPtr, copyEntry.state);
+                        cbPtr->setEnabled(true);
+                        cbPtr->blockSignals(false);
+                    }
+                    if (m_appsFeedbackLabel) {
+                        m_appsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
+                        m_appsFeedbackLabel->setText(msg);
+                    }
+                }, Qt::QueuedConnection);
+            }).detach();
+        });
+        m_builtinAppsTable->setCellWidget(row, 0, stateCombo);
     }
     m_builtinAppsTable->blockSignals(false);
     m_builtinAppsTable->setSortingEnabled(true);
@@ -4435,7 +4520,7 @@ void MainWindow::setupRecycleBinTray() {
     QAction* refreshAct = rbMenu->addAction("🔄 Обновить состояние");
     connect(refreshAct, &QAction::triggered, this, [this]() { refreshRecycleBinTray(true); });
 
-    QAction* openCleanerAct = rbMenu->addAction("⚡ Открыть «Очистка и ОЗУ»");
+    QAction* openCleanerAct = rbMenu->addAction("⚡ Открыть «Stereo BinRAM»");
     connect(openCleanerAct, &QAction::triggered, this, [this]() {
         showNormal(); raise(); activateWindow();
         if (m_navButtons.size() > 6) m_navButtons[6]->click();
@@ -10858,10 +10943,42 @@ QWidget* MainWindow::createUpdatesTab() {
                     m_wuTable->setItem(i, 0, kindItem);
                     m_wuTable->setItem(i, 1, new NumericSortItem(it.title));
                     m_wuTable->setItem(i, 2, new NumericSortItem(it.versionInfo));
-                    auto* rowBar = new FluentAnimatedProgressBar(it.kind.contains("Драйвер") ? QColor("#FCE100") : QColor("#60CDFF"), m_wuTable);
-                    rowBar->setLabel(it.selectable ? "Готов к установке" : "Только вручную");
-                    rowBar->setValue(0);
-                    m_wuTable->setCellWidget(i, 3, rowBar);
+                    if (it.selectable) {
+                        auto* rowBar = new FluentAnimatedProgressBar(it.kind.contains("Драйвер") ? QColor("#FCE100") : QColor("#60CDFF"), m_wuTable);
+                        rowBar->setLabel("Готов к установке");
+                        rowBar->setValue(0);
+                        m_wuTable->setCellWidget(i, 3, rowBar);
+                    } else {
+                        // Вместо "Только вручную" — сразу кнопки поиска драйвера в интернете (Catalog / Google) и пересканирования PnP
+                        auto* actBox = new QWidget(m_wuTable);
+                        auto* al = new QHBoxLayout(actBox);
+                        al->setContentsMargins(2, 1, 2, 1);
+                        al->setSpacing(4);
+                        auto* findWebBtn = new QPushButton("🌐 Найти в сети", actBox);
+                        findWebBtn->setCursor(Qt::PointingHandCursor);
+                        findWebBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.20);color:#FFFFFF;border:1px solid rgba(96,205,255,0.45);border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.38);}");
+                        QString hwId = it.actionId;
+                        QString devTitle = it.title;
+                        connect(findWebBtn, &QPushButton::clicked, this, [hwId, devTitle]() {
+                            QString q = hwId.contains('\\') ? hwId : (devTitle + " Windows 11 driver");
+                            QDesktopServices::openUrl(QUrl("https://www.catalog.update.microsoft.com/Search.aspx?q=" + QUrl::toPercentEncoding(q)));
+                            QDesktopServices::openUrl(QUrl("https://www.google.com/search?q=" + QUrl::toPercentEncoding(devTitle + " " + hwId + " driver Windows 11")));
+                        });
+                        auto* fixBtn = new QPushButton("🔧 Починить", actBox);
+                        fixBtn->setCursor(Qt::PointingHandCursor);
+                        fixBtn->setToolTip("Пересканировать оборудование и подхватить драйвер Windows (pnputil)");
+                        fixBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#86EFAC;border:1px solid rgba(108,203,95,0.42);border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:600;}QPushButton:hover{background:rgba(108,203,95,0.34);}");
+                        connect(fixBtn, &QPushButton::clicked, this, [this, devTitle]() {
+                            QProcess::startDetached("pnputil.exe", {"/scan-devices"});
+                            if (m_wuFeedbackLabel) {
+                                m_wuFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+                                m_wuFeedbackLabel->setText("🔧 Запущено пересканирование PnP для «" + devTitle + "».");
+                            }
+                        });
+                        al->addWidget(findWebBtn);
+                        al->addWidget(fixBtn);
+                        m_wuTable->setCellWidget(i, 3, actBox);
+                    }
                 }
                 m_wuTable->setSortingEnabled(true);
                 if (found.isEmpty()) {
@@ -12766,9 +12883,20 @@ QWidget* MainWindow::createStereoOptimaizerTab() {
 
     // Новые расширенные вкладки Stereo Partition Disk
     auto* partTools = new StereoPartitionManagersWidget(page);
+    auto* healthWidget = new StereoDiskHealthWidget(page);
+    auto jumpToStereoTree = [this](const QString& rootPath) {
+        switchTab(15);
+        if (m_stereoTreeWidget && !rootPath.isEmpty()) {
+            m_stereoTreeWidget->startScan(rootPath);
+        }
+    };
+    connect(partTools, &StereoPartitionManagersWidget::openDriveInTreeRequested, this, jumpToStereoTree);
+    connect(healthWidget, &StereoDiskHealthWidget::openDriveInTreeRequested, this, jumpToStereoTree);
+
     tabs->insertTab(0, partTools->createVolumesTab(), "💽 Тома и разделы");
-    tabs->insertTab(1, partTools->createOsAndUsbTab(), "🚀 Перенос ОС и USB");
-    tabs->insertTab(2, partTools->createDuplicatesAiTab(), "🔍 Дубликаты (SHA-256 + ИИ)");
+    tabs->insertTab(1, healthWidget, "🩺 S.M.A.R.T. и тесты (CrystalDisk / Acronis)");
+    tabs->insertTab(2, partTools->createOsAndUsbTab(), "🚀 Перенос ОС и USB");
+    tabs->insertTab(3, partTools->createDuplicatesAiTab(), "🔍 Дубликаты (SHA-256 + ИИ)");
     tabs->addTab(advTab, "⚙ Расширенные настройки");
     tabs->setCurrentIndex(0);
 

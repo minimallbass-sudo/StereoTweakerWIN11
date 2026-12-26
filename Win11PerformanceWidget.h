@@ -5,11 +5,17 @@
 #include <QString>
 #include <QPair>
 #include <QTimer>
+#include <QAbstractButton>
 
 class QLabel;
 class QVBoxLayout;
 class QGridLayout;
 class QScrollArea;
+class QStackedWidget;
+class QSlider;
+class QProgressBar;
+class QPushButton;
+class QCheckBox;
 
 struct PerfDeviceMetric {
     QString id;              // "cpu", "ram", "disk_0", "net", "gpu"
@@ -26,7 +32,27 @@ struct PerfDeviceMetric {
     QVector<QPair<QString, QString>> specRows;   // правая нижняя таблица характеристик
 };
 
-// Мини-график спарклайн внутри карточки слева
+// Круглая анимированная кнопка безопасного разгона GPU (ниже карточки GPU)
+class GpuOcOrbButton : public QAbstractButton {
+    Q_OBJECT
+public:
+    explicit GpuOcOrbButton(QWidget* parent = nullptr);
+    void setActive(bool on);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+
+private:
+    QTimer* m_animTimer = nullptr;
+    qreal m_angle = 0.0;
+    qreal m_pulse = 0.0;
+    bool m_hovered = false;
+    bool m_active = false;
+};
+
+// Мини-график спарклайн внутри карточки слева (гладкая кривая без острых углов)
 class Win11SparklineWidget : public QWidget {
     Q_OBJECT
 public:
@@ -41,7 +67,7 @@ private:
     QColor m_accent = QColor("#38BDF8");
 };
 
-// Большой 60-секундный сетчатый график Windows 11 справа
+// Большой 60-секундный сетчатый график Windows 11 справа (60 FPS плавная анимация + кривые Безье)
 class Win11PerfGraphWidget : public QWidget {
     Q_OBJECT
 public:
@@ -50,14 +76,20 @@ public:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 private:
-    QVector<double> m_vals;
-    QVector<double> m_vals2;
+    QVector<double> m_targetVals;
+    QVector<double> m_displayVals;
+    QVector<double> m_targetVals2;
+    QVector<double> m_displayVals2;
     QColor m_accent = QColor("#38BDF8");
+    QTimer* m_smoothTimer = nullptr;
+    qreal m_slideProgress = 1.0;
 };
 
-// Полная вкладка «Производительность» в стиле Диспетчера задач Windows 11
+// Полная вкладка «Производительность» в стиле Диспетчера задач Windows 11 + Stereo GPU Tuner (MSI Afterburner)
 class Win11PerformanceWidget : public QWidget {
     Q_OBJECT
 public:
@@ -77,17 +109,29 @@ private:
     void rebuildSidebarCards();
     void updateDetailPanel();
     void openRunNewTaskDialog();
+    QWidget* createGpuTunerPanel();
+    void updateGpuTunerLiveTelemetry();
+    void applyGpuTunerPreset(int coreMHz, int memMHz, int powerPct, int tempC, int fanPct, bool fanAuto, const QString& label);
+    void applyGpuSettingsToHardware();
+    void loadGpuProfileSlot(int slot);
+    void saveGpuProfileSlot(int slot);
 
     QTimer* m_timer = nullptr;
     bool m_paused = false;
     bool m_hwInited = false;
-    QString m_selectedId = "cpu";
+    bool m_efficiencyMode = false;
+    QString m_selectedId = "cpu"; // или "gpu_oc" для панели безопасного разгона
 
     // Левая панель карточек
     QWidget* m_sidebarHost = nullptr;
     QVBoxLayout* m_sidebarLayout = nullptr;
+    GpuOcOrbButton* m_gpuOcOrbBtn = nullptr;
+    QPushButton* m_effModeBtn = nullptr;
 
-    // Правая детальная панель
+    // Правая область (переключение между Графиком и Stereo GPU Tuner)
+    QStackedWidget* m_rightStack = nullptr;
+
+    // Правая детальная панель (страница 0)
     QLabel* m_detTitleLbl = nullptr;
     QLabel* m_detModelLbl = nullptr;
     QLabel* m_detAxisLeftLbl = nullptr;
@@ -98,9 +142,34 @@ private:
     QWidget* m_specsHost = nullptr;
     QGridLayout* m_specsGrid = nullptr;
 
+    // Панель безопасного разгона GPU (страница 1, стиль MSI Afterburner)
+    QProgressBar* m_ocCoreBar = nullptr;
+    QLabel* m_ocCoreValLbl = nullptr;
+    QProgressBar* m_ocMemBar = nullptr;
+    QLabel* m_ocMemValLbl = nullptr;
+    QProgressBar* m_ocVoltBar = nullptr;
+    QLabel* m_ocVoltValLbl = nullptr;
+    QProgressBar* m_ocTempBar = nullptr;
+    QLabel* m_ocTempValLbl = nullptr;
+    QSlider* m_ocCoreSlider = nullptr;
+    QLabel* m_ocCoreSliderVal = nullptr;
+    QSlider* m_ocMemSlider = nullptr;
+    QLabel* m_ocMemSliderVal = nullptr;
+    QSlider* m_ocPowerSlider = nullptr;
+    QLabel* m_ocPowerSliderVal = nullptr;
+    QSlider* m_ocTempSlider = nullptr;
+    QLabel* m_ocTempSliderVal = nullptr;
+    QSlider* m_ocFanSlider = nullptr;
+    QLabel* m_ocFanSliderVal = nullptr;
+    QCheckBox* m_ocFanAutoCheck = nullptr;
+    QLabel* m_ocStatusLbl = nullptr;
+    QLabel* m_ocGpuFooterLbl = nullptr;
+    int m_ocActiveSlot = 1;
+    QVector<QPushButton*> m_ocSlotBtns;
+
     QVector<PerfDeviceMetric> m_devices;
 
-    // Кэш аппаратных характеристик (один раз при старте)
+    // Кэш аппаратных характеристик
     QString m_cpuName;
     double m_cpuBaseGhz = 0.0;
     int m_cpuSockets = 1;
@@ -113,23 +182,28 @@ private:
     double m_gpuVramTotalGb = 0.0;
     double m_gpuSharedTotalGb = 0.0;
 
+    // Живые телеметрические данные GPU (для Afterburner-монитора)
+    int m_gpuCoreMhz = 0;
+    int m_gpuMemMhz = 0;
+    int m_gpuPowerW = 0;
+    int m_gpuTempC = 0;
+    int m_gpuUtilPct = 0;
+
     struct DiskStaticInfo {
         int number = 0;
-        QString letters;    // "(C:)"
-        QString mediaType;  // "SSD (NVMe)", "SSD (SATA)", "HDD (SATA)"
+        QString letters;
+        QString mediaType;
         QString model;
         double capacityGb = 0.0;
     };
     QVector<DiskStaticInfo> m_disksStatic;
 
-    // Для дельт счётчиков (CPU, сеть, диски)
     quint64 m_prevIdle = 0, m_prevKernel = 0, m_prevUser = 0;
     bool m_hasPrevCpu = false;
     quint64 m_prevNetIn = 0, m_prevNetOut = 0;
     qint64 m_prevNetMs = 0;
     QString m_netAdapterName = "Ethernet";
     QString m_netConnType = "Локальная сеть";
-    QString m_netIp = "—";
     quint64 m_netLinkMbps = 0;
 
     struct DiskPrevSample {

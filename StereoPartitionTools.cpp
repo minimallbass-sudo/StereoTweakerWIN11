@@ -676,7 +676,17 @@ QWidget* StereoPartitionManagersWidget::createVolumesTab() {
     tbl->verticalHeader()->setVisible(false);
     tbl->setSelectionBehavior(QAbstractItemView::SelectRows);
     tbl->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    tbl->setToolTip("Нажмите дважды по диску с буквой — сразу откроется анализ в Stereo Tree");
     tbl->setStyleSheet("QTableWidget{background:rgba(12,18,30,0.8);color:#F1F5F9;border:1px solid rgba(255,255,255,0.12);border-radius:8px;font-size:12px;}");
+    connect(tbl, &QTableWidget::cellDoubleClicked, this, [this, tbl](int row, int) {
+        if (row < 0) return;
+        QTableWidgetItem* lIt = tbl->item(row, 1);
+        if (!lIt) return;
+        QString letter = lIt->text().trimmed().remove(':');
+        if (letter.size() == 1 && letter[0].isLetter()) {
+            emit openDriveInTreeRequested(letter.toUpper() + ":\\");
+        }
+    });
     root->addWidget(tbl, 1);
 
     // 3 карточки действий в одну сетку: Размер тома, Объединение томов, Конвертация ФС и MBR->GPT

@@ -3,6 +3,7 @@
 #include <QStringList>
 #include <QVector>
 #include <QIcon>
+#include <functional>
 
 enum class BuiltinAppKind {
     AppxStoreApp,
@@ -10,6 +11,12 @@ enum class BuiltinAppKind {
     OneDriveApp,
     EdgeBrowser,
     CopilotApp
+};
+
+enum class BuiltinAppState {
+    Installed = 0,
+    Frozen    = 1,
+    Removed   = 2
 };
 
 struct BuiltinAppEntry {
@@ -22,6 +29,7 @@ struct BuiltinAppEntry {
     QString optionalFeature;
     BuiltinAppKind kind = BuiltinAppKind::AppxStoreApp;
     bool installedOrEnabled = false;
+    BuiltinAppState state = BuiltinAppState::Installed;
 };
 
 struct BuiltinAppProfile {
@@ -34,9 +42,13 @@ struct BuiltinAppProfile {
 
 class BuiltinAppsManager {
 public:
+    using ProgressFn = std::function<void(int percent, const QString& status)>;
+
     static QVector<BuiltinAppEntry> loadApps();
     static QIcon iconForApp(const BuiltinAppEntry& app);
     static bool setAppPresent(BuiltinAppEntry& app, bool present, QString* outputOrError = nullptr);
+    static bool setAppState(BuiltinAppEntry& app, BuiltinAppState targetState,
+                            ProgressFn onProgress = nullptr, QString* outputOrError = nullptr);
     static QVector<BuiltinAppProfile> profiles();
     static int applyProfile(const QString& profileId, QString* summaryOut = nullptr);
 };
