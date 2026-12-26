@@ -430,14 +430,15 @@ void MainWindow::setupUi() {
         "Stereo Mod",
         "Stereo Agent",
         "StereoTalk",
-        "Stereo Optimaizer",
-        "Stereo Switcher"
+        "Stereo Partition Disk",
+        "Stereo Switcher",
+        "Stereo Tree"
     };
     const QStringList tabGlyphs = {
         "\uE713", "\uE8FD", "\uE71D", "\uE74D",
         "\uE7E8", "\uE9F9", "\uE74C", "\uE9D9",
         "\uE895", "\uE719", "\uE950", "\uE99A",
-        "\uE720", "\uEDA2", "\uE765"
+        "\uE720", "\uEDA2", "\uE765", "\uE8B7"
     };
 
     m_navButtons.resize(tabNames.size());
@@ -460,7 +461,8 @@ void MainWindow::setupUi() {
     };
     const QVector<NavGroupDef> navGroups = {
         {"Персонализация", "\uE790", "#60CDFF", {1, 10}},
-        {"Система",        "\uE9D9", "#6CCB5F", {0, 4, 5, 6, 7, 8, 13}},
+        {"Система",        "\uE9D9", "#6CCB5F", {0, 4, 5, 7, 8}},
+        {"Память",         "\uEDA2", "#F59E0B", {13, 15, 6}},
         {"Программы Win",  "\uE71D", "#B4A0FF", {2, 3, 9}},
         {"Помощник",       "\uE99A", "#24D37F", {11, 12, 14}}
     };
@@ -624,7 +626,7 @@ void MainWindow::setupUi() {
         "QPushButton:hover { background-color: rgba(96, 205, 255, 0.26); color: #FFFFFF; }"
     );
     connect(appSettingsSideBtn, &QPushButton::clicked, this, [this, makeTabStyle, tabGlyphs]() {
-        switchTab(15);
+        switchTab(16);
         if (m_pageHeaderTitle) m_pageHeaderTitle->setText("Настройки программы");
         for (int k = 0; k < m_navButtons.size(); ++k) {
             m_navButtons[k]->setStyleSheet(makeTabStyle(false));
@@ -664,7 +666,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.25", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.26", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -1086,11 +1088,13 @@ void MainWindow::setupUi() {
         m_switcherTray->show();
     }
 
+    m_stereoTreeWidget = new StereoTreeWidget(this);
     m_stack->addWidget(createModsTab());
     m_stack->addWidget(createAiTab());
     m_stack->addWidget(m_stereoTalkWidget);
     m_stack->addWidget(createStereoOptimaizerTab());
     m_stack->addWidget(m_stereoSwitcherWidget);
+    m_stack->addWidget(m_stereoTreeWidget);
     m_stack->addWidget(createAppSettingsTab());
     m_tabLoadingOverlay = new CircularLoadingOverlay(m_stack);
     m_stack->installEventFilter(m_tabLoadingOverlay);
@@ -10256,19 +10260,25 @@ QWidget* MainWindow::createUpdatesTab() {
                     m_wuAnimBar->setValue(100);
                     QTimer::singleShot(1400, this, [this]() { if (m_wuAnimBar && !m_wuBusy) m_wuAnimBar->setVisible(false); });
                 }
+                m_wuFoundItems = found;
                 m_wuTable->setSortingEnabled(false);
                 m_wuTable->setRowCount(found.size());
                 for (int i = 0; i < found.size(); ++i) {
                     const auto& it = found[i];
                     auto* kindItem = new NumericSortItem(it.kind);
-                    if (it.kind == "Драйвер") kindItem->setForeground(QColor("#FCE100"));
+                    kindItem->setData(Qt::UserRole, i);
+                    if (it.selectable) {
+                        kindItem->setFlags(kindItem->flags() | Qt::ItemIsUserCheckable);
+                        kindItem->setCheckState(Qt::Checked);
+                    }
+                    if (it.kind.contains("Драйвер")) kindItem->setForeground(QColor("#FCE100"));
                     else if (it.kind == "Компонент Windows") kindItem->setForeground(QColor("#60CDFF"));
                     else kindItem->setForeground(QColor("#6CCB5F"));
                     m_wuTable->setItem(i, 0, kindItem);
                     m_wuTable->setItem(i, 1, new NumericSortItem(it.title));
                     m_wuTable->setItem(i, 2, new NumericSortItem(it.versionInfo));
-                    auto* rowBar = new FluentAnimatedProgressBar(it.kind == "Драйвер" ? QColor("#FCE100") : QColor("#60CDFF"), m_wuTable);
-                    rowBar->setLabel("Ожидает");
+                    auto* rowBar = new FluentAnimatedProgressBar(it.kind.contains("Драйвер") ? QColor("#FCE100") : QColor("#60CDFF"), m_wuTable);
+                    rowBar->setLabel(it.selectable ? "Готов к установке" : "Только вручную");
                     rowBar->setValue(0);
                     m_wuTable->setCellWidget(i, 3, rowBar);
                 }
@@ -10288,52 +10298,72 @@ QWidget* MainWindow::createUpdatesTab() {
         if (m_wuBusy) return;
         m_wuBusy = true;
         upgradeAllBtn->setEnabled(false);
-        if (m_wuAnimBar) {
-            m_wuAnimBar->setAccent(QColor("#6CCB5F"));
-            m_wuAnimBar->setLabel("Автоматическое обновление Windows, драйверов и программ");
-            m_wuAnimBar->setValue(10);
-            m_wuAnimBar->setVisible(true);
-        }
-        // Переключаем индикаторы строк в режим живой анимации загрузки
+
+        // Собираем отмеченные строки из таблицы (или, если таблица пустая — сначала ищем все обновления)
+        QVector<AvailableUpdateItem> selectedItems;
+        QVector<int> selectedRows;
         for (int r = 0; r < m_wuTable->rowCount(); ++r) {
-            if (auto* rb = qobject_cast<FluentAnimatedProgressBar*>(m_wuTable->cellWidget(r, 3))) {
-                rb->setIndeterminate(true);
-                rb->setLabel("Обновление…");
+            auto* kIt = m_wuTable->item(r, 0);
+            if (!kIt) continue;
+            const int origIdx = kIt->data(Qt::UserRole).toInt();
+            if (origIdx < 0 || origIdx >= m_wuFoundItems.size()) continue;
+            if (!m_wuFoundItems[origIdx].selectable) continue;
+            if (kIt->checkState() == Qt::Checked) {
+                selectedItems.append(m_wuFoundItems[origIdx]);
+                selectedRows.append(r);
+                if (auto* rb = qobject_cast<FluentAnimatedProgressBar*>(m_wuTable->cellWidget(r, 3))) {
+                    rb->setValue(2);
+                    rb->setLabel("В очереди…");
+                }
             }
         }
+
+        if (m_wuAnimBar) {
+            m_wuAnimBar->setAccent(QColor("#6CCB5F"));
+            m_wuAnimBar->setLabel(selectedItems.isEmpty()
+                ? "Поиск и установка обновлений Windows, драйверов и программ…"
+                : QString("Установка выбранных обновлений (%1 шт.)…").arg(selectedItems.size()));
+            m_wuAnimBar->setValue(5);
+            m_wuAnimBar->setVisible(true);
+        }
         m_wuFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 12px;");
-        m_wuFeedbackLabel->setText("Запуск автоматического обновления Windows, драйверов и программ...");
-        std::thread([this, upgradeAllBtn]() {
-            UpdateInstallReport rep = UpdatesManager::upgradeAllAutomatically([this](int pct, const QString& st) {
+        m_wuFeedbackLabel->setText("Запуск загрузки и установки обновлений…");
+
+        std::thread([this, upgradeAllBtn, selectedItems, selectedRows]() {
+            UpdateInstallReport rep;
+            auto overallCb = [this](int pct, const QString& st) {
                 QMetaObject::invokeMethod(this, [this, pct, st]() {
                     if (m_wuAnimBar) { m_wuAnimBar->setValue(pct); m_wuAnimBar->setLabel(st); }
                     m_wuFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 12px;");
                     m_wuFeedbackLabel->setText(st);
-                    // Синхронно двигаем шкалы по строкам (драйверы/Windows в первой половине, приложения во второй)
-                    for (int r = 0; r < m_wuTable->rowCount(); ++r) {
-                        auto* rb = qobject_cast<FluentAnimatedProgressBar*>(m_wuTable->cellWidget(r, 3));
-                        auto* kindIt = m_wuTable->item(r, 0);
-                        if (!rb || !kindIt) continue;
-                        bool isWin = (kindIt->text() == "Драйвер" || kindIt->text() == "Компонент Windows");
-                        int rowPct = isWin ? qMin(100, pct * 2) : qMax(0, (pct - 50) * 2);
-                        rb->setValue(rowPct);
-                        rb->setLabel(rowPct >= 100 ? "Готово ✓" : (rowPct > 0 ? "Загрузка / установка" : "В очереди"));
+                }, Qt::QueuedConnection);
+            };
+            auto itemCb = [this](int row, int pct, const QString& st, bool finished, bool ok) {
+                QMetaObject::invokeMethod(this, [this, row, pct, st, finished, ok]() {
+                    if (row < 0 || row >= m_wuTable->rowCount()) return;
+                    if (auto* rb = qobject_cast<FluentAnimatedProgressBar*>(m_wuTable->cellWidget(row, 3))) {
+                        rb->setIndeterminate(false);
+                        rb->setValue(pct);
+                        rb->setLabel(st);
+                        if (finished) {
+                            rb->setAccent(ok ? QColor("#6CCB5F") : QColor("#FF6E7D"));
+                        }
                     }
                 }, Qt::QueuedConnection);
-            });
+            };
+
+            if (!selectedItems.isEmpty()) {
+                rep = UpdatesManager::installItemsWithProgress(selectedItems, selectedRows, itemCb, overallCb);
+            } else {
+                rep = UpdatesManager::upgradeAllAutomatically(overallCb);
+            }
+
             QMetaObject::invokeMethod(this, [this, upgradeAllBtn, rep]() {
                 m_wuBusy = false;
                 upgradeAllBtn->setEnabled(true);
                 if (m_wuAnimBar) {
                     m_wuAnimBar->setValue(100);
                     m_wuAnimBar->setLabel(rep.success ? "Обновление завершено ✓" : "Завершено с замечаниями");
-                }
-                for (int r = 0; r < m_wuTable->rowCount(); ++r) {
-                    if (auto* rb = qobject_cast<FluentAnimatedProgressBar*>(m_wuTable->cellWidget(r, 3))) {
-                        rb->setValue(100);
-                        rb->setAccent(rep.success ? QColor("#6CCB5F") : QColor("#FCE100"));
-                        rb->setLabel(rep.success ? "Готово ✓" : "Проверено");
-                    }
                 }
                 m_wuFeedbackLabel->setStyleSheet(rep.success ? "color: #6CCB5F; font-size: 12px;" : "color: #FCE100; font-size: 12px;");
                 m_wuFeedbackLabel->setText(rep.summary);
@@ -10342,11 +10372,13 @@ QWidget* MainWindow::createUpdatesTab() {
                 dlg.setWindowTitle("Обновление завершено");
                 dlg.setIcon(QMessageBox::Information);
                 dlg.setStyleSheet("QMessageBox { background-color: #1B2028; color: #FFFFFF; } QLabel { color: #FFFFFF; font-size: 12.5px; } QPushButton { background-color: #60CDFF; color: #001F2A; border: none; border-radius: 6px; padding: 6px 14px; font-weight: 700; }");
-                dlg.setText(QString("<b>Обновление системы и программ завершено.</b><br><br>%1<br><br><b>Рекомендуем перезагрузить систему</b>, чтобы все изменения и драйверы корректно применились.").arg(rep.summary));
-                auto* rebootBtn = dlg.addButton("Перезагрузить сейчас", QMessageBox::AcceptRole);
-                dlg.addButton("Позже", QMessageBox::RejectRole);
+                dlg.setText(QString("<b>Обновление системы, драйверов и программ завершено.</b><br><br>%1%2")
+                    .arg(rep.summary,
+                         rep.rebootRequired ? "<br><br><b>Требуется перезагрузка Windows</b> для завершения установки." : ""));
+                auto* rebootBtn = rep.rebootRequired ? dlg.addButton("Перезагрузить сейчас", QMessageBox::AcceptRole) : nullptr;
+                dlg.addButton("Закрыть", QMessageBox::RejectRole);
                 dlg.exec();
-                if (dlg.clickedButton() == rebootBtn) {
+                if (rebootBtn && dlg.clickedButton() == rebootBtn) {
                     QString err;
                     if (!UpdatesManager::restartWindowsNow(&err)) {
                         QMessageBox::warning(this, "Перезагрузка", err);
@@ -11638,12 +11670,11 @@ QWidget* MainWindow::createStereoOptimaizerTab() {
     auto* hdrRow = new QHBoxLayout();
     auto* hdrTextCol = new QVBoxLayout();
     hdrTextCol->setSpacing(2);
-    auto* titleLbl = new QLabel("⚡ Stereo Optimaizer — Умный перенос и сохранность данных", page);
+    auto* titleLbl = new QLabel("💽 Stereo Partition Disk — Управление дисками, разделами, ОС и дубликатами", page);
     titleLbl->setStyleSheet("color: #FFFFFF; font-size: 20px; font-weight: 700;");
     auto* descLbl = new QLabel(
-        "Безопасно разгружает системный диск C: без потери файлов и переустановки программ: "
-        "перенаправляет папки Windows (Загрузки, Документы, Рабочий стол) на другой диск через SHSetKnownFolderPath "
-        "и переносит тяжёлые папки/игры/модели ИИ с прозрачными ссылками NTFS Junction (mklink /J).",
+        "Полный комбайн работы с дисками: изменение размера и объединение томов, конвертация ФС (FAT32/NTFS/exFAT) и MBR→GPT, "
+        "перенос ОС на другой SSD, создание загрузочной USB-флешки, умный поиск дубликатов (SHA-256 + ИИ) и перенос папок через NTFS Junction.",
         page);
     descLbl->setWordWrap(true);
     descLbl->setStyleSheet("color: rgba(255,255,255,0.72); font-size: 12px;");
@@ -12159,7 +12190,14 @@ QWidget* MainWindow::createStereoOptimaizerTab() {
     });
     advL->addWidget(advSaveBtn, 0, Qt::AlignLeft);
     advL->addStretch();
+
+    // Новые расширенные вкладки Stereo Partition Disk
+    auto* partTools = new StereoPartitionManagersWidget(page);
+    tabs->insertTab(0, partTools->createVolumesTab(), "💽 Тома и разделы");
+    tabs->insertTab(1, partTools->createOsAndUsbTab(), "🚀 Перенос ОС и USB");
+    tabs->insertTab(2, partTools->createDuplicatesAiTab(), "🔍 Дубликаты (SHA-256 + ИИ)");
     tabs->addTab(advTab, "⚙ Расширенные настройки");
+    tabs->setCurrentIndex(0);
 
     connect(refreshDrivesBtn, &QAbstractButton::clicked, this, [rebuildDriveCards, reloadKnownTable, reloadJunctions, appendLog]() {
         rebuildDriveCards();

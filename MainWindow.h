@@ -37,6 +37,8 @@
 #include "SelectionTranslator.h"
 #include "StereoSwitcher.h"
 #include "StereoSwitcherWidget.h"
+#include "StereoTreeWidget.h"
+#include "StereoPartitionTools.h"
 #include "PillExpandButton.h"
 #include "StereoTalkEngine.h"
 #include "StereoTalkWidget.h"
@@ -175,6 +177,7 @@ private:
     SelectionTranslator* m_selTranslator = nullptr;
     StereoSwitcherEngine* m_stereoSwitcherEngine = nullptr;
     StereoSwitcherWidget* m_stereoSwitcherWidget = nullptr;
+    StereoTreeWidget* m_stereoTreeWidget = nullptr;
     StereoTalkEngine* m_stereoTalkEngine = nullptr;
     StereoTalkWidget* m_stereoTalkWidget = nullptr;
     StereoTalkIndicatorWidget* m_stereoTalkIndicator = nullptr;
@@ -275,6 +278,7 @@ private:
     FluentAnimatedProgressBar* m_wuAnimBar = nullptr;
     QProgressBar* m_wuProgressBar = nullptr;
     QTableWidget* m_wuTable = nullptr;
+    QVector<AvailableUpdateItem> m_wuFoundItems;
     QLabel* m_wuFeedbackLabel = nullptr;
     bool m_wuBusy = false;
 
