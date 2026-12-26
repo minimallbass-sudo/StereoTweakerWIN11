@@ -664,7 +664,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.20", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.21", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -995,6 +995,96 @@ void MainWindow::setupUi() {
     m_stereoSwitcherEngine->attachStereoTalk(m_stereoTalkEngine);
     if (m_selTranslator) m_selTranslator->attachSwitcher(m_stereoSwitcherEngine);
     m_stereoSwitcherWidget = new StereoSwitcherWidget(m_stereoSwitcherEngine, this);
+
+    // Отдельная динамическая иконка Stereo Switcher в системном трее (RU / EN + меню как в Caramba Switcher)
+    if (QSystemTrayIcon::isSystemTrayAvailable()) {
+        const QString initLang = StereoSwitcherEngine::currentForegroundLayoutCode();
+        m_switcherTray = new QSystemTrayIcon(StereoSwitcherEngine::createCrispTrayIcon(initLang, m_stereoSwitcherEngine->isEnabled()), this);
+        auto refreshSwitcherTray = [this]() {
+            if (!m_switcherTray || !m_stereoSwitcherEngine) return;
+            const QString lang = StereoSwitcherEngine::currentForegroundLayoutCode();
+            const bool en = m_stereoSwitcherEngine->isEnabled();
+            m_switcherTray->setIcon(StereoSwitcherEngine::createCrispTrayIcon(lang, en));
+            m_switcherTray->setToolTip(QString("Stereo Switcher — %1 (%2)\nЛКМ: вкл./выкл. • Двойной клик: настройки")
+                .arg(en ? "Автопереключение ВКЛ" : "Автопереключение ВЫКЛ", lang));
+        };
+        refreshSwitcherTray();
+
+        auto* swMenu = new QMenu(this);
+        swMenu->setStyleSheet(
+            "QMenu { background-color: #161D2A; color: #FFFFFF; border: 1px solid rgba(56,189,248,0.42); border-radius: 8px; padding: 4px; }"
+            "QMenu::item { padding: 6px 14px; border-radius: 5px; font-size: 12px; }"
+            "QMenu::item:selected { background-color: rgba(56,189,248,0.22); }"
+            "QMenu::separator { height: 1px; background: rgba(255,255,255,0.12); margin: 4px 8px; }"
+        );
+        QAction* swAutoAct = swMenu->addAction("✓ Автопереключение (Shift+Shift)");
+        swAutoAct->setCheckable(true);
+        swAutoAct->setChecked(m_stereoSwitcherEngine->isEnabled());
+        connect(swAutoAct, &QAction::toggled, this, [this](bool on) {
+            if (m_stereoSwitcherEngine) m_stereoSwitcherEngine->setEnabled(on);
+        });
+
+        QAction* swSingleAct = swMenu->addAction("Single Shift — смена раскладки");
+        swSingleAct->setCheckable(true);
+        swSingleAct->setChecked(m_stereoSwitcherEngine->settings().singleShiftSwitch);
+        connect(swSingleAct, &QAction::toggled, this, [this](bool on) {
+            if (!m_stereoSwitcherEngine) return;
+            auto s = m_stereoSwitcherEngine->settings();
+            s.singleShiftSwitch = on;
+            m_stereoSwitcherEngine->updateSettings(s);
+        });
+
+        QAction* swAiAct = swMenu->addAction("✨ ИИ-корректор StereoTalk (Alt+Shift+F)");
+        swAiAct->setCheckable(true);
+        swAiAct->setChecked(m_stereoSwitcherEngine->settings().aiAssistEnabled);
+        connect(swAiAct, &QAction::toggled, this, [this](bool on) {
+            if (!m_stereoSwitcherEngine) return;
+            auto s = m_stereoSwitcherEngine->settings();
+            s.aiAssistEnabled = on;
+            m_stereoSwitcherEngine->updateSettings(s);
+        });
+
+        QAction* swBadgeAct = swMenu->addAction("🔵 Круглый бейдж раскладки у курсора");
+        swBadgeAct->setCheckable(true);
+        swBadgeAct->setChecked(m_stereoSwitcherEngine->settings().showLayoutBadge);
+        connect(swBadgeAct, &QAction::toggled, this, [this](bool on) {
+            if (!m_stereoSwitcherEngine) return;
+            auto s = m_stereoSwitcherEngine->settings();
+            s.showLayoutBadge = on;
+            m_stereoSwitcherEngine->updateSettings(s);
+        });
+
+        swMenu->addSeparator();
+        QAction* swOpenAct = swMenu->addAction("⚙ Настройки Stereo Switcher");
+        connect(swOpenAct, &QAction::triggered, this, [this]() {
+            showNormal(); raise(); activateWindow();
+            if (m_navButtons.size() > 14) m_navButtons[14]->click();
+        });
+        QAction* swQuitAct = swMenu->addAction("Выход");
+        connect(swQuitAct, &QAction::triggered, qApp, &QCoreApplication::quit);
+
+        m_switcherTray->setContextMenu(swMenu);
+        connect(m_switcherTray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::DoubleClick) {
+                showNormal(); raise(); activateWindow();
+                if (m_navButtons.size() > 14) m_navButtons[14]->click();
+            } else if (reason == QSystemTrayIcon::Trigger && m_stereoSwitcherEngine) {
+                m_stereoSwitcherEngine->setEnabled(!m_stereoSwitcherEngine->isEnabled());
+            }
+        });
+        connect(m_stereoSwitcherEngine, &StereoSwitcherEngine::layoutChanged, this, [refreshSwitcherTray](const QString&) {
+            refreshSwitcherTray();
+        });
+        connect(m_stereoSwitcherEngine, &StereoSwitcherEngine::settingsChanged, this,
+                [refreshSwitcherTray, swAutoAct, swSingleAct, swAiAct, swBadgeAct](const StereoSwitcherSettings& s) {
+            swAutoAct->blockSignals(true);   swAutoAct->setChecked(s.enabled);              swAutoAct->blockSignals(false);
+            swSingleAct->blockSignals(true); swSingleAct->setChecked(s.singleShiftSwitch);  swSingleAct->blockSignals(false);
+            swAiAct->blockSignals(true);     swAiAct->setChecked(s.aiAssistEnabled);        swAiAct->blockSignals(false);
+            swBadgeAct->blockSignals(true);  swBadgeAct->setChecked(s.showLayoutBadge);     swBadgeAct->blockSignals(false);
+            refreshSwitcherTray();
+        });
+        m_switcherTray->show();
+    }
 
     m_stack->addWidget(createModsTab());
     m_stack->addWidget(createAiTab());

@@ -179,6 +179,7 @@ private:
     StereoTalkWidget* m_stereoTalkWidget = nullptr;
     StereoTalkIndicatorWidget* m_stereoTalkIndicator = nullptr;
     QSystemTrayIcon* m_stereoTalkTray = nullptr;
+    QSystemTrayIcon* m_switcherTray = nullptr;
     QSystemTrayIcon* m_translatorTray = nullptr;
     QAction* m_trayToggleAct = nullptr;
     bool m_sidebarCollapsed = false;

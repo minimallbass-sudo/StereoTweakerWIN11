@@ -10,6 +10,8 @@
 #include <QGuiApplication>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
+#include <QIcon>
 #include <QScreen>
 #include <QSettings>
 #include <QSet>
@@ -251,19 +253,44 @@ HKL findInstalledHklByLang(const QString& codeUpper) {
     return nullptr;
 }
 
+HKL getFocusedKeyboardLayout(HWND* focusOut = nullptr) {
+    HWND fg = GetForegroundWindow();
+    if (focusOut) *focusOut = fg;
+    if (!fg) return GetKeyboardLayout(0);
+    DWORD fgTid = GetWindowThreadProcessId(fg, nullptr);
+    GUITHREADINFO gti{};
+    gti.cbSize = sizeof(gti);
+    HWND target = fg;
+    if (fgTid && GetGUIThreadInfo(fgTid, &gti) && gti.hwndFocus) {
+        target = gti.hwndFocus;
+    }
+    if (focusOut) *focusOut = target;
+    DWORD focusTid = target ? GetWindowThreadProcessId(target, nullptr) : fgTid;
+    HKL hkl = GetKeyboardLayout(focusTid);
+    if (!hkl) hkl = GetKeyboardLayout(fgTid);
+    return hkl;
+}
+
 void requestLayoutSwitch(HWND fg, const QString& targetLangCode = QString()) {
     if (!fg) fg = GetForegroundWindow();
     if (!fg) return;
+    HWND focusWnd = fg;
+    HKL cur = getFocusedKeyboardLayout(&focusWnd);
+
+    auto postToTargets = [&](WPARAM wp, LPARAM lp) {
+        if (focusWnd && focusWnd != fg) {
+            PostMessageW(focusWnd, WM_INPUTLANGCHANGEREQUEST, wp, lp);
+        }
+        PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, wp, lp);
+    };
+
     if (!targetLangCode.isEmpty()) {
         HKL hkl = findInstalledHklByLang(targetLangCode.toUpper());
         if (hkl) {
-            PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(hkl));
+            postToTargets(0, reinterpret_cast<LPARAM>(hkl));
             return;
         }
     }
-    // Переключаем на следующую установленную раскладку
-    DWORD tid = GetWindowThreadProcessId(fg, nullptr);
-    HKL cur = GetKeyboardLayout(tid);
     HKL list[16]{};
     int count = GetKeyboardLayoutList(16, list);
     if (count >= 2) {
@@ -272,9 +299,9 @@ void requestLayoutSwitch(HWND fg, const QString& targetLangCode = QString()) {
             if (list[i] == cur) { curIdx = i; break; }
         }
         HKL nextHkl = list[(curIdx + 1) % count];
-        PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, 0, reinterpret_cast<LPARAM>(nextHkl));
+        postToTargets(0, reinterpret_cast<LPARAM>(nextHkl));
     } else {
-        PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_FORWARD, 0);
+        postToTargets(INPUTLANGCHANGE_FORWARD, 0);
     }
 }
 
@@ -674,12 +701,14 @@ QString StereoSwitcherEngine::convertLayoutSmart(const QString& text) {
     return convertEnToRu(text);
 }
 
-bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word) {
+bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word, bool livePrefix) {
     const QString w = word.trimmed();
-    if (w.size() < 2 || w.size() > 36) return false;
+    const int minLen = livePrefix ? 3 : 2;
+    if (w.size() < minLen || w.size() > 36) return false;
     const QString lower = w.toLower();
     if (protectedEnglishWords().contains(lower)) return false;
-    if (commonWrongEnToRuWords().contains(lower)) return true;
+    if (!livePrefix && commonWrongEnToRuWords().contains(lower)) return true;
+    if (livePrefix && w.size() >= 4 && commonWrongEnToRuWords().contains(lower)) return true;
 
     // Не трогаем URL, email, пути, числа и смешанные слова с цифрами
     if (w.contains("://") || w.contains('@') || w.contains('/') || w.contains('\\')) return false;
@@ -690,7 +719,6 @@ bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word) {
         else if (isLatinLetter(ch)) ++latin;
         else if (isRussianLetter(ch)) ++ru;
         else if (isRuPunctInEn(ch)) {
-            // Знаки [] ; ' , . внутри или в начале слова (например [jhjij, c;fnm, b.ym)
             if (i < w.size() - 1 || ch == '[' || ch == ']' || ch == ';' || ch == '\'') {
                 ++ruPunctInside;
             }
@@ -704,15 +732,17 @@ bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word) {
     for (QChar ch : candRu) if (isRussianVowel(ch)) ++ruVowels;
     for (QChar ch : w) if (isEnglishVowel(ch)) ++enVowels;
 
-    // Знаки [] ; ' внутри слова + наличие русских гласных в кандидате — очень сильный признак RU в EN раскладке
+    // Знаки [] ; ' внутри слова + наличие русских гласных в кандидате — почти 100% RU в EN раскладке
     if (ruPunctInside > 0 && (latin + ruPunctInside) >= 3 && ruVowels > 0) {
         return true;
     }
 
     if (w.size() < 3) return false;
 
-    // Нет английских гласных (a,e,i,o,u,y), но после конвертации в RU гласные есть (ghbdtn, rfr, ltkf, gjbcr, xnj)
-    if (enVowels == 0 && ruVowels > 0 && latin >= 3) {
+    // Нет английских гласных (a,e,i,o,u,y), но после конвертации в RU гласные есть
+    // В livePrefix требуем >= 4 букв (чтобы не ломать короткие EN-префиксы типа "str", "chr", "sch"),
+    // либо точное совпадение с невозможной триграммой ниже
+    if (enVowels == 0 && ruVowels > 0 && latin >= (livePrefix ? 4 : 3)) {
         return true;
     }
 
@@ -722,7 +752,7 @@ bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word) {
         "dtx","enh","yfx","gjv","[jh","gkj","rjz","vj;","ytk","yfl","ye;","[jx","lfd","cvj",
         "cke","gjy","ujn","hf,","ctu","pfd","dxt","plt","crf","gbc","xbn","lth","clt","bcg",
         "lj,","elf","gtht","nfr","nj;","djn","dct","dcz","tcn","pyf","crj","ckj","cnj","cnh",
-        "zcy","k.,","vyt","nt,","ct,","yfc","dfc","pfr","jnr","gjx","gjnj"
+        "zcy","k.,","vyt","nt,","ct,","yfc","dfc","pfr","jnr","gjx","gjnj","vbh","pfv","gjr"
     };
     for (const QString& tri : impossibleEnTrigrams) {
         if (lower.contains(tri) && ruVowels > 0) return true;
@@ -731,11 +761,12 @@ bool StereoSwitcherEngine::looksLikeWrongEnToRu(const QString& word) {
     return false;
 }
 
-bool StereoSwitcherEngine::looksLikeWrongRuToEn(const QString& word) {
+bool StereoSwitcherEngine::looksLikeWrongRuToEn(const QString& word, bool livePrefix) {
     const QString w = word.trimmed();
     if (w.size() < 3 || w.size() > 36) return false;
     const QString lower = w.toLower();
-    if (commonWrongRuToEnWords().contains(lower)) return true;
+    if (!livePrefix && commonWrongRuToEnWords().contains(lower)) return true;
+    if (livePrefix && w.size() >= 4 && commonWrongRuToEnWords().contains(lower)) return true;
 
     int ru = 0, other = 0;
     for (QChar ch : w) {
@@ -749,10 +780,20 @@ bool StereoSwitcherEngine::looksLikeWrongRuToEn(const QString& word) {
     for (QChar ch : w) if (isRussianVowel(ch)) ++ruVowels;
     for (QChar ch : candEn) if (isEnglishVowel(ch)) ++enVowels;
 
-    if (protectedEnglishWords().contains(candEn.toLower())) return true;
+    if (!livePrefix && protectedEnglishWords().contains(candEn.toLower())) return true;
+    if (livePrefix && w.size() >= 4 && protectedEnglishWords().contains(candEn.toLower())) return true;
 
     // Если в "русском" слове нет русских гласных, но в EN-кандидате есть гласные
-    if (ruVowels == 0 && enVowels > 0 && ru >= 3) return true;
+    if (ruVowels == 0 && enVowels > 0 && ru >= (livePrefix ? 4 : 3)) return true;
+
+    // Невозможные в русском сочетания (на лету с 3–4 символов)
+    static const QStringList impossibleRuTrigrams = {
+        "рудд","цщк","пщщ","нщг","срк","цшт","знер","пше","вшы","ыеу","ашк","увп","сщв",
+        "ашд","увш","мшу","сщз","зфы","ыфм","щзу","ыеф","ыещ","здф","еуы","фвь","гыу","оее"
+    };
+    for (const QString& tri : impossibleRuTrigrams) {
+        if (lower.contains(tri) && enVowels > 0) return true;
+    }
 
     // Невозможные начала русских слов
     if (lower.startsWith(QStringLiteral("ъ")) || lower.startsWith(QStringLiteral("ь")) ||
@@ -782,10 +823,44 @@ QString StereoSwitcherEngine::fixDoubleCapitalWord(const QString& word) {
 }
 
 QString StereoSwitcherEngine::currentForegroundLayoutCode() {
-    HWND fg = GetForegroundWindow();
-    if (!fg) return QStringLiteral("EN");
-    DWORD tid = GetWindowThreadProcessId(fg, nullptr);
-    return hklToIsoCode(GetKeyboardLayout(tid));
+    return hklToIsoCode(getFocusedKeyboardLayout());
+}
+
+QIcon StereoSwitcherEngine::createCrispTrayIcon(const QString& langCode, bool enabled) {
+    const QString code = langCode.isEmpty() ? QStringLiteral("EN") : langCode.toUpper().left(2);
+    const bool isRu = (code == "RU");
+    QPixmap pm(256, 256);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::TextAntialiasing);
+
+    const QRectF r(14, 14, 228, 228);
+    QColor accent = !enabled ? QColor("#64748B") : (isRu ? QColor("#38BDF8") : QColor("#F59E0B"));
+    QColor bgTop  = !enabled ? QColor("#1E293B") : (isRu ? QColor("#0E4A7B") : QColor("#8A3D0E"));
+    QColor bgBot  = !enabled ? QColor("#0F172A") : (isRu ? QColor("#0A1D36") : QColor("#2D1408"));
+
+    QLinearGradient bg(r.topLeft(), r.bottomRight());
+    bg.setColorAt(0.0, bgTop);
+    bg.setColorAt(1.0, bgBot);
+    p.setBrush(bg);
+    p.setPen(QPen(accent, 16.0));
+    p.drawEllipse(r);
+
+    // Акцентная зелёная точка внизу, если автопереключение включено
+    if (enabled) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#24D37F"));
+        p.drawEllipse(QPointF(128, 212), 14, 14);
+    }
+
+    p.setPen(enabled ? QColor("#FFFFFF") : QColor("#94A3B8"));
+    QFont f("Segoe UI", 96, QFont::Black);
+    f.setPixelSize(112);
+    p.setFont(f);
+    p.drawText(r.adjusted(0, -10, 0, -10), Qt::AlignCenter, code);
+    p.end();
+    return QIcon(pm);
 }
 
 bool StereoSwitcherEngine::queryCaretOrCursorAnchor(int positionMode, QPoint& outPos, bool* usedCaretOut) {
@@ -1070,13 +1145,16 @@ void StereoSwitcherEngine::playSwitchCue(bool isAi) {
 
 void StereoSwitcherEngine::replaceTypedWordInPlace(int eraseCharsCount, const QString& replacement, const QString& switchToLang) {
     m_injecting.store(true);
-    if (!switchToLang.isEmpty()) {
-        requestLayoutSwitch(GetForegroundWindow(), switchToLang);
-    }
-    sendBackspaces(eraseCharsCount);
-    sendUnicodeText(replacement);
-    QTimer::singleShot(90, this, [this]() {
-        m_injecting.store(false);
+    // Даём целевому окну 18 мс завершить обработку последнего физического нажатия клавиши
+    QTimer::singleShot(18, this, [this, eraseCharsCount, replacement, switchToLang]() {
+        if (!switchToLang.isEmpty()) {
+            requestLayoutSwitch(GetForegroundWindow(), switchToLang);
+        }
+        sendBackspaces(eraseCharsCount);
+        sendUnicodeText(replacement);
+        QTimer::singleShot(90, this, [this]() {
+            m_injecting.store(false);
+        });
     });
 }
 
@@ -1090,6 +1168,58 @@ void StereoSwitcherEngine::onHookCharacter(wchar_t ch, quint32 /*vk*/) {
         m_currentWord.clear();
     }
     m_currentWord.append(QChar(ch));
+
+    // Мгновенное автопереключение НА ЛЕТУ прямо во время печати (как в Caramba / Punto Switcher)
+    if (m_settings.enabled && m_currentWord.size() >= 3 && !isCurrentWindowExcluded()) {
+        const QString word = m_currentWord;
+        const QString lowWord = word.toLower();
+        bool isExcludedWord = false;
+        for (const QString& ex : m_settings.userExceptions) {
+            if (ex.trimmed().toLower() == lowWord) { isExcludedWord = true; break; }
+        }
+        if (!isExcludedWord) {
+            if (looksLikeWrongEnToRu(word, true)) {
+                QString ru = convertEnToRu(word);
+                if (m_settings.fixDoubleCaps) ru = fixDoubleCapitalWord(ru);
+                m_currentWord = ru;
+                replaceTypedWordInPlace(word.size(), ru, QStringLiteral("RU"));
+                ++m_switchesCount;
+                m_lastConvertedOriginal = word;
+                m_lastConvertedResult = ru;
+                m_lastConvertedDelim.clear();
+                m_lastConvertClock.restart();
+                m_lastActionSummary = QString("На лету EN→RU: %1 → %2").arg(word, ru);
+                emit actionLogged(m_lastActionSummary);
+                playSwitchCue(false);
+                if (m_settings.showLayoutBadge && m_badge) {
+                    QPoint anchor;
+                    queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
+                    m_badge->showLayout("RU", anchor, true, "RU", QColor("#24D37F"));
+                }
+                return;
+            }
+            if (looksLikeWrongRuToEn(word, true)) {
+                QString en = convertRuToEn(word);
+                if (m_settings.fixDoubleCaps) en = fixDoubleCapitalWord(en);
+                m_currentWord = en;
+                replaceTypedWordInPlace(word.size(), en, QStringLiteral("EN"));
+                ++m_switchesCount;
+                m_lastConvertedOriginal = word;
+                m_lastConvertedResult = en;
+                m_lastConvertedDelim.clear();
+                m_lastConvertClock.restart();
+                m_lastActionSummary = QString("На лету RU→EN: %1 → %2").arg(word, en);
+                emit actionLogged(m_lastActionSummary);
+                playSwitchCue(false);
+                if (m_settings.showLayoutBadge && m_badge) {
+                    QPoint anchor;
+                    queryCaretOrCursorAnchor(m_settings.badgePositionMode, anchor);
+                    m_badge->showLayout("EN", anchor, true, "EN", QColor("#24D37F"));
+                }
+                return;
+            }
+        }
+    }
 
     if (m_settings.showLayoutBadge && m_badge && m_settings.badgeVisibilityMode != 0) {
         QPoint anchor;
@@ -1524,9 +1654,7 @@ intptr_t __stdcall StereoSwitcherEngine::lowLevelKeyboardProc(int nCode, uintptr
                     if (GetKeyState(VK_CAPITAL) & 0x0001) {
                         keyState[VK_CAPITAL] = 0x01;
                     }
-                    HWND fg = GetForegroundWindow();
-                    DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
-                    HKL hkl = GetKeyboardLayout(tid);
+                    HKL hkl = getFocusedKeyboardLayout();
                     wchar_t outBuf[8]{};
                     // Флаг 0x04 предотвращает сброс состояния dead-keys в Windows 10/11
                     int res = ToUnicodeEx(vk, kb->scanCode, keyState, outBuf, 8, 0x04, hkl);

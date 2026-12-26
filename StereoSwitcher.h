@@ -103,10 +103,11 @@ public:
     static QString convertRuToEn(const QString& text);
     static QString convertEnToRu(const QString& text);
     static QString convertLayoutSmart(const QString& text);
-    static bool looksLikeWrongEnToRu(const QString& word);
-    static bool looksLikeWrongRuToEn(const QString& word);
+    static bool looksLikeWrongEnToRu(const QString& word, bool livePrefix = false);
+    static bool looksLikeWrongRuToEn(const QString& word, bool livePrefix = false);
     static QString fixDoubleCapitalWord(const QString& word);
     static QString currentForegroundLayoutCode();
+    static QIcon createCrispTrayIcon(const QString& langCode, bool enabled);
     static bool queryCaretOrCursorAnchor(int positionMode, QPoint& outPos, bool* usedCaretOut = nullptr);
 
     StereoSwitcherSettings settings() const { return m_settings; }
