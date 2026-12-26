@@ -1,5 +1,6 @@
 #include "StereoSwitcher.h"
 #include "StereoTalkEngine.h"
+#include "SelectionTranslator.h"
 #include "AiAssistant.h"
 #include "AppLogger.h"
 
@@ -1144,18 +1145,52 @@ void StereoSwitcherEngine::playSwitchCue(bool isAi) {
 }
 
 void StereoSwitcherEngine::replaceTypedWordInPlace(int eraseCharsCount, const QString& replacement, const QString& switchToLang) {
+    if (eraseCharsCount <= 0 && replacement.isEmpty()) return;
     m_injecting.store(true);
-    // Даём целевому окну 18 мс завершить обработку последнего физического нажатия клавиши
-    QTimer::singleShot(18, this, [this, eraseCharsCount, replacement, switchToLang]() {
-        if (!switchToLang.isEmpty()) {
-            requestLayoutSwitch(GetForegroundWindow(), switchToLang);
+    HWND targetFg = GetForegroundWindow();
+    QPointer<StereoSwitcherEngine> selfPtr = this;
+
+    // Подавляем реакцию переводчика на внутренний обмен буфером
+    SelectionTranslator::suppressClipboardNotificationsForMs(420);
+
+    std::thread([selfPtr, targetFg, eraseCharsCount, replacement, switchToLang]() {
+        // Даём целевому окну завершить обработку последней нажатой клавиши
+        Sleep(20);
+
+        QString oldClip;
+        const bool hadOld = readClipUnicode(oldClip);
+
+        // 1. Стираем ошибочно набранные символы
+        if (eraseCharsCount > 0) {
+            sendBackspaces(eraseCharsCount);
+            Sleep(20);
         }
-        sendBackspaces(eraseCharsCount);
-        sendUnicodeText(replacement);
-        QTimer::singleShot(90, this, [this]() {
-            m_injecting.store(false);
-        });
-    });
+
+        // 2. Вставляем правильный текст через буфер обмена (100% надёжно для кириллицы во всех приложениях Win11)
+        if (!replacement.isEmpty()) {
+            SelectionTranslator::suppressClipboardNotificationsForMs(420);
+            writeClipUnicode(replacement);
+            Sleep(14);
+            sendCtrlKey('V');
+            Sleep(35);
+        }
+
+        // 3. Переключаем раскладку целевого окна на правильную
+        if (!switchToLang.isEmpty()) {
+            requestLayoutSwitch(targetFg, switchToLang);
+        }
+
+        // 4. Восстанавливаем исходный буфер обмена пользователя
+        Sleep(55);
+        if (hadOld) {
+            SelectionTranslator::suppressClipboardNotificationsForMs(300);
+            writeClipUnicode(oldClip);
+        }
+
+        QMetaObject::invokeMethod(qApp, [selfPtr]() {
+            if (selfPtr) selfPtr->m_injecting.store(false);
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void StereoSwitcherEngine::onHookCharacter(wchar_t ch, quint32 /*vk*/) {
@@ -1169,8 +1204,9 @@ void StereoSwitcherEngine::onHookCharacter(wchar_t ch, quint32 /*vk*/) {
     }
     m_currentWord.append(QChar(ch));
 
-    // Мгновенное автопереключение НА ЛЕТУ прямо во время печати (как в Caramba / Punto Switcher)
-    if (m_settings.enabled && m_currentWord.size() >= 3 && !isCurrentWindowExcluded()) {
+    // Мгновенное автопереключение НА ЛЕТУ прямо во время печати (с 4 символов или при [] ; ' внутри слова)
+    const bool hasRuPunctTrigger = isRuPunctInEn(QChar(ch)) && m_currentWord.size() >= 3;
+    if (m_settings.enabled && (m_currentWord.size() >= 4 || hasRuPunctTrigger) && !isCurrentWindowExcluded()) {
         const QString word = m_currentWord;
         const QString lowWord = word.toLower();
         bool isExcludedWord = false;
@@ -1431,11 +1467,15 @@ void StereoSwitcherEngine::convertSelectedTextInPlace() {
         }
         if (!selected.isEmpty()) {
             const QString conv = StereoSwitcherEngine::convertLayoutSmart(selected);
+            SelectionTranslator::suppressClipboardNotificationsForMs(420);
             writeClipUnicode(conv);
             Sleep(25);
             sendCtrlKey('V');
             Sleep(70);
-            if (hadOld) writeClipUnicode(oldClip);
+            if (hadOld) {
+                SelectionTranslator::suppressClipboardNotificationsForMs(300);
+                writeClipUnicode(oldClip);
+            }
 
             const QString targetLang = (StereoSwitcherEngine::convertEnToRu(selected) == conv)
                 ? QStringLiteral("RU") : QStringLiteral("EN");

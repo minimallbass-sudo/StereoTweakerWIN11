@@ -31,6 +31,8 @@
 #include <thread>
 
 namespace {
+    std::atomic_uint64_t g_suppressClipUntilMs{0};
+
     QString getWindowClassStr(HWND hwnd) {
         if (!hwnd) return {};
         wchar_t buf[256]{};
@@ -1141,6 +1143,10 @@ void SelectionTranslator::setSwitcherBridgeEnabled(bool enabled) {
     if (m_badge) m_badge->setShowSwitcherActions(enabled);
 }
 
+void SelectionTranslator::suppressClipboardNotificationsForMs(int ms) {
+    g_suppressClipUntilMs.store(GetTickCount64() + static_cast<uint64_t>(qMax(0, ms)));
+}
+
 void SelectionTranslator::openSettingsDialog(QWidget* parentWindow) {
     QDialog dlg(parentWindow);
     dlg.setWindowFlags(dlg.windowFlags() | Qt::WindowStaysOnTopHint);
@@ -1299,6 +1305,10 @@ QString SelectionTranslator::tryReadLocalQtSelection() const {
 
 void SelectionTranslator::handleClipboardChanged(const QPoint& cursorPos, bool forceEvenIfSameSeq) {
     if (!m_settings.enabled || m_internalCopyInFlight.load()) return;
+    if (GetTickCount64() < g_suppressClipUntilMs.load()) {
+        m_lastClipSeq = GetClipboardSequenceNumber();
+        return;
+    }
     if (isPointInsideOwnUi(cursorPos)) return;
 
     const quint32 seq = GetClipboardSequenceNumber();

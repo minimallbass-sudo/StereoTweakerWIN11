@@ -174,6 +174,7 @@ public:
     void openSettingsDialog(QWidget* parentWindow = nullptr);
     void attachSwitcher(StereoSwitcherEngine* switcher);
     void setSwitcherBridgeEnabled(bool enabled);
+    static void suppressClipboardNotificationsForMs(int ms);
 
 signals:
     void enabledChanged(bool enabled);

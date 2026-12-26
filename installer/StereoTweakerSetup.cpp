@@ -235,7 +235,7 @@ public:
 
         // Верхняя минималистичная панель
         auto* topBar = new QHBoxLayout();
-        auto* brandPill = new QLabel("STEREOTIPLAB  •  WINDOWS 11  •  v1.2.21", this);
+        auto* brandPill = new QLabel("STEREOTIPLAB  •  WINDOWS 11  •  v1.2.22", this);
         brandPill->setStyleSheet(
             "color: rgba(255,255,255,0.92); background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); "
             "border-radius: 13px; padding: 5px 14px; font-family: 'Segoe UI Variable Display'; font-size: 11px; font-weight: 700; letter-spacing: 2.0px;"
@@ -249,7 +249,7 @@ public:
             const QString repo = QSettings().value("Updates/GithubRepo", "minimallbass-sudo/StereoTweakerWIN11").toString().trimmed();
             if (repo.isEmpty()) {
                 QMessageBox::information(this, "Обновления StereoTweaker Win11",
-                    "Версия установщика: v1.2.21\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
+                    "Версия установщика: v1.2.22\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
                 return;
             }
             const QString apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
@@ -267,13 +267,13 @@ public:
                 return;
             }
             const QString normTag = tag.startsWith('v', Qt::CaseInsensitive) ? tag.mid(1) : tag;
-            if (normTag != "1.2.21") {
+            if (normTag != "1.2.22") {
                 if (QMessageBox::question(this, "Доступно обновление",
-                    QString("Доступна новая версия %1 (текущая v1.2.21).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
+                    QString("Доступна новая версия %1 (текущая v1.2.22).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
                     QDesktopServices::openUrl(QUrl(htmlUrl));
                 }
             } else {
-                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.2.21).");
+                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.2.22).");
             }
         });
         m_stepLbl = new QLabel(this);

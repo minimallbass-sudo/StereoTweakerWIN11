@@ -227,7 +227,7 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("StereoTweaker");
     app.setOrganizationName("StereoTipLab");
-    app.setApplicationVersion("1.2.21");
+    app.setApplicationVersion("1.2.22");
     AppLogger::init();
     app.setFont(QFont("Segoe UI Variable", 10));
     app.setQuitOnLastWindowClosed(false);
