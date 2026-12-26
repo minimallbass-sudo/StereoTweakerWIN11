@@ -1216,38 +1216,51 @@ void WindhawkBridge::setDonateUrl(const QString& url) {
         const QString p = targetProc.toLower();
 
         if (s.contains("virtual-desktop") || s.contains("virtual desktop") || s.contains("виртуальн")) {
-            return "Виртуальные рабочие столы";
+            return "Виртуальные столы";
         }
-        if (s.contains("start-menu") || s.contains("startmenu") || s.contains("start menu") || s.contains("пуск")) {
+        if (s.contains("start-menu") || s.contains("startmenu") || s.contains("start menu") || s.contains("searchhost") ||
+            s.contains("search-bar") || s.contains("start-button") || s.contains("пуск")) {
             return "Меню «Пуск» и поиск";
         }
-        if (s.contains("taskbar") || s.contains("tray") || s.contains("dock") || s.contains("clock") || s.contains("volume-control") || s.contains("трей") || s.contains("панел задач")) {
-            return "Панель задач и системный трей";
+        if (s.contains("clock") || s.contains("tray") || s.contains("systray") || s.contains("system-info") ||
+            s.contains("net-speed") || s.contains("battery") || s.contains("часы") || s.contains("трей")) {
+            return "Трей и часы";
+        }
+        if (s.contains("volume") || s.contains("audio") || s.contains("sound") || s.contains("media") ||
+            s.contains("spotify") || s.contains("music") || s.contains("громкост") || s.contains("звук")) {
+            return "Звук и медиа";
+        }
+        if (s.contains("taskbar") || s.contains("dock") || s.contains("aero-peek") || s.contains("панел задач")) {
+            return "Панель задач";
         }
         if (s.contains("notification") || s.contains("action-center") || s.contains("context-menu") || s.contains("contextmenu") ||
-            s.contains("settings-styler") || s.contains("clipboard") || s.contains("menu-animation") || s.contains("уведомлен") || s.contains("контекстн")) {
-            return "Меню, уведомления и Параметры";
+            s.contains("settings-styler") || s.contains("clipboard") || s.contains("уведомлен") || s.contains("контекстн") || s.contains("параметр")) {
+            return "Уведомления и Параметры";
         }
         if (s.contains("desktop") || s.contains("wallpaper") || s.contains("marquee") || s.contains("parallax") ||
             s.contains("icon-selection") || s.contains("рабоч стол") || s.contains("обои")) {
-            return "Рабочий стол, иконки и обои";
+            return "Рабочий стол и обои";
         }
         if (s.contains("explorer") || s.contains("folder") || s.contains("thumbnail") || s.contains("file-explorer") ||
-            s.contains("проводник") || s.contains("папок") || s.contains("диалог")) {
-            return "Проводник и диалоги файлов";
+            s.contains("dialog") || s.contains("проводник") || s.contains("папок") || s.contains("файл")) {
+            return "Проводник и файлы";
         }
-        if (s.contains("window") || s.contains("animation") || s.contains("wobbly") || s.contains("translucent") ||
-            s.contains("shadow") || s.contains("blur") || s.contains("glass") || s.contains("dwm") ||
-            s.contains("alt-tab") || s.contains("always-on-top") || s.contains("focus-rect") || s.contains("minimize")) {
-            return "Окна, анимации и эффекты DWM";
+        if (s.contains("animation") || s.contains("wobbly") || s.contains("translucent") || s.contains("shadow") ||
+            s.contains("blur") || s.contains("glass") || s.contains("mica") || s.contains("acrylic") ||
+            s.contains("анимац") || s.contains("тени") || s.contains("прозрачн")) {
+            return "Анимации и эффекты";
         }
-        if (s.contains("chrome") || s.contains("firefox") || s.contains("edge") || s.contains("audio") ||
-            s.contains("sound") || s.contains("volume") || s.contains("scroll") || s.contains("mouse") ||
-            s.contains("drag") || s.contains("keyboard") || s.contains("hotkey") || s.contains("caffeine") ||
-            s.contains("word") || p.contains("chrome") || p.contains("msedge") || p.contains("winword")) {
-            return "Система, звук и ввод";
+        if (s.contains("window") || s.contains("titlebar") || s.contains("alt-tab") || s.contains("always-on-top") ||
+            s.contains("focus-rect") || s.contains("minimize") || s.contains("snap") || s.contains("dwm") || s.contains("окн")) {
+            return "Окна и заголовки";
         }
-        return "Окна, анимации и эффекты DWM";
+        if (s.contains("chrome") || s.contains("firefox") || s.contains("edge") || s.contains("scroll") ||
+            s.contains("mouse") || s.contains("drag") || s.contains("keyboard") || s.contains("hotkey") ||
+            s.contains("caffeine") || s.contains("word") || s.contains("browser") ||
+            p.contains("chrome") || p.contains("msedge") || p.contains("firefox") || p.contains("winword")) {
+            return "Ввод, браузеры и система";
+        }
+        return "Ввод, браузеры и система";
     }
 
     bool isWindhawkModVisual(const QString& modId) {
@@ -1469,6 +1482,81 @@ bool WindhawkBridge::saveCurrentAsCustomProfile(const QString& titleRu,
     return true;
 }
 
+bool WindhawkBridge::saveCustomProfileWithMods(const QString& editId,
+                                               const QString& titleRu,
+                                               const QString& descRu,
+                                               const QStringList& modIds,
+                                               const QVector<SystemModItem>& currentMods,
+                                               QString* summaryOut) {
+    QString cleanTitle = titleRu.trimmed();
+    if (cleanTitle.isEmpty()) {
+        if (summaryOut) *summaryOut = "Введите название набора.";
+        return false;
+    }
+    QString displayTitle = cleanTitle.startsWith("★") ? cleanTitle : ("★ " + cleanTitle);
+
+    QJsonObject settingsSnapshot;
+    for (const auto& m : currentMods) {
+        if (!modIds.contains(m.id)) continue;
+        QJsonObject fieldObj;
+        for (const auto& f : m.detailedSettings) {
+            fieldObj.insert(f.key, f.value);
+        }
+        if (!fieldObj.isEmpty()) settingsSnapshot.insert(m.id, fieldObj);
+    }
+
+    QSettings st("StereoTipLab", "StereoTweaker");
+    int count = st.beginReadArray("SavedModProfiles");
+    struct Row { QString id, title, desc, sJson; QStringList ids; };
+    QVector<Row> rows;
+    bool updated = false;
+    QString targetId = editId.startsWith("custom_") ? editId : ("custom_" + QString::number(QDateTime::currentMSecsSinceEpoch()));
+    QString finalDesc = descRu.trimmed().isEmpty()
+        ? QString("Пользовательский набор (%1 модов).").arg(modIds.size())
+        : descRu.trimmed();
+    QString sJsonNew = QString::fromUtf8(QJsonDocument(settingsSnapshot).toJson(QJsonDocument::Compact));
+
+    for (int i = 0; i < count; ++i) {
+        st.setArrayIndex(i);
+        Row r;
+        r.id = st.value("id").toString();
+        r.title = st.value("title").toString();
+        r.desc = st.value("desc").toString();
+        r.ids = st.value("modIds").toStringList();
+        r.sJson = st.value("settingsJson").toString();
+        if (r.id == targetId) {
+            r.title = displayTitle;
+            r.desc = finalDesc;
+            r.ids = modIds;
+            if (!settingsSnapshot.isEmpty()) r.sJson = sJsonNew;
+            updated = true;
+        }
+        rows.append(r);
+    }
+    st.endArray();
+
+    if (!updated) {
+        rows.append({targetId, displayTitle, finalDesc, sJsonNew, modIds});
+    }
+
+    st.beginWriteArray("SavedModProfiles");
+    for (int i = 0; i < rows.size(); ++i) {
+        st.setArrayIndex(i);
+        st.setValue("id", rows[i].id);
+        st.setValue("title", rows[i].title);
+        st.setValue("desc", rows[i].desc);
+        st.setValue("modIds", rows[i].ids);
+        st.setValue("settingsJson", rows[i].sJson);
+    }
+    st.endArray();
+    st.sync();
+
+    if (summaryOut) {
+        *summaryOut = QString("Набор «%1» %2 (%3 модов).").arg(cleanTitle, updated ? "обновлён" : "создан").arg(modIds.size());
+    }
+    return true;
+}
+
 bool WindhawkBridge::deleteCustomProfile(const QString& profileId) {
     QSettings st("StereoTipLab", "StereoTweaker");
     int count = st.beginReadArray("SavedModProfiles");
@@ -1606,21 +1694,25 @@ int WindhawkBridge::applyRecommendedPack(const QString& packId, bool exclusiveIn
 
 static QVector<ModCategoryDef> defaultModCategoryDefs() {
     return {
-        {"cat_taskbar",  "Панель задач и системный трей", "\uE75B", "#60CDFF", true},
-        {"cat_start",    "Меню «Пуск» и поиск",           "\uE770", "#B4A0FF", true},
-        {"cat_notif",    "Меню, уведомления и Параметры", "\uE713", "#FCE100", true},
-        {"cat_explorer", "Проводник и диалоги файлов",    "\uE8B7", "#24D37F", true},
-        {"cat_windows",  "Окна, анимации и эффекты DWM",  "\uE737", "#FF99A4", true},
-        {"cat_desktop",  "Рабочий стол, иконки и обои",   "\uE91B", "#38BDF8", true},
-        {"cat_vdesk",    "Виртуальные рабочие столы",     "\uE7C4", "#A78BFA", true},
-        {"cat_system",   "Система, звук и ввод",          "\uE950", "#FB923C", true}
+        {"cat_taskbar",  "Панель задач",                "\uE75B", "#60CDFF", true},
+        {"cat_tray",     "Трей и часы",                 "\uE916", "#38BDF8", true},
+        {"cat_start",    "Меню «Пуск» и поиск",         "\uE770", "#B4A0FF", true},
+        {"cat_explorer", "Проводник и файлы",           "\uE8B7", "#24D37F", true},
+        {"cat_windows",  "Окна и заголовки",            "\uE737", "#FF99A4", true},
+        {"cat_anim",     "Анимации и эффекты",          "\uE945", "#F472B6", true},
+        {"cat_notif",    "Уведомления и Параметры",     "\uE713", "#FCE100", true},
+        {"cat_desktop",  "Рабочий стол и обои",         "\uE91B", "#34D399", true},
+        {"cat_vdesk",    "Виртуальные столы",           "\uE7C4", "#A78BFA", true},
+        {"cat_audio",    "Звук и медиа",                "\uE767", "#F59E0B", true},
+        {"cat_system",   "Ввод, браузеры и система",    "\uE950", "#FB923C", true}
     };
 }
 
 QVector<ModCategoryDef> WindhawkBridge::loadModCategories() {
     QSettings st("StereoTipLab", "StereoTweaker");
+    const int schemaVer = st.value("ModCategories/SchemaVer", 1).toInt();
     const QByteArray raw = st.value("ModCategories/Json").toByteArray();
-    if (!raw.isEmpty()) {
+    if (schemaVer >= 2 && !raw.isEmpty()) {
         QJsonDocument doc = QJsonDocument::fromJson(raw);
         if (doc.isArray()) {
             QVector<ModCategoryDef> out;
@@ -1653,6 +1745,7 @@ void WindhawkBridge::saveModCategories(const QVector<ModCategoryDef>& cats) {
         arr.append(o);
     }
     QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("ModCategories/SchemaVer", 2);
     st.setValue("ModCategories/Json", QJsonDocument(arr).toJson(QJsonDocument::Compact));
     st.sync();
 }
@@ -1750,31 +1843,31 @@ QVector<SystemModItem> WindhawkBridge::loadMods() {
         mods.append(m);
     };
 
-    addCatalogItem("taskbar-dock-animation", "Масштабирование иконок в стиле Dock", "Панель задач и системный трей", "explorer.exe",
+    addCatalogItem("taskbar-dock-animation", "Масштабирование иконок в стиле Dock", "Панель задач", "explorer.exe",
                    "Увеличивает значки панели задач при наведении курсора в стиле macOS Dock с настройкой кривой плавности, радиуса и режимов совместимости.",
                    "Для чего нужен: добавляет наглядный отклик при наведении на значки на панели задач.", "Модуль панели задач", true, 70);
-    addCatalogItem("taskbar-elastic-pill", "Эластичный индикатор активного окна (WinUI Pill)", "Панель задач и системный трей", "explorer.exe",
+    addCatalogItem("taskbar-elastic-pill", "Эластичный индикатор активного окна (WinUI Pill)", "Панель задач", "explorer.exe",
                    "Пружинный индикатор активного приложения на панели задач с растяжением, сжатием, реакцией на наведение/нажатие и настройкой цветов.",
                    "Для чего нужен: делает переключение между открытыми окнами на панели задач более плавным.", "Модуль панели задач", true, 75);
-    addCatalogItem("taskbar-icon-separators", "Разделители иконок панели задач", "Панель задач и системный трей", "explorer.exe",
+    addCatalogItem("taskbar-icon-separators", "Разделители иконок панели задач", "Панель задач", "explorer.exe",
                    "Добавляет разделители между значками на панели задач с настройкой ширины, угла/прозрачности, своей .ico и быстрым управлением.",
                    "Для чего нужен: визуально разделяет группы закреплённых программ на панели задач.", "Модуль панели задач", true, 50);
-    addCatalogItem("taskbar-system-info", "Системный монитор на панели задач", "Панель задач и системный трей", "explorer.exe",
+    addCatalogItem("taskbar-system-info", "Системный монитор на панели задач", "Трей и часы", "explorer.exe",
                    "Отображает загрузку и температуру CPU/GPU, память RAM/VRAM и скорость сети на панели задач с графиками и переносом между мониторами.",
-                   "Для чего нужен: контроль нагрузки железа и сети в реальном времени прямо в панели задач.", "Модуль панели задач", true, 60);
-    addCatalogItem("taskbar-volume-control-per-app", "Громкость каждого приложения колёсиком", "Панель задач и системный трей", "explorer.exe",
+                   "Для чего нужен: контроль нагрузки железа и сети в реальном времени прямо в панели задач.", "Модуль трея", true, 60);
+    addCatalogItem("taskbar-volume-control-per-app", "Громкость каждого приложения колёсиком", "Звук и медиа", "explorer.exe",
                    "Регулирует громкость конкретного приложения колесом мыши или тачпадом над его кнопкой на панели задач, отключает звук кликом.",
-                   "Для чего нужен: быстрая подстройка громкости отдельного окна без открытия микшера звука.", "Модуль панели задач", true, 80);
-    addCatalogItem("dynamic-taskbar-transparency", "Динамическое затухание и прозрачность панели задач", "Панель задач и системный трей", "explorer.exe",
+                   "Для чего нужен: быстрая подстройка громкости отдельного окна без открытия микшера звука.", "Модуль звука", true, 80);
+    addCatalogItem("dynamic-taskbar-transparency", "Динамическое затухание и прозрачность панели задач", "Панель задач", "explorer.exe",
                    "Меняет прозрачность и стиль фона панели задач (clear, blur, acrylic, native, captured) под рабочий стол, окна, Пуск, поиск и меню трея.",
                    "Для чего нужен: сохраняет лёгкость на рабочем столе и повышает читаемость при открытии меню и окон.", "Модуль панели задач", true, 85);
-    addCatalogItem("windows-11-taskbar-styler", "Стили и темы панели задач Windows 11", "Панель задач и системный трей", "explorer.exe",
+    addCatalogItem("windows-11-taskbar-styler", "Стили и темы панели задач Windows 11", "Панель задач", "explorer.exe",
                    "Применяет темы, стили элементов управления, переменные ресурсов, константы и клик насквозь (clickThroughTaskbar) на панели задач.",
                    "Для чего нужен: глубокая стилизация панели задач и всплывающих панелей трея под единый дизайн.", "Модуль панели задач", true, 80);
-    addCatalogItem("taskbar-restart-explorer", "Пункт «Перезапустить Проводник» в меню панели задач", "Панель задач и системный трей", "explorer.exe",
+    addCatalogItem("taskbar-restart-explorer", "Пункт «Перезапустить Проводник» в меню панели задач", "Панель задач", "explorer.exe",
                    "Добавляет пункт «Перезапустить Проводник» / Restart Explorer в контекстное меню панели задач Windows 11.",
                    "Для чего нужен: быстрый перезапуск оболочки в один клик при зависании или обновлении настроек.", "Модуль панели задач", true, 100);
-    addCatalogItem("taskbar-show-desktop-button-aero-peek", "Aero Peek при наведении на кнопку «Свернуть все окна»", "Панель задач и системный трей", "explorer.exe",
+    addCatalogItem("taskbar-show-desktop-button-aero-peek", "Aero Peek при наведении на кнопку «Свернуть все окна»", "Панель задач", "explorer.exe",
                    "Включает предварительный просмотр рабочего стола (Aero Peek) при наведении курсора на кнопку показа рабочего стола в Windows 11.",
                    "Для чего нужен: мгновенный просмотр рабочего стола без сворачивания всех открытых окон.", "Модуль панели задач", true, 50);
 
@@ -1797,83 +1890,83 @@ QVector<SystemModItem> WindhawkBridge::loadMods() {
                    "Предыдущая версия встроенных тем и стилей для меню «Пуск» и поиска Windows 11.",
                    "Для чего нужен: выбор альтернативного набора стилей оформления «Пуска».", "Модуль Пуска и поиска", false, 50);
 
-    addCatalogItem("explorer-tree-click-expand", "Раскрытие папок по клику в дереве Проводника", "Проводник и диалоги файлов", "explorer.exe",
+    addCatalogItem("explorer-tree-click-expand", "Раскрытие папок по клику в дереве Проводника", "Проводник и файлы", "explorer.exe",
                    "Раскрывает папку по клику на иконке/названии в боковом дереве Проводника; поддерживает сочетания с Ctrl, Alt и Shift.",
                    "Для чего нужен: быстрая навигация по дереву папок без точного попадания в стрелку.", "Модуль Проводника", true, 85);
-    addCatalogItem("explorer-info-bar", "Информационная панель Проводника+", "Проводник и диалоги файлов", "explorer.exe",
+    addCatalogItem("explorer-info-bar", "Информационная панель Проводника+", "Проводник и файлы", "explorer.exe",
                    "Дополняет нижнюю строку Проводника данными о свободном месте на диске, содержимом папки, выделении и метаданных файла (фото/RAW, видео/аудио).",
                    "Для чего нужен: мгновенный просмотр параметров файлов и папок в нижней панели.", "Модуль Проводника", true, 75);
-    addCatalogItem("explorer-hide-focus-border", "Удаление рамки фокуса в Проводнике", "Проводник и диалоги файлов", "explorer.exe",
+    addCatalogItem("explorer-hide-focus-border", "Удаление рамки фокуса в Проводнике", "Проводник и файлы", "explorer.exe",
                    "Убирает белую рамку фокуса вокруг выбранных элементов в современном представлении Проводника Windows 11.",
                    "Для чего нужен: убирает лишнюю рамку вокруг выделенных элементов списка.", "Модуль Проводника", true, 100);
-    addCatalogItem("file-explorer-content-animation", "WinUI-анимация содержимого Проводника", "Проводник и диалоги файлов", "explorer.exe",
+    addCatalogItem("file-explorer-content-animation", "WinUI-анимация содержимого Проводника", "Анимации и эффекты", "explorer.exe",
                    "Плавная анимация переходов (вход, назад/вперёд), бокового дерева и окон свойств, fade через DirectComposition и каскадное появление элементов.",
-                   "Для чего нужен: плавные переходы и анимации при работе с папками в Проводнике.", "Модуль Проводника", true, 70);
-    addCatalogItem("mix-files-and-folders-sorting", "Смешивание файлов и папок при сортировке", "Проводник и диалоги файлов", "explorer.exe",
+                   "Для чего нужен: плавные переходы и анимации при работе с папками в Проводнике.", "Модуль анимаций", true, 70);
+    addCatalogItem("mix-files-and-folders-sorting", "Смешивание файлов и папок при сортировке", "Проводник и файлы", "explorer.exe",
                    "Смешивает файлы и папки по выбранному столбцу в обычных папках файловой системы вместо принудительного вывода папок отдельно.",
                    "Для чего нужен: сквозная сортировка файлов и папок общим списком.", "Модуль Проводника", true, 100);
-    addCatalogItem("modernize-folder-picker-dialog", "Современный диалог выбора папки", "Проводник и диалоги файлов", "* (все процессы)",
+    addCatalogItem("modernize-folder-picker-dialog", "Современный диалог выбора папки", "Проводник и файлы", "* (все процессы)",
                    "Заменяет классический диалог выбора папки SHBrowseForFolderW на современный диалог IFileOpenDialog.",
                    "Для чего нужен: удобный диалог выбора папок в программах со старым окном выбора.", "Модуль Проводника", true, 100);
-    addCatalogItem("explorer-command-bar", "Настройка командной панели Проводника", "Проводник и диалоги файлов", "explorer.exe",
+    addCatalogItem("explorer-command-bar", "Настройка командной панели Проводника", "Проводник и файлы", "explorer.exe",
                    "Добавляет пользовательские команды и выпадающие меню, кнопку New+ с шаблонами и меню оболочки, скрывает лишние элементы.",
                    "Для чего нужен: быстрый доступ к нужным действиям и шаблонам прямо с панели Проводника.", "Модуль Проводника", true, 75);
-    addCatalogItem("enlarged-icons-without-thumbnail-frames", "Увеличенные значки без рамки эскиза", "Проводник и диалоги файлов", "explorer.exe",
+    addCatalogItem("enlarged-icons-without-thumbnail-frames", "Увеличенные значки без рамки эскиза", "Проводник и файлы", "explorer.exe",
                    "Вынимает маленькие значки из рамки эскиза и увеличивает их без размытия в крупных видах SysListView32, а также показывает значки для папок и .lnk.",
                    "Для чего нужен: чёткие крупные значки без белой рамки и превью-эскизов там, где нужен значок.", "Модуль Проводника", true, 80);
 
-    addCatalogItem("wobbly-windows", "«Резиновые» окна (Wobbly Windows)", "Окна, анимации и эффекты DWM", "dwm.exe",
+    addCatalogItem("wobbly-windows", "«Резиновые» окна (Wobbly Windows)", "Анимации и эффекты", "dwm.exe",
                    "Добавляет упругую физику и деформацию окон при перетаскивании, изменении размера, Snap и разворачивании (сетка 4×4).",
-                   "Для чего нужен: плавный эффект упругого движения окон при перетаскивании и масштабировании.", "Модуль окон и DWM", true, 65);
-    addCatalogItem("windows-animations-fork", "Расширенные анимации окон Windows", "Окна, анимации и эффекты DWM", "dwm.exe",
+                   "Для чего нужен: плавный эффект упругого движения окон при перетаскивании и масштабировании.", "Модуль анимаций", true, 65);
+    addCatalogItem("windows-animations-fork", "Расширенные анимации окон Windows", "Анимации и эффекты", "dwm.exe",
                    "Плавные эффекты сворачивания, восстановления, открытия, закрытия и переключения окон с рендером CPU + D3D11/DirectComposition.",
-                   "Для чего нужен: более выразительные анимации окон при работе на рабочем столе.", "Модуль окон и DWM", true, 70);
-    addCatalogItem("always-on-top", "Закрепление окон поверх всех (Always On Top)", "Окна, анимации и эффекты DWM", "windhawk.exe / целевые окна",
+                   "Для чего нужен: более выразительные анимации окон при работе на рабочем столе.", "Модуль анимаций", true, 70);
+    addCatalogItem("always-on-top", "Закрепление окон поверх всех (Always On Top)", "Окна и заголовки", "windhawk.exe / целевые окна",
                    "Закрепляет окна поверх остальных (по умолчанию Ctrl+Alt+T), меняет прозрачность, рисует рамку, воспроизводит звук и показывает статус.",
-                   "Для чего нужен: удержание важного окна поверх всех остальных программ.", "Модуль окон и DWM", true, 80);
-    addCatalogItem("stereotiplab-translucent-windows-mod", "Полупрозрачные окна Windows (StereoTipLab)", "Окна, анимации и эффекты DWM", "целевые процессы окон",
+                   "Для чего нужен: удержание важного окна поверх всех остальных программ.", "Модуль окон", true, 80);
+    addCatalogItem("stereotiplab-translucent-windows-mod", "Полупрозрачные окна Windows (StereoTipLab)", "Анимации и эффекты", "целевые процессы окон",
                    "Применяет Blur, Acrylic, Mica и MicaAlt к окнам и меню с правилами для конкретных приложений и настройкой рендеринга текста.",
-                   "Для чего нужен: полупрозрачность и размытие фона окон в стиле Windows 11.", "Модуль окон и DWM", true, 80);
-    addCatalogItem("native-shadow-tuner", "Тонкая настройка теней окон", "Окна, анимации и эффекты DWM", "dwm.exe",
+                   "Для чего нужен: полупрозрачность и размытие фона окон в стиле Windows 11.", "Модуль эффектов", true, 80);
+    addCatalogItem("native-shadow-tuner", "Тонкая настройка теней окон", "Анимации и эффекты", "dwm.exe",
                    "Регулирует интенсивность, размер/размытие и динамическое поведение теней окон в DWM относительно источника света.",
-                   "Для чего нужен: точная настройка глубины и мягкости теней под тему оформления.", "Модуль окон и DWM", true, 60);
-    addCatalogItem("no-focus-rectangle", "Скрытие пунктирной рамки фокуса", "Окна, анимации и эффекты DWM", "explorer.exe",
+                   "Для чего нужен: точная настройка глубины и мягкости теней под тему оформления.", "Модуль эффектов", true, 60);
+    addCatalogItem("no-focus-rectangle", "Скрытие пунктирной рамки фокуса", "Окна и заголовки", "explorer.exe",
                    "Отключает пунктирный прямоугольник фокуса DrawFocusRect при выделении и снятии выделения элементов.",
-                   "Для чего нужен: убирает пунктирные рамки фокуса в интерфейсе.", "Модуль окон и DWM", true, 100);
-    addCatalogItem("minimize-to-tray", "Сворачивание окон в трей правым кликом", "Окна, анимации и эффекты DWM", "windhawk.exe (отдельный процесс)",
+                   "Для чего нужен: убирает пунктирные рамки фокуса в интерфейсе.", "Модуль окон", true, 100);
+    addCatalogItem("minimize-to-tray", "Сворачивание окон в трей правым кликом", "Окна и заголовки", "windhawk.exe (отдельный процесс)",
                    "Сворачивает окна в системный трей по правому клику на кнопке сворачивания с правилами заголовков, исключениями и автопином.",
-                   "Для чего нужен: скрытие фоновых окон в трей без засорения панели задач.", "Модуль окон и DWM", true, 75);
+                   "Для чего нужен: скрытие фоновых окон в трей без засорения панели задач.", "Модуль окон", true, 75);
 
-    addCatalogItem("desktop-icon-selection-style", "Стиль выделения значков рабочего стола", "Рабочий стол, иконки и обои", "explorer.exe",
+    addCatalogItem("desktop-icon-selection-style", "Стиль выделения значков рабочего стола", "Рабочий стол и обои", "explorer.exe",
                    "Настраивает ширину, скругление, квадратную форму, заливку, свечение и стиль рамки выделения/наведения на значках рабочего стола.",
                    "Для чего нужен: аккуратное выделение значков без слипания соседних плашек.", "Модуль рабочего стола", true, 75);
-    addCatalogItem("desktop-marquee-fade", "Плавное затухание рамки выделения на рабочем столе", "Рабочий стол, иконки и обои", "explorer.exe",
+    addCatalogItem("desktop-marquee-fade", "Плавное затухание рамки выделения на рабочем столе", "Рабочий стол и обои", "explorer.exe",
                    "Плавно растворяет прямоугольник выделения на рабочем столе после отпускания кнопки мыши с настройкой скорости, длительности и цветов.",
                    "Для чего нужен: плавное исчезновение рамки выделения вместо резкого отключения.", "Модуль рабочего стола", true, 70);
-    addCatalogItem("live-video-wallpaper", "Живые видео-обои рабочего стола", "Рабочий стол, иконки и обои", "explorer.exe",
+    addCatalogItem("live-video-wallpaper", "Живые видео-обои рабочего стола", "Рабочий стол и обои", "explorer.exe",
                    "Воспроизводит локальные видеофайлы на рабочем столе через Media Foundation и Direct3D 11 с автопаузой при батарее/окнах и профайлером.",
                    "Для чего нужен: живой видеофон на рабочем столе с аппаратным ускорением и экономией ресурсов.", "Модуль рабочего стола", true, 70);
-    addCatalogItem("zen-desktop-toggle-icons", "Переключение и автосокрытие иконок рабочего стола", "Рабочий стол, иконки и обои", "explorer.exe",
+    addCatalogItem("zen-desktop-toggle-icons", "Переключение и автосокрытие иконок рабочего стола", "Рабочий стол и обои", "explorer.exe",
                    "Скрывает и показывает значки рабочего стола по двойному клику по пустому месту и по таймеру простоя с автовосстановлением.",
                    "Для чего нужен: быстрая очистка рабочего стола от ярлыков и автоматическое возвращение при работе.", "Модуль рабочего стола", true, 65);
-    addCatalogItem("desktop-window-cards", "Карточки свёрнутых окон на рабочем столе", "Рабочий стол, иконки и обои", "windhawk.exe (отдельный процесс)",
+    addCatalogItem("desktop-window-cards", "Карточки свёрнутых окон на рабочем столе", "Рабочий стол и обои", "windhawk.exe (отдельный процесс)",
                    "Отображает свёрнутые окна в виде карточек с DWM-эскизами поверх рабочего стола с перетаскиванием, сеткой и drag-and-drop.",
                    "Для чего нужен: быстрый визуальный доступ к свёрнутым окнам прямо на рабочем столе.", "Модуль рабочего стола", true, 65);
-    addCatalogItem("parallax-wallpaper", "Параллакс-обои с 3D-перспективой и HDR", "Рабочий стол, иконки и обои", "windhawk.exe (отдельный процесс)",
+    addCatalogItem("parallax-wallpaper", "Параллакс-обои с 3D-перспективой и HDR", "Рабочий стол и обои", "windhawk.exe (отдельный процесс)",
                    "Плавное смещение и 3D-наклон обоев по курсору с профилями движения, поддержкой нескольких экранов, HDR и D2D/DComp.",
                    "Для чего нужен: добавляет глубину и плавную реакцию обоев на движение курсора.", "Модуль рабочего стола", true, 70);
-    addCatalogItem("desktop-icons-view", "Режим отображения иконок рабочего стола", "Рабочий стол, иконки и обои", "explorer.exe",
+    addCatalogItem("desktop-icons-view", "Режим отображения иконок рабочего стола", "Рабочий стол и обои", "explorer.exe",
                    "Переключает вид значков рабочего стола (список, таблица, мелкие значки, плитка) и задаёт ширину столбца и монитор.",
                    "Для чего нужен: упорядочивание значков рабочего стола в список или таблицу.", "Модуль рабочего стола", true, 50);
 
-    addCatalogItem("faster-virtual-desktop-switching", "Ускорение переключения виртуальных столов", "Виртуальные рабочие столы", "explorer.exe",
+    addCatalogItem("faster-virtual-desktop-switching", "Ускорение переключения виртуальных столов", "Виртуальные столы", "explorer.exe",
                    "Ограничивает размер эскизов обоев при переключении виртуальных рабочих столов в Windows 11.",
                    "Для чего нужен: снижает задержку перед стартом анимации смены рабочего стола.", "Модуль виртуальных столов", true, 80);
-    addCatalogItem("prevent-virtual-desktop-stealing", "Не перетягивать на другой рабочий стол", "Виртуальные рабочие столы", "explorer.exe",
+    addCatalogItem("prevent-virtual-desktop-stealing", "Не перетягивать на другой рабочий стол", "Виртуальные столы", "explorer.exe",
                    "Притягивает окно с другого виртуального рабочего стола на текущий вместо автоматического переключения самого рабочего стола.",
                    "Для чего нужен: предотвращает внезапный прыжок на другой рабочий стол при активации окна.", "Модуль виртуальных столов", true, 85);
 
-    addCatalogItem("menu_speed", "Скорость открытия меню Windows", "Окна, анимации и эффекты DWM", "explorer.exe / система",
+    addCatalogItem("menu_speed", "Скорость открытия меню Windows", "Анимации и эффекты", "explorer.exe / система",
                    "Настраивает задержку появления всплывающих и контекстных меню в миллисекундах.",
                    "Для чего нужен: ускоряет отклик контекстных и выпадающих меню Windows.", "Системный параметр Win 11",
                    menuDelay < 400, qBound(0, (400 - menuDelay) * 100 / 400, 100));

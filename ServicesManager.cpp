@@ -2,8 +2,21 @@
 #include <windows.h>
 #include <psapi.h>
 #include <QSettings>
+#include <QSet>
+#include <algorithm>
 
 namespace {
+    QString startTypeToRu(DWORD t) {
+        switch (t) {
+        case SERVICE_AUTO_START:   return "Авто";
+        case SERVICE_DEMAND_START: return "Вручную";
+        case SERVICE_DISABLED:     return "Отключена";
+        case SERVICE_BOOT_START:
+        case SERVICE_SYSTEM_START: return "Система";
+        default:                   return "Вручную";
+        }
+    }
+
     DWORD queryCurrentStartType(SC_HANDLE hSvc) {
         DWORD cfgBytes = 0;
         QueryServiceConfigW(hSvc, nullptr, 0, &cfgBytes);
@@ -16,12 +29,13 @@ namespace {
         return SERVICE_DEMAND_START;
     }
 
-    bool queryServiceState(SC_HANDLE hScm, const QString& svcName, bool& outEnabled, bool& outRunning, quint32& outPid, double& outRamMb, int& outLoadPct, bool& outReboot) {
+    bool queryServiceState(SC_HANDLE hScm, const QString& svcName, bool& outEnabled, bool& outRunning, quint32& outPid, double& outRamMb, int& outLoadPct, bool& outReboot, QString* outStartText = nullptr, QString* outDesc = nullptr) {
         outEnabled = true;
         outRunning = false;
         outPid = 0;
         outRamMb = 0.0;
         outLoadPct = 0;
+        if (outStartText) *outStartText = "Вручную";
         static const QStringList kRebootSvcs = {
             "SysMain", "WSearch", "Spooler", "DiagTrack", "BITS", "wuauserv", "UsoSvc", "Themes", "LanmanServer", "LanmanWorkstation"
         };
@@ -62,6 +76,19 @@ namespace {
             auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
             if (QueryServiceConfigW(hSvc, cfg, cfgBytes, &cfgBytes)) {
                 outEnabled = (cfg->dwStartType != SERVICE_DISABLED);
+                if (outStartText) *outStartText = startTypeToRu(cfg->dwStartType);
+            }
+        }
+
+        if (outDesc) {
+            DWORD descBytes = 0;
+            QueryServiceConfig2W(hSvc, SERVICE_CONFIG_DESCRIPTION, nullptr, 0, &descBytes);
+            if (descBytes > 0 && descBytes < 16384) {
+                QByteArray dbuf(static_cast<int>(descBytes), 0);
+                if (QueryServiceConfig2W(hSvc, SERVICE_CONFIG_DESCRIPTION, reinterpret_cast<LPBYTE>(dbuf.data()), descBytes, &descBytes)) {
+                    auto* sd = reinterpret_cast<SERVICE_DESCRIPTIONW*>(dbuf.data());
+                    if (sd->lpDescription) *outDesc = QString::fromWCharArray(sd->lpDescription).simplified();
+                }
             }
         }
 
@@ -434,15 +461,76 @@ QVector<WindowsServiceInfo> ServicesManager::loadServices() {
         "Осторожно", true, false
     });
 
-    SC_HANDLE hScm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    SC_HANDLE hScm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
     QVector<WindowsServiceInfo> existingList;
-    existingList.reserve(list.size());
+    existingList.reserve(320);
+    QSet<QString> seenLower;
+
     for (auto& s : list) {
-        if (queryServiceState(hScm, s.serviceName, s.isEnabled, s.isRunning, s.pid, s.ramMb, s.loadPercent, s.needsReboot)) {
+        s.isCurated = true;
+        if (queryServiceState(hScm, s.serviceName, s.isEnabled, s.isRunning, s.pid, s.ramMb, s.loadPercent, s.needsReboot, &s.startTypeText)) {
             existingList.append(s);
+            seenLower.insert(s.serviceName.toLower());
         }
     }
-    if (hScm) CloseServiceHandle(hScm);
+
+    // Перечисляем ВСЕ остальные службы из стандартного диспетчера служб Windows (services.msc)
+    if (hScm) {
+        static const QSet<QString> kCriticalSvcs = {
+            "rpcss", "dcomlaunch", "rpceptmapper", "lsm", "samss", "eventlog", "plugplay",
+            "power", "profsvc", "usermanager", "brokerinfrastructure", "systemeventsbroker",
+            "bfe", "mpssvc", "dhcp", "dnscache", "nsi", "netprofm", "nlasvc", "audiosrv",
+            "audioendpointbuilder", "themes", "winmgmt", "schedule", "cryptsvc", "windefend",
+            "securityhealthservice", "wscsvc", "trustedinstaller", "coremessagingregistrar",
+            "staterepository", "gpsvc", "lanmanworkstation", "lanmanserver", "wlansvc"
+        };
+
+        DWORD bytesNeeded = 0, servicesReturned = 0, resumeHandle = 0;
+        EnumServicesStatusExW(hScm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_STATE_ALL,
+                              nullptr, 0, &bytesNeeded, &servicesReturned, &resumeHandle, nullptr);
+        if (bytesNeeded > 0) {
+            QByteArray enumBuf(static_cast<int>(bytesNeeded), 0);
+            if (EnumServicesStatusExW(hScm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_STATE_ALL,
+                                      reinterpret_cast<LPBYTE>(enumBuf.data()), bytesNeeded,
+                                      &bytesNeeded, &servicesReturned, &resumeHandle, nullptr)) {
+                auto* entries = reinterpret_cast<ENUM_SERVICE_STATUS_PROCESSW*>(enumBuf.data());
+                QVector<WindowsServiceInfo> extraList;
+                extraList.reserve(static_cast<int>(servicesReturned));
+                for (DWORD i = 0; i < servicesReturned; ++i) {
+                    QString sName = QString::fromWCharArray(entries[i].lpServiceName);
+                    QString low = sName.toLower();
+                    if (sName.isEmpty() || seenLower.contains(low)) continue;
+                    seenLower.insert(low);
+
+                    WindowsServiceInfo info;
+                    info.serviceName = sName;
+                    info.displayName = QString::fromWCharArray(entries[i].lpDisplayName);
+                    if (info.displayName.isEmpty()) info.displayName = sName;
+                    info.isCurated = false;
+
+                    QString sysDesc;
+                    queryServiceState(hScm, sName, info.isEnabled, info.isRunning, info.pid, info.ramMb, info.loadPercent, info.needsReboot, &info.startTypeText, &sysDesc);
+                    info.whatItDoes = sysDesc.isEmpty() ? "Стандартная служба Windows / установленного ПО." : sysDesc;
+
+                    if (kCriticalSvcs.contains(low)) {
+                        info.safetyTag = "Системная";
+                        info.consequences = "Критическая служба Windows — отключение может нарушить работу сети, звука или системы.";
+                        info.whoCanDisable = "Не рекомендуется отключать";
+                    } else {
+                        info.safetyTag = "Стандартная";
+                        info.consequences = "Зависит от программ и компонентов Windows, использующих эту службу.";
+                        info.whoCanDisable = "Только при понимании назначения службы";
+                    }
+                    extraList.append(info);
+                }
+                std::sort(extraList.begin(), extraList.end(), [](const WindowsServiceInfo& a, const WindowsServiceInfo& b) {
+                    return a.displayName.localeAwareCompare(b.displayName) < 0;
+                });
+                existingList.append(extraList);
+            }
+        }
+        CloseServiceHandle(hScm);
+    }
 
     return existingList;
 }
@@ -507,7 +595,87 @@ bool ServicesManager::setServiceEnabled(WindowsServiceInfo& svc, bool enable, QS
     }
 
     svc.isEnabled = enable;
+    svc.startTypeText = startTypeToRu(newStartType);
     CloseServiceHandle(hSvc);
     CloseServiceHandle(hScm);
+    return true;
+}
+
+bool ServicesManager::startServiceNow(WindowsServiceInfo& svc, QString* errorOut) {
+    SC_HANDLE hScm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!hScm) { if (errorOut) *errorOut = "Запустите от имени администратора."; return false; }
+    SC_HANDLE hSvc = OpenServiceW(hScm, svc.serviceName.toStdWString().c_str(), SERVICE_START | SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG);
+    if (!hSvc) {
+        DWORD err = GetLastError();
+        CloseServiceHandle(hScm);
+        if (errorOut) *errorOut = QString("Нет доступа к службе %1 (код %2).").arg(svc.serviceName).arg(err);
+        return false;
+    }
+    if (!svc.isEnabled) {
+        ChangeServiceConfigW(hSvc, SERVICE_NO_CHANGE, SERVICE_DEMAND_START, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+        svc.isEnabled = true;
+        svc.startTypeText = "Вручную";
+    }
+    BOOL ok = StartServiceW(hSvc, 0, nullptr);
+    DWORD err = GetLastError();
+    CloseServiceHandle(hSvc);
+    CloseServiceHandle(hScm);
+    if (!ok && err != ERROR_SERVICE_ALREADY_RUNNING) {
+        if (errorOut) *errorOut = QString("Не удалось запустить %1 (код %2).").arg(svc.serviceName).arg(err);
+        return false;
+    }
+    svc.isRunning = true;
+    return true;
+}
+
+bool ServicesManager::stopServiceNow(WindowsServiceInfo& svc, QString* errorOut) {
+    SC_HANDLE hScm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!hScm) { if (errorOut) *errorOut = "Запустите от имени администратора."; return false; }
+    SC_HANDLE hSvc = OpenServiceW(hScm, svc.serviceName.toStdWString().c_str(), SERVICE_STOP | SERVICE_QUERY_STATUS);
+    if (!hSvc) {
+        DWORD err = GetLastError();
+        CloseServiceHandle(hScm);
+        if (errorOut) *errorOut = QString("Нет доступа к службе %1 (код %2).").arg(svc.serviceName).arg(err);
+        return false;
+    }
+    SERVICE_STATUS st{};
+    BOOL ok = ControlService(hSvc, SERVICE_CONTROL_STOP, &st);
+    DWORD err = GetLastError();
+    CloseServiceHandle(hSvc);
+    CloseServiceHandle(hScm);
+    if (!ok && err != ERROR_SERVICE_NOT_ACTIVE) {
+        if (errorOut) *errorOut = QString("Не удалось остановить %1 (код %2).").arg(svc.serviceName).arg(err);
+        return false;
+    }
+    svc.isRunning = false;
+    return true;
+}
+
+bool ServicesManager::setServiceStartType(WindowsServiceInfo& svc, int mode, QString* errorOut) {
+    DWORD newType = (mode == 0) ? SERVICE_AUTO_START : ((mode == 1) ? SERVICE_DEMAND_START : SERVICE_DISABLED);
+    SC_HANDLE hScm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!hScm) { if (errorOut) *errorOut = "Запустите от имени администратора."; return false; }
+    SC_HANDLE hSvc = OpenServiceW(hScm, svc.serviceName.toStdWString().c_str(), SERVICE_CHANGE_CONFIG | SERVICE_STOP);
+    if (!hSvc) {
+        DWORD err = GetLastError();
+        CloseServiceHandle(hScm);
+        if (errorOut) *errorOut = QString("Нет доступа к службе %1 (код %2).").arg(svc.serviceName).arg(err);
+        return false;
+    }
+    BOOL ok = ChangeServiceConfigW(hSvc, SERVICE_NO_CHANGE, newType, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    DWORD err = GetLastError();
+    if (ok && newType == SERVICE_DISABLED) {
+        SERVICE_STATUS st{};
+        ControlService(hSvc, SERVICE_CONTROL_STOP, &st);
+        svc.isRunning = false;
+    }
+    CloseServiceHandle(hSvc);
+    CloseServiceHandle(hScm);
+    if (!ok) {
+        if (errorOut) *errorOut = QString("Ошибка смены типа запуска %1 (код %2).").arg(svc.serviceName).arg(err);
+        return false;
+    }
+    svc.isEnabled = (newType != SERVICE_DISABLED);
+    svc.startTypeText = startTypeToRu(newType);
     return true;
 }

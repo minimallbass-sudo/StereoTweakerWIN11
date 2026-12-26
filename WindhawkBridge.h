@@ -97,6 +97,7 @@ static QStringList defenderExclusionPaths();
     static int applyRecommendedPack(const QString& packId, bool exclusiveInCatalog, QString* summaryOut = nullptr);
     static QVector<RecommendedModPack> loadCustomProfiles();
     static bool saveCurrentAsCustomProfile(const QString& titleRu, const QVector<SystemModItem>& currentMods, QString* summaryOut = nullptr);
+    static bool saveCustomProfileWithMods(const QString& editId, const QString& titleRu, const QString& descRu, const QStringList& modIds, const QVector<SystemModItem>& currentMods, QString* summaryOut = nullptr);
     static bool deleteCustomProfile(const QString& profileId);
     static QString exportCustomProfilesJsonPath(QString* errorOut = nullptr);
     static int disableAllMods(QString* summaryOut = nullptr);

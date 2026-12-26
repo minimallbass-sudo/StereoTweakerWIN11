@@ -173,7 +173,6 @@ private:
     QPushButton* m_headerTranslatorBtn = nullptr;
     bool m_sessionRestoreCreated = false;
     bool m_skipRestorePromptThisSession = false;
-    QCheckBox* m_compactViewCheck = nullptr;
     SelectionTranslator* m_selTranslator = nullptr;
     StereoSwitcherEngine* m_stereoSwitcherEngine = nullptr;
     StereoSwitcherWidget* m_stereoSwitcherWidget = nullptr;
@@ -322,15 +321,23 @@ private:
     QLabel* m_uninstFeedbackLabel = nullptr;
     QVector<int> m_uninstQueueIndices;
 
-    // Вкладка "Автозапуск" (профили режимов + таймер + иконка в трее)
+    // Вкладка "Автозапуск" (плитки профилей + индивидуальные таймеры + иконка в трее)
     QTableWidget* m_startupTable = nullptr;
     QComboBox* m_startupProfileCombo = nullptr;
+    QString m_selectedStartupProfId;
+    QWidget* m_startupTilesHost = nullptr;
+    QHBoxLayout* m_startupTilesLayout = nullptr;
     QTimer* m_startupRestoreTimer = nullptr;
+    QTimer* m_startupItemTickTimer = nullptr;
+    QHash<QString, qint64> m_startupItemTimerEndMs;
+    QHash<QString, bool> m_startupItemTimerTargetEnable;
     QLabel* m_startupFeedbackLabel = nullptr;
     QSystemTrayIcon* m_startupTray = nullptr;
 
-    // Вкладка "Службы" (шкала нагрузки системы + оповещение о перезагрузке)
+    // Вкладка "Службы" (плитки пресетов + все службы Windows + поиск)
     FluentAnimatedProgressBar* m_svcTotalLoadBar = nullptr;
+    QLineEdit* m_svcSearchEdit = nullptr;
+    QComboBox* m_svcFilterCombo = nullptr;
     QTableWidget* m_servicesTable = nullptr;
     QLabel* m_svcDetailsLabel = nullptr;
     QLabel* m_svcFeedbackLabel = nullptr;
@@ -359,6 +366,7 @@ private:
     bool m_cleanerBusy = false;
 
     // Вкладка "Диспетчер процессов" (плавные волны CPU/RAM/VRAM + анализ процессов)
+    class Win11PerformanceWidget* m_win11PerfWidget = nullptr;
     QTimer* m_procTimer = nullptr;
     ResourceWaveGraphWidget* m_procCpuWave = nullptr;
     ResourceWaveGraphWidget* m_procRamWave = nullptr;
@@ -376,6 +384,7 @@ private:
 
     // Вкладка "Моды / Windhawk" + управление движком + фильтры и сортировка
     QLabel* m_whEngineStatusLbl = nullptr;
+    QPushButton* m_whIconBtn = nullptr;
     QFrame* m_modsRecBar = nullptr;
     QLabel* m_modsRecDescLbl = nullptr;
     QPushButton* m_disableAllModsBtn = nullptr;

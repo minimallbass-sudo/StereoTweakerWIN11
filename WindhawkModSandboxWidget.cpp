@@ -746,44 +746,21 @@ WindhawkModSandboxWidget::WindhawkModSandboxWidget(QWidget* parent) : QFrame(par
 
     auto* top = new QHBoxLayout();
     top->setSpacing(5);
-    m_modeAnimBtn = new QPushButton("🎬 Анимация", this);
-    m_modeAnimBtn->setCheckable(true);
-    m_modeAnimBtn->setChecked(true);
-    m_modeAnimBtn->setCursor(Qt::PointingHandCursor);
-    m_modeAnimBtn->setStyleSheet(segBtnStyle);
 
     m_modeShotBtn = new QPushButton("🖼 Скриншоты (0)", this);
     m_modeShotBtn->setCheckable(true);
+    m_modeShotBtn->setChecked(true);
     m_modeShotBtn->setCursor(Qt::PointingHandCursor);
     m_modeShotBtn->setStyleSheet(segBtnStyle);
-
-    m_playPauseBtn = new QPushButton("⏸", this);
-    m_playPauseBtn->setCheckable(true);
-    m_playPauseBtn->setFixedWidth(28);
-    m_playPauseBtn->setCursor(Qt::PointingHandCursor);
-    m_playPauseBtn->setToolTip("Пауза / продолжить анимацию");
-    m_playPauseBtn->setStyleSheet(segBtnStyle);
 
     m_captionLbl = new QLabel(this);
     m_captionLbl->setStyleSheet("color: rgba(255,255,255,0.55); font-size: 10.2px; background: transparent; border: none;");
 
-    m_wallCombo = new QComboBox(this);
-    m_wallCombo->addItems({"Тёмные обои", "Синие Win 11", "Градиент", "Светлые обои"});
-    m_wallCombo->setStyleSheet(
-        "QComboBox { background: rgba(255,255,255,0.08); color: #FFFFFF; "
-        "border: 1px solid rgba(255,255,255,0.16); border-radius: 5px; padding: 2px 6px; font-size: 10.5px; }"
-    );
-
-    top->addWidget(m_modeAnimBtn);
     top->addWidget(m_modeShotBtn);
-    top->addWidget(m_playPauseBtn);
     top->addWidget(m_captionLbl, 1);
-    top->addWidget(m_wallCombo);
     vl->addLayout(top);
 
     m_stageStack = new QStackedWidget(this);
-    m_canvas = new WindhawkModSandboxCanvas(m_stageStack);
-    m_stageStack->addWidget(m_canvas);
 
     m_shotPage = new QWidget(m_stageStack);
     m_shotPage->setStyleSheet("background: transparent;");
@@ -820,15 +797,7 @@ WindhawkModSandboxWidget::WindhawkModSandboxWidget(QWidget* parent) : QFrame(par
     m_summaryLbl->setStyleSheet("color: rgba(255,255,255,0.68); font-size: 10.5px; background: transparent; border: none;");
     vl->addWidget(m_summaryLbl);
 
-    connect(m_wallCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
-        m_canvas->updateState(m_modId, m_title, m_description, m_targetProc, m_enabled, idx, m_values);
-    });
-    connect(m_modeAnimBtn, &QPushButton::clicked, this, [this]() { switchToScreenshotsMode(false); });
-    connect(m_modeShotBtn, &QPushButton::clicked, this, [this]() { switchToScreenshotsMode(true); });
-    connect(m_playPauseBtn, &QPushButton::toggled, this, [this](bool paused) {
-        m_playPauseBtn->setText(paused ? "▶" : "⏸");
-        m_canvas->setAnimating(!paused);
-    });
+    connect(m_modeShotBtn, &QPushButton::clicked, this, [this]() { m_modeShotBtn->setChecked(true); });
     connect(m_prevShotBtn, &QPushButton::clicked, this, [this]() { m_shotStage->step(-1); refreshShotNav(); });
     connect(m_nextShotBtn, &QPushButton::clicked, this, [this]() { m_shotStage->step(+1); refreshShotNav(); });
     connect(m_openShotBtn, &QPushButton::clicked, this, [this]() {
@@ -840,12 +809,9 @@ WindhawkModSandboxWidget::WindhawkModSandboxWidget(QWidget* parent) : QFrame(par
     refreshShotNav();
 }
 
-void WindhawkModSandboxWidget::switchToScreenshotsMode(bool on) {
-    m_modeAnimBtn->setChecked(!on);
-    m_modeShotBtn->setChecked(on);
-    m_playPauseBtn->setVisible(!on);
-    m_wallCombo->setVisible(!on);
-    m_stageStack->setCurrentIndex(on ? 1 : 0);
+void WindhawkModSandboxWidget::switchToScreenshotsMode(bool /*on*/) {
+    if (m_modeShotBtn) m_modeShotBtn->setChecked(true);
+    if (m_stageStack) m_stageStack->setCurrentIndex(0);
 }
 
 void WindhawkModSandboxWidget::refreshShotNav() {
@@ -874,19 +840,16 @@ void WindhawkModSandboxWidget::setModState(const QString& modId,
     for (const auto& s : settings) {
         m_values.insert(s.key, s.currentValue);
     }
-    m_canvas->updateState(m_modId, m_title, m_description, m_targetProc, m_enabled, m_wallCombo->currentIndex(), m_values);
-    m_summaryLbl->setText(QString("Параметров: %1  •  Состояние: %2  •  ID: %3  •  Клик по сцене — повтор анимации")
+    m_summaryLbl->setText(QString("Параметров: %1  •  Состояние: %2  •  ID: %3  •  Клик по скриншоту — на весь экран")
         .arg(settings.size()).arg(enabled ? "Включён" : "Выключен", modId));
 }
 
 void WindhawkModSandboxWidget::updateSettingValue(const QString& key, const QString& value) {
     m_values.insert(key, value);
-    m_canvas->updateState(m_modId, m_title, m_description, m_targetProc, m_enabled, m_wallCombo->currentIndex(), m_values);
 }
 
 void WindhawkModSandboxWidget::setModEnabled(bool enabled) {
     m_enabled = enabled;
-    m_canvas->updateState(m_modId, m_title, m_description, m_targetProc, m_enabled, m_wallCombo->currentIndex(), m_values);
 }
 
 void WindhawkModSandboxWidget::clearScreenshots() {
@@ -898,16 +861,6 @@ void WindhawkModSandboxWidget::clearScreenshots() {
 void WindhawkModSandboxWidget::addScreenshot(const QString& url, const QImage& image, const QByteArray& rawBytes) {
     m_shotStage->addOrUpdateScreenshot(url, image, rawBytes);
     refreshShotNav();
-    // Для не-стайлеров автоматически показываем реальный скриншот, как только он подгрузился!
-    QString idLow = m_modId.toLower();
-    bool isVisualStyler = idLow.contains("start-menu") || idLow.contains("startmenu") ||
-                          idLow.contains("taskbar") || idLow.contains("dock") ||
-                          idLow.contains("notification-center") || idLow.contains("explorer") ||
-                          idLow.contains("settings-styler") || idLow.contains("context-menu");
-    if (!isVisualStyler && !m_autoSwitchedToShots && m_shotStage->count() == 1) {
-        m_autoSwitchedToShots = true;
-        switchToScreenshotsMode(true);
-    }
 }
 
 void WindhawkModSandboxWidget::setScreenshotStatus(const QString& status) {

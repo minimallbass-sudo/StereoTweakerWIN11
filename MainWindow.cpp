@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QProcess>
+#include <QFileIconProvider>
 #include "StereoTts.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -25,6 +26,7 @@
 #include "Win11Backdrop.h"
 #include "WindhawkSourceParser.h"
 #include "WindhawkModSandboxWidget.h"
+#include "Win11PerformanceWidget.h"
 
 #include <QPainter>
 // Плавный круговой индикатор загрузки поверх активной вкладки (60 FPS, не блокирует интерфейс)
@@ -317,10 +319,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 }
 
 void MainWindow::setupUi() {
-    {
-        QSettings st("StereoTipLab", "StereoTweaker");
-        m_compactView = st.value("UiCompactView", false).toBool();
-    }
+    m_compactView = true;
 
     auto* central = new QWidget(this);
     central->setStyleSheet(
@@ -666,7 +665,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.26", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.27", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -904,18 +903,6 @@ void MainWindow::setupUi() {
         m_translatorTray->show();
     }
 
-    m_compactViewCheck = new QCheckBox("Компактный вид", headerBar);
-    m_compactViewCheck->setChecked(m_compactView);
-    m_compactViewCheck->setCursor(Qt::PointingHandCursor);
-    m_compactViewCheck->setToolTip("Уменьшает высоту строк таблиц и отступы карточек, чтобы на экране помещалось больше пунктов");
-    m_compactViewCheck->setStyleSheet("color: rgba(255,255,255,0.88); font-size: 12px; font-weight: 500; border: none; background: transparent;");
-    connect(m_compactViewCheck, &QCheckBox::toggled, this, [this](bool on) {
-        m_compactView = on;
-        QSettings st("StereoTipLab", "StereoTweaker");
-        st.setValue("UiCompactView", m_compactView);
-        applyCompactViewState();
-    });
-    hb->addWidget(m_compactViewCheck);
     contentCol->addWidget(headerBar);
 
     m_stack = new QStackedWidget(central);
@@ -1508,8 +1495,6 @@ QWidget* MainWindow::createContextMenuTab() {
 
     auto* restartExpBtn = new QPushButton("Перезапустить Проводник", page);
     restartExpBtn->setStyleSheet(btnStyle);
-    auto* rescanBtn = new QPushButton("Обновить", page);
-    rescanBtn->setStyleSheet(btnStyle);
 
     topBar->addWidget(layerLbl);
     topBar->addWidget(m_viewModeCombo, 1);
@@ -1519,7 +1504,6 @@ QWidget* MainWindow::createContextMenuTab() {
     topBar->addWidget(m_filePathEdit);
     topBar->addWidget(m_globalClassicToggleBtn);
     topBar->addWidget(restartExpBtn);
-    topBar->addWidget(rescanBtn);
     root->addLayout(topBar);
 
     // === 1.5 Быстрые пакетные пресеты + Сохранение/Загрузка своих конфигураций ===
@@ -1980,10 +1964,6 @@ QWidget* MainWindow::createContextMenuTab() {
     connect(restartExpBtn, &QPushButton::clicked, this, [setFeedback]() {
         ContextMenuEditor::restartExplorer();
         setFeedback(true, "Проводник перезапущен.");
-    });
-    connect(rescanBtn, &QPushButton::clicked, this, [this]() {
-        refreshInstalledCandidatesCombo();
-        scanAndPopulateTree(false);
     });
 
     // Сигналы от интерактивной песочницы
@@ -3293,56 +3273,172 @@ QWidget* MainWindow::createStartupTab() {
     page->setStyleSheet("background: transparent;");
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 4, 0, 0);
-    layout->setSpacing(10);
+    layout->setSpacing(8);
 
+    // Заголовок и верхняя панель действий для выбранной программы
     auto* headerRow = new QHBoxLayout();
-    auto* titleLabel = new QLabel("Управление автозапуском Windows 11", page);
-    titleLabel->setStyleSheet("color: #FFFFFF; font-size: 19px; font-weight: 600;");
-    auto* refreshBtn = new QPushButton("Обновить", page);
-    refreshBtn->setStyleSheet("QPushButton { background-color: rgba(255,255,255,0.08); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 6px 12px; font-size: 12px; }");
+    headerRow->setSpacing(6);
+    auto* titleLabel = new QLabel("Автозапуск Windows 11", page);
+    titleLabel->setStyleSheet("color: #FFFFFF; font-size: 18px; font-weight: 600;");
+
+    const QString topBtnStyle =
+        "QPushButton { background-color: rgba(255,255,255,0.08); color: #FFFFFF; "
+        "border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 5px 9px; font-size: 11.5px; font-weight: 500; }"
+        "QPushButton:hover { background-color: rgba(96,205,255,0.22); border-color: #60CDFF; }";
+
+    auto* openLocBtn = new QPushButton("📂 Расположение файла", page);
+    openLocBtn->setCursor(Qt::PointingHandCursor);
+    openLocBtn->setStyleSheet(topBtnStyle);
+    auto* itemTimerBtn = new QPushButton("⏱ Таймер откл.", page);
+    itemTimerBtn->setCursor(Qt::PointingHandCursor);
+    itemTimerBtn->setToolTip("Установить таймер отключения или временного отключения для выбранной программы");
+    itemTimerBtn->setStyleSheet("QPushButton { background-color: rgba(180,160,255,0.16); color: #D5C8FF; border: 1px solid rgba(180,160,255,0.40); border-radius: 6px; padding: 5px 9px; font-size: 11.5px; font-weight: 600; } QPushButton:hover { background-color: rgba(180,160,255,0.30); }");
+    auto* propsBtn = new QPushButton("⚙ Свойства", page);
+    propsBtn->setCursor(Qt::PointingHandCursor);
+    propsBtn->setStyleSheet(topBtnStyle);
+    auto* regBtn = new QPushButton("🗂 Реестр", page);
+    regBtn->setCursor(Qt::PointingHandCursor);
+    regBtn->setStyleSheet(topBtnStyle);
+    auto* delBtn = new QPushButton("🗑 Удалить", page);
+    delBtn->setCursor(Qt::PointingHandCursor);
+    delBtn->setStyleSheet("QPushButton { background-color: rgba(255,110,125,0.16); color: #FF99A4; border: 1px solid rgba(255,110,125,0.35); border-radius: 6px; padding: 5px 9px; font-size: 11.5px; font-weight: 600; } QPushButton:hover { background-color: rgba(255,110,125,0.28); }");
+    auto* refreshBtn = new QPushButton("↻", page);
+    refreshBtn->setToolTip("Обновить список автозапуска");
+    refreshBtn->setCursor(Qt::PointingHandCursor);
+    refreshBtn->setStyleSheet(topBtnStyle);
+
     headerRow->addWidget(titleLabel, 1);
+    headerRow->addWidget(openLocBtn);
+    headerRow->addWidget(itemTimerBtn);
+    headerRow->addWidget(propsBtn);
+    headerRow->addWidget(regBtn);
+    headerRow->addWidget(delBtn);
     headerRow->addWidget(refreshBtn);
     layout->addLayout(headerRow);
 
-    // Профили режимов автозапуска + таймер паузы (1/2/3 ч) + выгрузка лишнего из ОЗУ
-    auto* profBar = new QFrame(page);
-    profBar->setStyleSheet("QFrame { background-color: rgba(96,205,255,0.06); border: 1px solid rgba(96,205,255,0.22); border-radius: 8px; }");
-    auto* pbl = new QHBoxLayout(profBar);
-    pbl->setContentsMargins(10, 6, 10, 6);
-    pbl->setSpacing(6);
+    // Профили автозапуска в виде красивых плиток с иконками
+    auto* profCard = new QFrame(page);
+    profCard->setStyleSheet("QFrame { background-color: rgba(255,255,255,0.035); border: 1px solid rgba(96,205,255,0.20); border-radius: 10px; }");
+    auto* profCardL = new QVBoxLayout(profCard);
+    profCardL->setContentsMargins(10, 8, 10, 8);
+    profCardL->setSpacing(6);
 
-    m_startupProfileCombo = new QComboBox(profBar);
-    m_startupProfileCombo->setStyleSheet("QComboBox { background-color: rgba(255,255,255,0.08); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 5px; padding: 4px 8px; font-size: 11.5px; }");
-    auto reloadStartupProfCombo = [this]() {
-        if (!m_startupProfileCombo) return;
-        m_startupProfileCombo->clear();
-        for (const auto& p : StartupManager::loadProfiles()) {
-            m_startupProfileCombo->addItem(p.titleRu, p.id);
+    auto* tilesScroll = new QScrollArea(profCard);
+    tilesScroll->setWidgetResizable(true);
+    tilesScroll->setFixedHeight(74);
+    tilesScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    tilesScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tilesScroll->setFrameShape(QFrame::NoFrame);
+    tilesScroll->setStyleSheet("QScrollArea{background:transparent;border:none;}QScrollBar:horizontal{height:4px;background:transparent;}QScrollBar::handle:horizontal{background:rgba(96,205,255,0.38);border-radius:2px;}");
+    m_startupTilesHost = new QWidget(tilesScroll);
+    m_startupTilesHost->setStyleSheet("background:transparent;");
+    m_startupTilesLayout = new QHBoxLayout(m_startupTilesHost);
+    m_startupTilesLayout->setContentsMargins(0, 0, 0, 0);
+    m_startupTilesLayout->setSpacing(8);
+    tilesScroll->setWidget(m_startupTilesHost);
+    profCardL->addWidget(tilesScroll);
+
+    auto* profActRow = new QHBoxLayout();
+    profActRow->setSpacing(6);
+    auto* applyProfBtn = new PillExpandButton(makeFluentGlyphIcon("\uE73E", QColor("#60CDFF")), "Применить профиль", QColor("#60CDFF"), profCard);
+    applyProfBtn->setCompactHeight(30);
+    auto* applyUnloadBtn = new PillExpandButton(makeFluentGlyphIcon("\uE7E8", QColor("#FFBA70")), "Выгрузить лишнее", QColor("#FF9F43"), profCard);
+    applyUnloadBtn->setCompactHeight(30);
+    applyUnloadBtn->setToolTip("Применяет выбранную плитку профиля и сразу закрывает запущенные программы вне профиля");
+    auto* timerProfBtn = new PillExpandButton(makeFluentGlyphIcon("\uE916", QColor("#C084FC")), "Таймер 3ч", QColor("#B4A0FF"), profCard);
+    timerProfBtn->setCompactHeight(30);
+    timerProfBtn->setToolTip("Временно отключить всё лишнее и выгрузить из ОЗУ на 3 часа с автоматическим возвратом");
+    auto* restoreBtn = new PillExpandButton(makeFluentGlyphIcon("\uE7A7", QColor("#6CCB5F")), "Вернуть всё", QColor("#6CCB5F"), profCard);
+    restoreBtn->setCompactHeight(30);
+    auto* saveProfBtn = new PillExpandButton(makeFluentGlyphIcon("\uE74E", QColor("#E2E8F0")), "+ Сохранить профиль", QColor("#94A3B8"), profCard);
+    saveProfBtn->setCompactHeight(30);
+
+    profActRow->addWidget(applyProfBtn);
+    profActRow->addWidget(applyUnloadBtn);
+    profActRow->addWidget(timerProfBtn);
+    profActRow->addWidget(restoreBtn);
+    profActRow->addStretch();
+    profActRow->addWidget(saveProfBtn);
+    profCardL->addLayout(profActRow);
+    layout->addWidget(profCard);
+
+    auto rebuildStartupProfileTiles = std::make_shared<std::function<void()>>();
+    *rebuildStartupProfileTiles = [this, rebuildStartupProfileTiles]() {
+        if (!m_startupTilesLayout || !m_startupTilesHost) return;
+        while (QLayoutItem* it = m_startupTilesLayout->takeAt(0)) {
+            if (QWidget* w = it->widget()) { w->hide(); w->deleteLater(); }
+            delete it;
         }
+        const auto profiles = StartupManager::loadProfiles();
+        if (m_selectedStartupProfId.isEmpty() && !profiles.isEmpty()) {
+            m_selectedStartupProfId = profiles.first().id;
+        }
+        struct TileMeta { QString glyph; QColor accent; QString sub; };
+        auto metaFor = [](const StartupProfile& p) -> TileMeta {
+            if (p.id == "mode_ai")     return {"\uE99A", QColor("#60CDFF"), "LLM и нейросети"};
+            if (p.id == "mode_video")  return {"\uE714", QColor("#F472B6"), "Монтаж и рендер"};
+            if (p.id == "mode_design") return {"\uE790", QColor("#A78BFA"), "Графика и 3D"};
+            if (p.id == "mode_gaming") return {"\uE7FC", QColor("#6CCB5F"), "Максимум FPS"};
+            if (p.id == "mode_base")   return {"\uE945", QColor("#FCE100"), "Минимум ОЗУ"};
+            return {"\uE734", QColor("#38BDF8"), QString("Свой • %1 прог.").arg(p.enabledNames.size())};
+        };
+
+        for (const auto& p : profiles) {
+            auto meta = metaFor(p);
+            bool active = (p.id == m_selectedStartupProfId);
+            QString cleanTitle = p.titleRu;
+            cleanTitle.remove(QRegularExpression("^[^\\p{L}\\p{N}]+"));
+            auto* tile = new QPushButton(m_startupTilesHost);
+            tile->setCursor(Qt::PointingHandCursor);
+            tile->setFixedHeight(62);
+            tile->setMinimumWidth(152);
+            tile->setStyleSheet(QString(
+                "QPushButton { background: %1; border: 1.5px solid %2; border-radius: 10px; padding: 6px 10px; text-align: left; }"
+                "QPushButton:hover { background: rgba(%3,%4,%5,0.22); border-color: %6; }"
+            ).arg(active ? QString("rgba(%1,%2,%3,0.22)").arg(meta.accent.red()).arg(meta.accent.green()).arg(meta.accent.blue())
+                         : "rgba(255,255,255,0.05)",
+                  active ? meta.accent.name() : "rgba(255,255,255,0.12)")
+             .arg(meta.accent.red()).arg(meta.accent.green()).arg(meta.accent.blue()).arg(meta.accent.name()));
+
+            auto* tl = new QHBoxLayout(tile);
+            tl->setContentsMargins(6, 4, 6, 4);
+            tl->setSpacing(8);
+            auto* icoLbl = new QLabel(tile);
+            icoLbl->setPixmap(makeFluentGlyphIcon(meta.glyph, meta.accent).pixmap(22, 22));
+            icoLbl->setFixedSize(28, 28);
+            icoLbl->setAlignment(Qt::AlignCenter);
+            icoLbl->setStyleSheet(QString("background: rgba(%1,%2,%3,0.18); border-radius: 7px; border: none;")
+                .arg(meta.accent.red()).arg(meta.accent.green()).arg(meta.accent.blue()));
+
+            auto* txtCol = new QVBoxLayout();
+            txtCol->setContentsMargins(0, 0, 0, 0);
+            txtCol->setSpacing(1);
+            auto* t1 = new QLabel(cleanTitle, tile);
+            t1->setStyleSheet("color:#FFFFFF;font-size:11.5px;font-weight:700;border:none;background:transparent;");
+            auto* t2 = new QLabel(meta.sub, tile);
+            t2->setStyleSheet("color:rgba(255,255,255,0.62);font-size:10px;border:none;background:transparent;");
+            txtCol->addWidget(t1);
+            txtCol->addWidget(t2);
+            tl->addWidget(icoLbl);
+            tl->addLayout(txtCol, 1);
+
+            connect(tile, &QPushButton::clicked, this, [this, p, rebuildStartupProfileTiles]() {
+                m_selectedStartupProfId = p.id;
+                (*rebuildStartupProfileTiles)();
+                QString sum;
+                StartupManager::applyProfile(p, false, &sum);
+                m_startupEntries.clear();
+                reloadStartupTable();
+                if (m_startupFeedbackLabel) {
+                    m_startupFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12px;");
+                    m_startupFeedbackLabel->setText("✓ Выбран и применён профиль: " + sum);
+                }
+            });
+            m_startupTilesLayout->addWidget(tile);
+        }
+        m_startupTilesLayout->addStretch();
     };
-    reloadStartupProfCombo();
-
-    auto* applyProfBtn = new PillExpandButton(makeFluentGlyphIcon("\uE73E", QColor("#60CDFF")), "Применить", QColor("#60CDFF"), profBar);
-    applyProfBtn->setCompactHeight(32);
-    auto* applyUnloadBtn = new PillExpandButton(makeFluentGlyphIcon("\uE7E8", QColor("#FFBA70")), "Выгрузить лишнее", QColor("#FF9F43"), profBar);
-    applyUnloadBtn->setCompactHeight(32);
-    applyUnloadBtn->setToolTip("Применяет профиль и сразу закрывает запущенные программы вне профиля для освобождения ОЗУ");
-    auto* timer3hBtn = new PillExpandButton(makeFluentGlyphIcon("\uE916", QColor("#C084FC")), "Таймер 3 часа", QColor("#B4A0FF"), profBar);
-    timer3hBtn->setCompactHeight(32);
-    timer3hBtn->setToolTip("Временно отключить всё лишнее и выгрузить из ОЗУ на 3 часа с автоматическим возвратом");
-    auto* restoreBtn = new PillExpandButton(makeFluentGlyphIcon("\uE7A7", QColor("#6CCB5F")), "Вернуть", QColor("#6CCB5F"), profBar);
-    restoreBtn->setCompactHeight(32);
-    auto* saveProfBtn = new PillExpandButton(makeFluentGlyphIcon("\uE74E", QColor("#E2E8F0")), "Сохранить", QColor("#94A3B8"), profBar);
-    saveProfBtn->setCompactHeight(32);
-
-    pbl->addWidget(new QLabel("Профиль:", profBar));
-    pbl->addWidget(m_startupProfileCombo, 1);
-    pbl->addWidget(applyProfBtn);
-    pbl->addWidget(applyUnloadBtn);
-    pbl->addWidget(timer3hBtn);
-    pbl->addWidget(restoreBtn);
-    pbl->addWidget(saveProfBtn);
-    layout->addWidget(profBar);
+    (*rebuildStartupProfileTiles)();
 
     m_startupRestoreTimer = new QTimer(this);
     m_startupRestoreTimer->setSingleShot(true);
@@ -3363,6 +3459,7 @@ QWidget* MainWindow::createStartupTab() {
         startupTrayTick->stop();
         QString sum;
         StartupManager::restorePausedEntries(&sum);
+        m_startupEntries.clear();
         reloadStartupTable();
         if (m_startupFeedbackLabel) {
             m_startupFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12px;");
@@ -3374,9 +3471,47 @@ QWidget* MainWindow::createStartupTab() {
         }
     });
 
+    // Индивидуальные таймеры отключения/возврата для отдельных программ автозапуска
+    m_startupItemTickTimer = new QTimer(this);
+    m_startupItemTickTimer->setInterval(5000);
+    connect(m_startupItemTickTimer, &QTimer::timeout, this, [this]() {
+        if (m_startupItemTimerEndMs.isEmpty()) {
+            m_startupItemTickTimer->stop();
+            return;
+        }
+        qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QStringList expired;
+        for (auto it = m_startupItemTimerEndMs.begin(); it != m_startupItemTimerEndMs.end(); ++it) {
+            if (now >= it.value()) expired << it.key();
+        }
+        bool anyChanged = false;
+        for (const QString& key : expired) {
+            bool targetEn = m_startupItemTimerTargetEnable.take(key);
+            m_startupItemTimerEndMs.remove(key);
+            for (auto& e : m_startupEntries) {
+                QString ek = e.name + "|" + e.location;
+                if (ek == key) {
+                    QString err;
+                    StartupManager::setEntryEnabled(e, targetEn, &err);
+                    anyChanged = true;
+                    if (m_startupFeedbackLabel) {
+                        m_startupFeedbackLabel->setStyleSheet("color:#6CCB5F;font-size:12px;");
+                        m_startupFeedbackLabel->setText(QString("⏰ Таймер сработал: «%1» %2.").arg(e.name, targetEn ? "включена обратно" : "отключена"));
+                    }
+                    if (m_startupTray) {
+                        m_startupTray->showMessage("Таймер автозапуска",
+                            QString("«%1» автоматически %2.").arg(e.name, targetEn ? "включена" : "отключена"),
+                            QSystemTrayIcon::Information, 3500);
+                    }
+                    break;
+                }
+            }
+        }
+        if (anyChanged || !m_startupItemTimerEndMs.isEmpty()) reloadStartupTable();
+    });
+
     auto applySelectedProf = [this, startupTrayTick](bool unload, int timerHours) {
-        if (!m_startupProfileCombo) return;
-        QString pid = m_startupProfileCombo->currentData().toString();
+        QString pid = m_selectedStartupProfId;
         for (const auto& pr : StartupManager::loadProfiles()) {
             if (pr.id == pid) {
                 QString sum;
@@ -3384,7 +3519,7 @@ QWidget* MainWindow::createStartupTab() {
                 if (timerHours > 0) {
                     m_startupRestoreTimer->start(timerHours * 3600 * 1000);
                     startupTrayTick->start();
-                    sum += QString(" (автовозврат через %1 ч — отслеживается в трее)").arg(timerHours);
+                    sum += QString(" (автовозврат через %1 ч)").arg(timerHours);
                     if (m_translatorTray) {
                         m_translatorTray->setToolTip(QString("StereoTweaker — Таймер автозапуска: %1 ч").arg(timerHours));
                         m_translatorTray->showMessage("StereoTweaker — Игровой таймер",
@@ -3392,6 +3527,7 @@ QWidget* MainWindow::createStartupTab() {
                             QSystemTrayIcon::Information, 5000);
                     }
                 }
+                m_startupEntries.clear();
                 reloadStartupTable();
                 if (m_startupFeedbackLabel) {
                     m_startupFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12px;");
@@ -3403,25 +3539,26 @@ QWidget* MainWindow::createStartupTab() {
     };
     connect(applyProfBtn, &QAbstractButton::clicked, this, [applySelectedProf]() { applySelectedProf(false, 0); });
     connect(applyUnloadBtn, &QAbstractButton::clicked, this, [applySelectedProf]() { applySelectedProf(true, 0); });
-    connect(timer3hBtn, &QAbstractButton::clicked, this, [applySelectedProf]() { applySelectedProf(true, 3); });
+    connect(timerProfBtn, &QAbstractButton::clicked, this, [applySelectedProf]() { applySelectedProf(true, 3); });
     connect(restoreBtn, &QAbstractButton::clicked, this, [this]() {
         m_startupRestoreTimer->stop();
         QString sum;
         StartupManager::restorePausedEntries(&sum);
+        m_startupEntries.clear();
         reloadStartupTable();
         if (m_startupFeedbackLabel) m_startupFeedbackLabel->setText(sum);
     });
-    connect(saveProfBtn, &QAbstractButton::clicked, this, [this, reloadStartupProfCombo]() {
+    connect(saveProfBtn, &QAbstractButton::clicked, this, [this, rebuildStartupProfileTiles]() {
         bool ok = false;
         QString name = QInputDialog::getText(this, "Сохранить профиль автозапуска",
             "Название режима (например: Монтаж + ИИ):", QLineEdit::Normal, QString(), &ok);
         if (!ok || name.trimmed().isEmpty()) return;
         StartupManager::saveCurrentAsProfile(name, m_startupEntries);
-        reloadStartupProfCombo();
+        (*rebuildStartupProfileTiles)();
         if (m_startupFeedbackLabel) m_startupFeedbackLabel->setText("Профиль автозапуска сохранён: " + name);
     });
 
-    // Иконка профилей автозапуска в системном трее (крупная, суперсэмплированная 256×256)
+    // Иконка профилей автозапуска в системном трее
     if (QSystemTrayIcon::isSystemTrayAvailable() && !m_startupTray) {
         m_startupTray = new QSystemTrayIcon(StereoTalkEngine::createCrispStartupIcon(), this);
         m_startupTray->setToolTip("StereoTweaker Win11 — Профили автозапуска и разгрузка ОЗУ");
@@ -3432,6 +3569,7 @@ QWidget* MainWindow::createStartupTab() {
             connect(act, &QAction::triggered, this, [this, pr]() {
                 QString sum;
                 StartupManager::applyProfile(pr, true, &sum);
+                m_startupEntries.clear();
                 reloadStartupTable();
                 if (m_startupTray) m_startupTray->showMessage("Профиль применён", sum, QSystemTrayIcon::Information, 2600);
             });
@@ -3446,6 +3584,7 @@ QWidget* MainWindow::createStartupTab() {
             m_startupRestoreTimer->stop();
             QString sum;
             StartupManager::restorePausedEntries(&sum);
+            m_startupEntries.clear();
             reloadStartupTable();
         });
         sMenu->addSeparator();
@@ -3456,34 +3595,203 @@ QWidget* MainWindow::createStartupTab() {
     }
 
     m_startupTable = new QTableWidget(page);
-    m_startupTable->setColumnCount(4);
-    m_startupTable->setHorizontalHeaderLabels({"Вкл.", "Приложение", "Ветка", "Описание / Путь"});
+    m_startupTable->setColumnCount(5);
+    m_startupTable->setHorizontalHeaderLabels({"Вкл.", "Приложение", "Ветка", "Таймер откл.", "Описание / Путь"});
     m_startupTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_startupTable->horizontalHeader()->setStretchLastSection(true);
-    m_startupTable->setColumnWidth(0, 62);
-    m_startupTable->setColumnWidth(1, 210);
-    m_startupTable->setColumnWidth(2, 160);
-    m_startupTable->setColumnWidth(3, 420);
+    m_startupTable->horizontalHeader()->setMinimumSectionSize(42);
+    m_startupTable->setColumnWidth(0, 52);
+    m_startupTable->setColumnWidth(1, 200);
+    m_startupTable->setColumnWidth(2, 138);
+    m_startupTable->setColumnWidth(3, 132);
+    m_startupTable->setColumnWidth(4, 340);
     m_startupTable->verticalHeader()->setVisible(false);
-    m_startupTable->setIconSize(QSize(20, 20));
+    m_startupTable->verticalHeader()->setDefaultSectionSize(25);
+    m_startupTable->setIconSize(QSize(18, 18));
     m_startupTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_startupTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_startupTable->setContextMenuPolicy(Qt::CustomContextMenu);
     m_startupTable->setStyleSheet(
         "QTableWidget { background-color: rgba(255,255,255,0.05); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; font-size: 12px; }"
+        "QTableWidget::item:selected { background-color: rgba(96,205,255,0.22); }"
         "QHeaderView::section { background-color: rgba(255,255,255,0.08); color: #FFFFFF; border: none; padding: 6px 8px; }"
     );
     layout->addWidget(m_startupTable, 1);
 
-    auto* bottomRow = new QHBoxLayout();
-    auto* delBtn = new QPushButton("Удалить из автозапуска", page);
-    delBtn->setStyleSheet("QPushButton { background-color: rgba(255,110,125,0.16); color: #FF99A4; border: 1px solid rgba(255,110,125,0.35); border-radius: 6px; padding: 6px 12px; font-size: 12px; }");
-    m_startupFeedbackLabel = new QLabel(page);
-    m_startupFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 12px;");
-    bottomRow->addWidget(delBtn);
-    bottomRow->addWidget(m_startupFeedbackLabel, 1);
-    layout->addLayout(bottomRow);
+    m_startupFeedbackLabel = new QLabel("Совет: нажмите ПКМ по программе для открытия расположения файла, свойств, реестра или установки таймера.", page);
+    m_startupFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 11.5px;");
+    layout->addWidget(m_startupFeedbackLabel);
+
+    auto currentStartupIdx = [this]() -> int {
+        int row = m_startupTable ? m_startupTable->currentRow() : -1;
+        if (row < 0) return -1;
+        QTableWidgetItem* it = m_startupTable->item(row, 0);
+        int idx = it ? it->data(Qt::UserRole).toInt() : -1;
+        return (idx >= 0 && idx < m_startupEntries.size()) ? idx : -1;
+    };
+
+    auto openStartupLocation = [this](int idx) {
+        if (idx < 0 || idx >= m_startupEntries.size()) return;
+        const QString p = m_startupEntries[idx].exePath;
+        if (!p.isEmpty() && QFileInfo::exists(p)) {
+            ProcessManager::openFileLocation(p);
+        } else if (m_startupFeedbackLabel) {
+            m_startupFeedbackLabel->setStyleSheet("color:#FF99A4;font-size:11.5px;");
+            m_startupFeedbackLabel->setText("Файл не найден на диске: " + p);
+        }
+    };
+
+    auto openStartupProperties = [this](int idx) {
+        if (idx < 0 || idx >= m_startupEntries.size()) return;
+        const QString p = QDir::toNativeSeparators(m_startupEntries[idx].exePath);
+        if (p.isEmpty() || !QFileInfo::exists(p)) return;
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_INVOKEIDLIST;
+        sei.lpVerb = L"properties";
+        std::wstring wp = p.toStdWString();
+        sei.lpFile = wp.c_str();
+        sei.nShow = SW_SHOW;
+        ShellExecuteExW(&sei);
+    };
+
+    auto openStartupRegistry = [this](int idx) {
+        if (idx < 0 || idx >= m_startupEntries.size()) return;
+        const auto& e = m_startupEntries[idx];
+        QString key = e.isHkcu
+            ? (e.isEnabled ? "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+                           : "HKEY_CURRENT_USER\\Software\\StereoTipLab\\DisabledRun")
+            : (e.isEnabled ? (e.isWow64 ? "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"
+                                        : "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run")
+                           : "HKEY_LOCAL_MACHINE\\Software\\StereoTipLab\\DisabledRun");
+        QSettings regLast("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\Regedit", QSettings::NativeFormat);
+        regLast.setValue("LastKey", key);
+        QProcess::startDetached("regedit.exe", {});
+    };
+
+    auto configureItemTimer = [this](int idx) {
+        if (idx < 0 || idx >= m_startupEntries.size()) return;
+        auto& e = m_startupEntries[idx];
+        QString ek = e.name + "|" + e.location;
+        QStringList opts = {
+            "Отключить сейчас → вернуть через 15 мин",
+            "Отключить сейчас → вернуть через 30 мин",
+            "Отключить сейчас → вернуть через 1 час",
+            "Отключить сейчас → вернуть через 3 часа",
+            "Отключить через 30 мин (таймер выключения)",
+            "Отключить через 1 час (таймер выключения)",
+            "Снять таймер"
+        };
+        bool ok = false;
+        QString pick = QInputDialog::getItem(this, "Таймер для «" + e.name + "»",
+            "Выберите действие по таймеру:", opts, 2, false, &ok);
+        if (!ok) return;
+        int chosen = opts.indexOf(pick);
+        if (chosen == 6) {
+            m_startupItemTimerEndMs.remove(ek);
+            m_startupItemTimerTargetEnable.remove(ek);
+            reloadStartupTable();
+            if (m_startupFeedbackLabel) m_startupFeedbackLabel->setText("Таймер снят для «" + e.name + "».");
+            return;
+        }
+        int mins = (chosen == 0) ? 15 : (chosen == 1 || chosen == 4) ? 30 : (chosen == 2 || chosen == 5) ? 60 : 180;
+        bool pauseNowAndRestore = (chosen <= 3);
+        if (pauseNowAndRestore && e.isEnabled) {
+            QString err;
+            StartupManager::setEntryEnabled(e, false, &err);
+        }
+        m_startupItemTimerEndMs[ek] = QDateTime::currentMSecsSinceEpoch() + static_cast<qint64>(mins) * 60000LL;
+        m_startupItemTimerTargetEnable[ek] = pauseNowAndRestore ? true : false;
+        if (!m_startupItemTickTimer->isActive()) m_startupItemTickTimer->start();
+        reloadStartupTable();
+        if (m_startupFeedbackLabel) {
+            m_startupFeedbackLabel->setStyleSheet("color:#B4A0FF;font-size:12px;");
+            m_startupFeedbackLabel->setText(QString("⏱ Таймер для «%1» установлен на %2 мин (%3).")
+                .arg(e.name).arg(mins).arg(pauseNowAndRestore ? "автовозврат Вкл." : "автоотключение"));
+        }
+    };
 
     connect(refreshBtn, &QPushButton::clicked, this, [this]() { m_startupEntries.clear(); reloadStartupTable(); });
+    connect(openLocBtn, &QPushButton::clicked, this, [currentStartupIdx, openStartupLocation]() { openStartupLocation(currentStartupIdx()); });
+    connect(propsBtn, &QPushButton::clicked, this, [currentStartupIdx, openStartupProperties]() { openStartupProperties(currentStartupIdx()); });
+    connect(regBtn, &QPushButton::clicked, this, [currentStartupIdx, openStartupRegistry]() { openStartupRegistry(currentStartupIdx()); });
+    connect(itemTimerBtn, &QPushButton::clicked, this, [currentStartupIdx, configureItemTimer]() { configureItemTimer(currentStartupIdx()); });
+    connect(delBtn, &QPushButton::clicked, this, [this, currentStartupIdx]() {
+        int idx = currentStartupIdx();
+        if (idx < 0) return;
+        if (QMessageBox::question(this, "Удалить из автозапуска",
+                QString("Удалить «%1» из автозапуска Windows?").arg(m_startupEntries[idx].name)) != QMessageBox::Yes) return;
+        if (StartupManager::deleteEntry(m_startupEntries[idx], nullptr)) {
+            m_startupEntries.clear();
+            reloadStartupTable();
+        }
+    });
+
+    connect(m_startupTable, &QTableWidget::cellDoubleClicked, this, [this, configureItemTimer](int row, int col) {
+        if (row < 0) return;
+        QTableWidgetItem* it = m_startupTable->item(row, 0);
+        if (!it) return;
+        int idx = it->data(Qt::UserRole).toInt();
+        if (col == 3) configureItemTimer(idx);
+    });
+
+    connect(m_startupTable, &QTableWidget::customContextMenuRequested, this,
+            [this, openStartupLocation, openStartupProperties, openStartupRegistry, configureItemTimer](const QPoint& pos) {
+        QTableWidgetItem* clicked = m_startupTable->itemAt(pos);
+        if (!clicked) return;
+        int row = clicked->row();
+        m_startupTable->selectRow(row);
+        QTableWidgetItem* c0 = m_startupTable->item(row, 0);
+        if (!c0) return;
+        int idx = c0->data(Qt::UserRole).toInt();
+        if (idx < 0 || idx >= m_startupEntries.size()) return;
+        auto& e = m_startupEntries[idx];
+
+        QMenu menu(this);
+        menu.setStyleSheet("QMenu{background:#1B2230;color:#FFFFFF;border:1px solid rgba(96,205,255,0.35);border-radius:8px;padding:4px;}QMenu::item{padding:6px 16px;border-radius:5px;}QMenu::item:selected{background:rgba(96,205,255,0.22);}");
+        QAction* actToggle = menu.addAction(e.isEnabled ? "⏸ Отключить в автозапуске" : "▶ Включить в автозапуске");
+        QAction* actTimer  = menu.addAction("⏱ Таймер отключения / автовозврата...");
+        menu.addSeparator();
+        QAction* actLoc    = menu.addAction("📂 Открыть расположение файла");
+        QAction* actProps  = menu.addAction("⚙ Свойства файла");
+        QAction* actReg    = menu.addAction("🗂 Открыть ветку в реестре (Regedit)");
+        menu.addSeparator();
+        QAction* actCopyP  = menu.addAction("📋 Копировать путь к файлу");
+        QAction* actCopyC  = menu.addAction("📋 Копировать команду запуска");
+        QAction* actWeb    = menu.addAction("🌐 Найти программу в Google");
+        menu.addSeparator();
+        QAction* actDel    = menu.addAction("🗑 Удалить из автозапуска");
+
+        QAction* chosen = menu.exec(m_startupTable->viewport()->mapToGlobal(pos));
+        if (!chosen) return;
+        if (chosen == actToggle) {
+            QString err;
+            if (!StartupManager::setEntryEnabled(m_startupEntries[idx], !e.isEnabled, &err) && m_startupFeedbackLabel) {
+                m_startupFeedbackLabel->setText(err);
+            }
+            reloadStartupTable();
+        } else if (chosen == actTimer) {
+            configureItemTimer(idx);
+        } else if (chosen == actLoc) {
+            openStartupLocation(idx);
+        } else if (chosen == actProps) {
+            openStartupProperties(idx);
+        } else if (chosen == actReg) {
+            openStartupRegistry(idx);
+        } else if (chosen == actCopyP) {
+            QApplication::clipboard()->setText(e.exePath);
+        } else if (chosen == actCopyC) {
+            QApplication::clipboard()->setText(e.command);
+        } else if (chosen == actWeb) {
+            QDesktopServices::openUrl(QUrl("https://www.google.com/search?q=" + QUrl::toPercentEncoding(e.name + " windows startup")));
+        } else if (chosen == actDel) {
+            if (QMessageBox::question(this, "Удалить из автозапуска",
+                    QString("Удалить «%1» из автозапуска?").arg(e.name)) == QMessageBox::Yes) {
+                if (StartupManager::deleteEntry(e, nullptr)) { m_startupEntries.clear(); reloadStartupTable(); }
+            }
+        }
+    });
+
     connect(m_startupTable, &QTableWidget::cellChanged, this, [this](int row, int col) {
         if (col != 0 || row < 0) return;
         QTableWidgetItem* it = m_startupTable->item(row, 0);
@@ -3493,16 +3801,13 @@ QWidget* MainWindow::createStartupTab() {
         bool en = (it->checkState() == Qt::Checked);
         QString err;
         if (!StartupManager::setEntryEnabled(m_startupEntries[idx], en, &err)) {
+            m_startupFeedbackLabel->setStyleSheet("color:#FF99A4;font-size:12px;");
             m_startupFeedbackLabel->setText(err);
             reloadStartupTable();
+        } else if (m_startupFeedbackLabel) {
+            m_startupFeedbackLabel->setStyleSheet(en ? "color:#6CCB5F;font-size:12px;" : "color:#FCE100;font-size:12px;");
+            m_startupFeedbackLabel->setText(QString("«%1» %2 в автозапуске.").arg(m_startupEntries[idx].name, en ? "включена" : "отключена"));
         }
-    });
-    connect(delBtn, &QPushButton::clicked, this, [this]() {
-        int row = m_startupTable->currentRow();
-        if (row < 0) return;
-        QTableWidgetItem* it = m_startupTable->item(row, 0);
-        int idx = it ? it->data(Qt::UserRole).toInt() : row;
-        if (idx >= 0 && idx < m_startupEntries.size() && StartupManager::deleteEntry(m_startupEntries[idx], nullptr)) { m_startupEntries.clear(); reloadStartupTable(); }
     });
 
     return page;
@@ -3525,6 +3830,7 @@ void MainWindow::reloadStartupTable() {
         }).detach();
         return;
     }
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     m_startupTable->setSortingEnabled(false);
     m_startupTable->blockSignals(true);
     m_startupTable->setRowCount(m_startupEntries.size());
@@ -3535,10 +3841,26 @@ void MainWindow::reloadStartupTable() {
         chk->setCheckState(e.isEnabled ? Qt::Checked : Qt::Unchecked);
         chk->setData(Qt::UserRole, i);
         chk->setData(Qt::UserRole + 1, e.isEnabled ? 1 : 0);
+
+        QString ek = e.name + "|" + e.location;
+        QString timerTxt = "—";
+        QColor timerCol(255, 255, 255, 110);
+        if (m_startupItemTimerEndMs.contains(ek)) {
+            qint64 remSec = qMax<qint64>(1, (m_startupItemTimerEndMs.value(ek) - nowMs) / 1000);
+            int mins = static_cast<int>((remSec + 59) / 60);
+            bool targetEn = m_startupItemTimerTargetEnable.value(ek, true);
+            timerTxt = QString("⏱ %1 мин → %2").arg(mins).arg(targetEn ? "Вкл." : "Откл.");
+            timerCol = targetEn ? QColor("#6CCB5F") : QColor("#B4A0FF");
+        }
+        auto* tItem = new NumericSortItem(timerTxt);
+        tItem->setForeground(timerCol);
+        tItem->setToolTip("Двойной клик или ПКМ — задать таймер отключения / автовозврата");
+
         m_startupTable->setItem(i, 0, chk);
         m_startupTable->setItem(i, 1, new NumericSortItem(StartupManager::iconForEntry(e), e.name));
         m_startupTable->setItem(i, 2, new NumericSortItem(e.location));
-        m_startupTable->setItem(i, 3, new NumericSortItem(e.description));
+        m_startupTable->setItem(i, 3, tItem);
+        m_startupTable->setItem(i, 4, new NumericSortItem(e.description));
     }
     m_startupTable->blockSignals(false);
     m_startupTable->setSortingEnabled(true);
@@ -3549,14 +3871,22 @@ QWidget* MainWindow::createServicesTab() {
     page->setStyleSheet("background: transparent;");
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 4, 0, 0);
-    layout->setSpacing(10);
+    layout->setSpacing(8);
 
     auto* headerRow = new QHBoxLayout();
-    auto* titleLabel = new QLabel("Службы Windows 11", page);
-    titleLabel->setStyleSheet("color: #FFFFFF; font-size: 19px; font-weight: 600;");
+    headerRow->setSpacing(6);
+    auto* titleLabel = new QLabel("Службы Windows 11 (все службы системы)", page);
+    titleLabel->setStyleSheet("color: #FFFFFF; font-size: 18px; font-weight: 600;");
+    auto* openMscBtn = new QPushButton("⚙ services.msc", page);
+    openMscBtn->setCursor(Qt::PointingHandCursor);
+    openMscBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.14);border-radius:6px;padding:5px 10px;font-size:11.5px;}QPushButton:hover{background:rgba(96,205,255,0.22);}");
+    connect(openMscBtn, &QPushButton::clicked, this, []() {
+        QProcess::startDetached("mmc.exe", {"services.msc"});
+    });
     auto* refreshBtn = new PillExpandButton(makeFluentGlyphIcon("\uE72C", QColor("#60CDFF")), "Обновить службы", QColor("#60CDFF"), page);
-    refreshBtn->setCompactHeight(34);
+    refreshBtn->setCompactHeight(32);
     headerRow->addWidget(titleLabel, 1);
+    headerRow->addWidget(openMscBtn);
     headerRow->addWidget(refreshBtn);
     layout->addLayout(headerRow);
 
@@ -3564,34 +3894,59 @@ QWidget* MainWindow::createServicesTab() {
     m_svcTotalLoadBar->setLabel("Общая нагрузка служб");
     layout->addWidget(m_svcTotalLoadBar);
 
-    // Панель готовых пресетов служб Windows 11
-    auto* svcPresetBar = new QFrame(page);
-    svcPresetBar->setStyleSheet("QFrame{background:rgba(96,205,255,0.06);border:1px solid rgba(96,205,255,0.22);border-radius:8px;}");
-    auto* spl = new QHBoxLayout(svcPresetBar);
-    spl->setContentsMargins(10, 6, 10, 6);
-    spl->setSpacing(6);
-    auto* splLbl = new QLabel("Пресеты служб:", svcPresetBar);
-    splLbl->setStyleSheet("color:#FFFFFF;font-size:12px;font-weight:600;border:none;background:transparent;");
-    auto* svcSafeBtn = new QPushButton("🛡 Безопасная оптимизация", svcPresetBar);
-    auto* svcGameBtn = new QPushButton("🎮 Игровой режим", svcPresetBar);
-    auto* svcPrivBtn = new QPushButton("🔒 Приватность (без телеметрии)", svcPresetBar);
-    auto* svcResetBtn = new QPushButton("↺ Включить все обратно", svcPresetBar);
-    for (auto* b : {svcSafeBtn, svcGameBtn, svcPrivBtn, svcResetBtn}) {
-        b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:5px 10px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.24);border-color:#60CDFF;}");
-    }
-    spl->addWidget(splLbl);
-    spl->addWidget(svcSafeBtn);
-    spl->addWidget(svcGameBtn);
-    spl->addWidget(svcPrivBtn);
-    spl->addWidget(svcResetBtn);
-    spl->addStretch();
-    layout->addWidget(svcPresetBar);
+    // Пресеты служб Windows 11 в виде красивых плиток с иконками
+    auto* svcTilesRow = new QHBoxLayout();
+    svcTilesRow->setSpacing(8);
+
+    auto makeSvcTile = [&](const QString& glyph, const QColor& accent, const QString& title, const QString& sub) -> QPushButton* {
+        auto* tile = new QPushButton(page);
+        tile->setCursor(Qt::PointingHandCursor);
+        tile->setFixedHeight(58);
+        tile->setStyleSheet(QString(
+            "QPushButton { background: rgba(255,255,255,0.045); border: 1.5px solid rgba(%1,%2,%3,0.34); border-radius: 10px; padding: 6px 10px; text-align: left; }"
+            "QPushButton:hover { background: rgba(%1,%2,%3,0.22); border-color: %4; }"
+        ).arg(accent.red()).arg(accent.green()).arg(accent.blue()).arg(accent.name()));
+        auto* hl = new QHBoxLayout(tile);
+        hl->setContentsMargins(6, 4, 6, 4);
+        hl->setSpacing(8);
+        auto* ico = new QLabel(tile);
+        ico->setPixmap(makeFluentGlyphIcon(glyph, accent).pixmap(20, 20));
+        ico->setFixedSize(28, 28);
+        ico->setAlignment(Qt::AlignCenter);
+        ico->setStyleSheet(QString("background: rgba(%1,%2,%3,0.18); border-radius: 7px; border: none;")
+            .arg(accent.red()).arg(accent.green()).arg(accent.blue()));
+        auto* vl = new QVBoxLayout();
+        vl->setContentsMargins(0, 0, 0, 0);
+        vl->setSpacing(1);
+        auto* l1 = new QLabel(title, tile);
+        l1->setStyleSheet("color:#FFFFFF;font-size:11.5px;font-weight:700;border:none;background:transparent;");
+        auto* l2 = new QLabel(sub, tile);
+        l2->setStyleSheet("color:rgba(255,255,255,0.62);font-size:10px;border:none;background:transparent;");
+        vl->addWidget(l1);
+        vl->addWidget(l2);
+        hl->addWidget(ico);
+        hl->addLayout(vl, 1);
+        return tile;
+    };
+
+    auto* svcSafeBtn  = makeSvcTile("\uEA18", QColor("#6CCB5F"), "Безопасная",  "Телеметрия, факс, карты");
+    auto* svcGameBtn  = makeSvcTile("\uE7FC", QColor("#60CDFF"), "Игровой",     "Минимум нагрузки на диск");
+    auto* svcPrivBtn  = makeSvcTile("\uE72E", QColor("#B4A0FF"), "Приватность", "Без слежки и гео");
+    auto* svcFastBtn  = makeSvcTile("\uE945", QColor("#FCE100"), "Лёгкий старт","Быстрая загрузка ОС");
+    auto* svcResetBtn = makeSvcTile("\uE7A7", QColor("#FF99A4"), "Вернуть все", "Исходные параметры");
+
+    svcTilesRow->addWidget(svcSafeBtn, 1);
+    svcTilesRow->addWidget(svcGameBtn, 1);
+    svcTilesRow->addWidget(svcPrivBtn, 1);
+    svcTilesRow->addWidget(svcFastBtn, 1);
+    svcTilesRow->addWidget(svcResetBtn, 1);
+    layout->addLayout(svcTilesRow);
 
     auto applySvcPreset = [this](const QString& title, const QStringList& disableNames, bool enableAll) {
         if (!promptRestoreBeforeCriticalChange(QString("Пресет служб Windows «%1»").arg(title))) return;
         int changed = 0;
         for (auto& s : m_services) {
+            if (enableAll && !s.isCurated) continue;
             bool targetEn = enableAll ? true : !disableNames.contains(s.serviceName, Qt::CaseInsensitive);
             if (!enableAll && targetEn) continue;
             if (s.isEnabled != targetEn) {
@@ -3614,26 +3969,50 @@ QWidget* MainWindow::createServicesTab() {
     connect(svcPrivBtn, &QPushButton::clicked, this, [applySvcPreset]() {
         applySvcPreset("Приватность", {"DiagTrack", "dmwappushservice", "lfsvc", "MapsBroker", "WerSvc", "PcaSvc"}, false);
     });
+    connect(svcFastBtn, &QPushButton::clicked, this, [applySvcPreset]() {
+        applySvcPreset("Лёгкий старт", {"DiagTrack", "MapsBroker", "RetailDemo", "Fax", "WalletService", "AJRouter", "wisvc", "RemoteRegistry"}, false);
+    });
     connect(svcResetBtn, &QPushButton::clicked, this, [applySvcPreset]() {
         applySvcPreset("Включить все обратно", {}, true);
     });
 
+    // Поиск и фильтр по всем службам Windows
+    auto* filterRow = new QHBoxLayout();
+    filterRow->setSpacing(6);
+    m_svcSearchEdit = new QLineEdit(page);
+    m_svcSearchEdit->setPlaceholderText("Поиск по всем службам Windows (название, системное имя, описание)...");
+    m_svcSearchEdit->setClearButtonEnabled(true);
+    m_svcSearchEdit->setStyleSheet("QLineEdit{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(255,255,255,0.14);border-radius:6px;padding:5px 9px;font-size:12px;}");
+
+    m_svcFilterCombo = new QComboBox(page);
+    m_svcFilterCombo->addItems({"Все службы Windows", "Рекомендуемые к настройке", "Работающие сейчас", "Отключённые", "Безопасные к отключению"});
+    m_svcFilterCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:5px 9px;font-size:12px;}");
+
+    filterRow->addWidget(m_svcSearchEdit, 1);
+    filterRow->addWidget(m_svcFilterCombo);
+    layout->addLayout(filterRow);
+
     m_servicesTable = new QTableWidget(page);
-    m_servicesTable->setColumnCount(6);
-    m_servicesTable->setHorizontalHeaderLabels({"Вкл.", "Служба", "Статус", "Нагрузка системы", "Рекомендация", "Кому можно отключать"});
+    m_servicesTable->setColumnCount(7);
+    m_servicesTable->setHorizontalHeaderLabels({"Вкл.", "Служба", "Статус", "Тип запуска", "Нагрузка", "Категория", "Кому можно отключать / Описание"});
     m_servicesTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_servicesTable->horizontalHeader()->setStretchLastSection(true);
-    m_servicesTable->setColumnWidth(0, 56);
-    m_servicesTable->setColumnWidth(1, 210);
-    m_servicesTable->setColumnWidth(2, 102);
-    m_servicesTable->setColumnWidth(3, 150);
-    m_servicesTable->setColumnWidth(4, 118);
-    m_servicesTable->setColumnWidth(5, 290);
+    m_servicesTable->horizontalHeader()->setMinimumSectionSize(40);
+    m_servicesTable->setColumnWidth(0, 48);
+    m_servicesTable->setColumnWidth(1, 225);
+    m_servicesTable->setColumnWidth(2, 92);
+    m_servicesTable->setColumnWidth(3, 86);
+    m_servicesTable->setColumnWidth(4, 128);
+    m_servicesTable->setColumnWidth(5, 108);
+    m_servicesTable->setColumnWidth(6, 260);
     m_servicesTable->verticalHeader()->setVisible(false);
+    m_servicesTable->verticalHeader()->setDefaultSectionSize(25);
     m_servicesTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_servicesTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_servicesTable->setContextMenuPolicy(Qt::CustomContextMenu);
     m_servicesTable->setStyleSheet(
         "QTableWidget { background-color: rgba(255,255,255,0.05); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; font-size: 12px; }"
+        "QTableWidget::item:selected { background-color: rgba(96,205,255,0.22); }"
         "QHeaderView::section { background-color: rgba(255,255,255,0.08); color: #FFFFFF; border: none; padding: 6px 8px; }"
     );
     layout->addWidget(m_servicesTable, 1);
@@ -3641,25 +4020,90 @@ QWidget* MainWindow::createServicesTab() {
     auto* detailCard = new QFrame(page);
     detailCard->setStyleSheet("QFrame { background-color: rgba(255,255,255,0.055); border: 1px solid rgba(96,205,255,0.28); border-radius: 8px; }");
     auto* dl = new QVBoxLayout(detailCard);
-    m_svcDetailsLabel = new QLabel("Выберите службу для подробного описания.", detailCard);
+    dl->setContentsMargins(10, 6, 10, 6);
+    m_svcDetailsLabel = new QLabel("Выберите службу для подробного описания. ПКМ по строке — запуск, остановка и тип запуска.", detailCard);
     m_svcDetailsLabel->setWordWrap(true);
-    m_svcDetailsLabel->setStyleSheet("color: #FFFFFF; font-size: 12.5px; border: none; background: transparent;");
+    m_svcDetailsLabel->setStyleSheet("color: #FFFFFF; font-size: 12px; border: none; background: transparent;");
     dl->addWidget(m_svcDetailsLabel);
     layout->addWidget(detailCard);
 
     m_svcFeedbackLabel = new QLabel(page);
-    m_svcFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 12px;");
+    m_svcFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 11.5px;");
     layout->addWidget(m_svcFeedbackLabel);
 
     connect(refreshBtn, &QAbstractButton::clicked, this, [this]() { m_services.clear(); reloadServicesTable(); });
+    connect(m_svcSearchEdit, &QLineEdit::textChanged, this, [this]() { reloadServicesTable(); });
+    connect(m_svcFilterCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadServicesTable(); });
+
+    connect(m_servicesTable, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QTableWidgetItem* clicked = m_servicesTable->itemAt(pos);
+        if (!clicked) return;
+        int row = clicked->row();
+        m_servicesTable->selectRow(row);
+        QTableWidgetItem* c0 = m_servicesTable->item(row, 0);
+        if (!c0) return;
+        int idx = c0->data(Qt::UserRole).toInt();
+        if (idx < 0 || idx >= m_services.size()) return;
+        auto& s = m_services[idx];
+
+        QMenu menu(this);
+        menu.setStyleSheet("QMenu{background:#1B2230;color:#FFFFFF;border:1px solid rgba(96,205,255,0.35);border-radius:8px;padding:4px;}QMenu::item{padding:6px 16px;border-radius:5px;}QMenu::item:selected{background:rgba(96,205,255,0.22);}");
+        QAction* actStart   = menu.addAction("▶ Запустить службу");
+        QAction* actStop    = menu.addAction("⏹ Остановить службу");
+        QAction* actRestart = menu.addAction("↻ Перезапустить службу");
+        actStart->setEnabled(!s.isRunning);
+        actStop->setEnabled(s.isRunning);
+        menu.addSeparator();
+        QMenu* typeMenu = menu.addMenu("⚙ Тип запуска");
+        QAction* actAuto = typeMenu->addAction("Автоматически");
+        QAction* actMan  = typeMenu->addAction("Вручную");
+        QAction* actDis  = typeMenu->addAction("Отключена");
+        menu.addSeparator();
+        QAction* actCopy = menu.addAction("📋 Копировать системное имя (" + s.serviceName + ")");
+        QAction* actWeb  = menu.addAction("🌐 Найти в Google");
+
+        QAction* chosen = menu.exec(m_servicesTable->viewport()->mapToGlobal(pos));
+        if (!chosen) return;
+        QString err;
+        bool ok = true;
+        if (chosen == actStart) {
+            ok = ServicesManager::startServiceNow(s, &err);
+            if (ok) m_svcFeedbackLabel->setText("▶ Служба «" + s.displayName + "» запущена.");
+        } else if (chosen == actStop) {
+            ok = ServicesManager::stopServiceNow(s, &err);
+            if (ok) m_svcFeedbackLabel->setText("⏹ Служба «" + s.displayName + "» остановлена.");
+        } else if (chosen == actRestart) {
+            ServicesManager::stopServiceNow(s, nullptr);
+            ok = ServicesManager::startServiceNow(s, &err);
+            if (ok) m_svcFeedbackLabel->setText("↻ Служба «" + s.displayName + "» перезапущена.");
+        } else if (chosen == actAuto) {
+            ok = ServicesManager::setServiceStartType(s, 0, &err);
+        } else if (chosen == actMan) {
+            ok = ServicesManager::setServiceStartType(s, 1, &err);
+        } else if (chosen == actDis) {
+            ok = ServicesManager::setServiceStartType(s, 2, &err);
+        } else if (chosen == actCopy) {
+            QApplication::clipboard()->setText(s.serviceName);
+            return;
+        } else if (chosen == actWeb) {
+            QDesktopServices::openUrl(QUrl("https://www.google.com/search?q=" + QUrl::toPercentEncoding(s.serviceName + " windows service")));
+            return;
+        }
+        if (!ok && m_svcFeedbackLabel) {
+            m_svcFeedbackLabel->setStyleSheet("color:#FF99A4;font-size:12px;");
+            m_svcFeedbackLabel->setText(err);
+        }
+        reloadServicesTable();
+    });
+
     connect(m_servicesTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
         if (row < 0) return;
         QTableWidgetItem* it = m_servicesTable->item(row, 0);
         int idx = it ? it->data(Qt::UserRole).toInt() : row;
         if (idx < 0 || idx >= m_services.size()) return;
         const auto& s = m_services[idx];
-        m_svcDetailsLabel->setText(QString("<b>%1</b> (%2)<br><span style='color:#60CDFF;'>Что делает:</span> %3<br><span style='color:#FCE100;'>Последствия:</span> %4<br><span style='color:#6CCB5F;'>Кому можно:</span> %5")
-            .arg(s.displayName, s.serviceName, s.whatItDoes, s.consequences, s.whoCanDisable));
+        m_svcDetailsLabel->setText(QString("<b>%1</b> (%2 • %3)<br><span style='color:#60CDFF;'>Что делает:</span> %4<br><span style='color:#FCE100;'>Последствия:</span> %5<br><span style='color:#6CCB5F;'>Рекомендация:</span> %6")
+            .arg(s.displayName, s.serviceName, s.startTypeText, s.whatItDoes, s.consequences, s.whoCanDisable));
     });
     connect(m_servicesTable, &QTableWidget::cellChanged, this, [this](int row, int col) {
         if (col != 0 || row < 0) return;
@@ -3668,6 +4112,15 @@ QWidget* MainWindow::createServicesTab() {
         int idx = it->data(Qt::UserRole).toInt();
         if (idx < 0 || idx >= m_services.size()) return;
         bool en = (it->checkState() == Qt::Checked);
+        if (!en && m_services[idx].safetyTag == "Системная") {
+            if (QMessageBox::warning(this, "Критическая служба Windows",
+                    QString("Служба «%1» (%2) является критической системной службой Windows.\nЕё отключение может нарушить работу системы.\n\nВсё равно отключить?")
+                        .arg(m_services[idx].displayName, m_services[idx].serviceName),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+                reloadServicesTable();
+                return;
+            }
+        }
         const bool rebootFlag = m_services[idx].needsReboot;
         const QString dispName = m_services[idx].displayName;
         QString err;
@@ -3697,7 +4150,7 @@ void MainWindow::reloadServicesTable() {
     if (m_services.isEmpty()) {
         if (m_servicesLoading) return;
         m_servicesLoading = true;
-        showTabLoadingOverlay(5, "Загрузка служб Windows…");
+        showTabLoadingOverlay(5, "Загрузка всех служб Windows…");
         std::thread([this]() {
             auto loaded = ServicesManager::loadServices();
             QMetaObject::invokeMethod(this, [this, loaded]() {
@@ -3709,9 +4162,12 @@ void MainWindow::reloadServicesTable() {
         }).detach();
         return;
     }
-    m_servicesTable->setSortingEnabled(false);
-    m_servicesTable->blockSignals(true);
-    m_servicesTable->setRowCount(m_services.size());
+
+    const QString query = m_svcSearchEdit ? m_svcSearchEdit->text().trimmed().toLower() : QString();
+    const int fIdx = m_svcFilterCombo ? m_svcFilterCombo->currentIndex() : 0;
+
+    QVector<int> visibleIdx;
+    visibleIdx.reserve(m_services.size());
     int totalLoadSum = 0;
     int runningCount = 0;
     double totalRamMb = 0.0;
@@ -3719,6 +4175,25 @@ void MainWindow::reloadServicesTable() {
         const auto& s = m_services[i];
         totalLoadSum += s.loadPercent;
         if (s.isRunning) { ++runningCount; totalRamMb += s.ramMb; }
+
+        if (fIdx == 1 && !s.isCurated) continue;
+        if (fIdx == 2 && !s.isRunning) continue;
+        if (fIdx == 3 && s.isEnabled) continue;
+        if (fIdx == 4 && s.safetyTag != "Безопасно") continue;
+        if (!query.isEmpty()) {
+            if (!s.displayName.toLower().contains(query) &&
+                !s.serviceName.toLower().contains(query) &&
+                !s.whatItDoes.toLower().contains(query)) continue;
+        }
+        visibleIdx.append(i);
+    }
+
+    m_servicesTable->setSortingEnabled(false);
+    m_servicesTable->blockSignals(true);
+    m_servicesTable->setRowCount(visibleIdx.size());
+    for (int row = 0; row < visibleIdx.size(); ++row) {
+        int i = visibleIdx[row];
+        const auto& s = m_services[i];
         auto* chk = new NumericSortItem();
         chk->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         chk->setCheckState(s.isEnabled ? Qt::Checked : Qt::Unchecked);
@@ -3727,28 +4202,33 @@ void MainWindow::reloadServicesTable() {
 
         auto* tagItem = new NumericSortItem(s.safetyTag);
         if (s.safetyTag == "Безопасно") tagItem->setForeground(QColor("#6CCB5F"));
-        else if (s.safetyTag == "Осторожно") tagItem->setForeground(QColor("#FF99A4"));
-        else tagItem->setForeground(QColor("#FCE100"));
+        else if (s.safetyTag == "Осторожно" || s.safetyTag == "Системная") tagItem->setForeground(QColor("#FF99A4"));
+        else if (s.safetyTag == "Зависит от задач") tagItem->setForeground(QColor("#FCE100"));
+        else tagItem->setForeground(QColor(255, 255, 255, 165));
 
         auto* stItem = new NumericSortItem(s.isEnabled ? (s.isRunning ? "Работает" : "Ожидание") : "Отключена");
-        stItem->setForeground(s.isRunning ? QColor("#60CDFF") : (s.isEnabled ? QColor(255,255,255,180) : QColor(255,255,255,120)));
+        stItem->setForeground(s.isRunning ? QColor("#60CDFF") : (s.isEnabled ? QColor(255,255,255,170) : QColor(255,255,255,110)));
 
-        QColor barCol = s.loadPercent >= 50 ? QColor("#FF8A96") : (s.loadPercent >= 25 ? QColor("#FCE100") : QColor("#6CCB5F"));
-        auto* loadBar = new FluentAnimatedProgressBar(barCol, m_servicesTable);
-        loadBar->setValue(s.loadPercent);
-        loadBar->setLabel(s.ramMb > 0.1 ? QString("%1 МБ").arg(s.ramMb, 0, 'f', 0) : (s.needsReboot ? "↻ Рестарт" : "Фон"));
+        QString loadTxt = s.ramMb > 0.1
+            ? QString("%1 МБ • %2%").arg(s.ramMb, 0, 'f', 0).arg(s.loadPercent)
+            : (s.isRunning ? "Активна" : (s.needsReboot ? "↻ Рестарт" : "—"));
+        auto* loadItem = new NumericSortItem(loadTxt);
+        loadItem->setData(Qt::UserRole + 1, s.loadPercent);
+        loadItem->setForeground(s.loadPercent >= 50 ? QColor("#FF8A96") : (s.loadPercent >= 25 ? QColor("#FCE100") : QColor("#6CCB5F")));
 
-        m_servicesTable->setItem(i, 0, chk);
-        m_servicesTable->setItem(i, 1, new NumericSortItem(s.displayName));
-        m_servicesTable->setItem(i, 2, stItem);
-        m_servicesTable->setCellWidget(i, 3, loadBar);
-        m_servicesTable->setItem(i, 4, tagItem);
-        m_servicesTable->setItem(i, 5, new NumericSortItem(s.whoCanDisable));
+        m_servicesTable->setItem(row, 0, chk);
+        m_servicesTable->setItem(row, 1, new NumericSortItem(QString("%1 (%2)").arg(s.displayName, s.serviceName)));
+        m_servicesTable->setItem(row, 2, stItem);
+        m_servicesTable->setItem(row, 3, new NumericSortItem(s.startTypeText));
+        m_servicesTable->setItem(row, 4, loadItem);
+        m_servicesTable->setItem(row, 5, tagItem);
+        m_servicesTable->setItem(row, 6, new NumericSortItem(s.isCurated ? s.whoCanDisable : s.whatItDoes));
     }
     if (m_svcTotalLoadBar && !m_services.isEmpty()) {
         int avgPct = qBound(0, totalLoadSum / m_services.size(), 100);
         m_svcTotalLoadBar->setValue(avgPct);
-        m_svcTotalLoadBar->setLabel(QString("Активных служб: %1  •  ОЗУ служб: %2 МБ").arg(runningCount).arg(totalRamMb, 0, 'f', 0));
+        m_svcTotalLoadBar->setLabel(QString("Всего служб: %1  •  Показано: %2  •  Активных: %3  •  ОЗУ: %4 МБ")
+            .arg(m_services.size()).arg(visibleIdx.size()).arg(runningCount).arg(totalRamMb, 0, 'f', 0));
     }
     m_servicesTable->blockSignals(false);
     m_servicesTable->setSortingEnabled(true);
@@ -4532,11 +5012,30 @@ void MainWindow::runPcBoostAsync() {
 }
 
 QWidget* MainWindow::createProcessesTab() {
-    auto* page = new QWidget(this);
+    auto* outerPage = new QWidget(this);
+    outerPage->setStyleSheet("background: transparent;");
+    auto* outerLayout = new QVBoxLayout(outerPage);
+    outerLayout->setContentsMargins(0, 2, 0, 0);
+    outerLayout->setSpacing(6);
+
+    auto* tmTabs = new QTabWidget(outerPage);
+    tmTabs->setStyleSheet(
+        "QTabWidget::pane { border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; background: rgba(20,22,28,0.62); top: -1px; padding: 8px; }"
+        "QTabBar::tab { background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.78); padding: 7px 16px; border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 4px; font-weight: 600; font-size: 12px; }"
+        "QTabBar::tab:selected { background: rgba(96,205,255,0.22); color: #FFFFFF; border: 1px solid rgba(96,205,255,0.45); border-bottom: none; }"
+        "QTabBar::tab:hover:!selected { background: rgba(255,255,255,0.11); color: #FFFFFF; }"
+    );
+
+    // Вкладка 1: Производительность (в точном стиле Диспетчера задач Windows 11)
+    m_win11PerfWidget = new Win11PerformanceWidget(tmTabs);
+    tmTabs->addTab(m_win11PerfWidget, "📊 Производительность");
+
+    // Вкладка 2: Процессы (таблица всех процессов + анализ безопасности)
+    auto* page = new QWidget(tmTabs);
     page->setStyleSheet("background: transparent;");
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 4, 0, 0);
-    layout->setSpacing(10);
+    layout->setSpacing(8);
 
     // Верхняя панель мониторинга: живые плавные графики-волны CPU / ОЗУ / Видеопамять (VRAM)
     auto* dashCard = new QFrame(page);
@@ -4800,7 +5299,9 @@ QWidget* MainWindow::createProcessesTab() {
         }
     });
 
-    return page;
+    tmTabs->addTab(page, "⚙ Процессы");
+    outerLayout->addWidget(tmTabs, 1);
+    return outerPage;
 }
 
 void MainWindow::refreshProcessesTable() {
@@ -5074,7 +5575,7 @@ QWidget* MainWindow::createModsTab() {
     layout->setContentsMargins(0, 4, 0, 0);
     layout->setSpacing(8);
 
-    // Панель управления движком Windhawk (Вариант 1: запуск/контроль windhawk.exe + DLL через NativeModEngine)
+    // Панель управления движком Windhawk: кликабельная иконка программы + компактные действия
     auto* engineBar = new QFrame(page);
     engineBar->setStyleSheet(
         "QFrame { background-color: rgba(255,255,255,0.045); "
@@ -5082,66 +5583,48 @@ QWidget* MainWindow::createModsTab() {
     );
     auto* ebl = new QHBoxLayout(engineBar);
     ebl->setContentsMargins(10, 5, 10, 5);
-    ebl->setSpacing(5);
+    ebl->setSpacing(8);
 
-    m_whEngineStatusLbl = new QLabel("Движок Windhawk: проверка...", engineBar);
-    m_whEngineStatusLbl->setStyleSheet("color: #60CDFF; font-size: 11.5px; font-weight: 600; border: none; background: transparent;");
-
-    auto* whInfoBtn = new QPushButton("ⓘ О Windhawk", engineBar);
-    whInfoBtn->setCursor(Qt::PointingHandCursor);
-    whInfoBtn->setToolTip("Пояснение: большинство модов работают через бесплатный движок Windhawk");
-    whInfoBtn->setStyleSheet(
-        "QPushButton { background-color: rgba(180,160,255,0.16); color: #D5C8FF; "
-        "border: 1px solid rgba(180,160,255,0.38); border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
-        "QPushButton:hover { background-color: rgba(180,160,255,0.28); color: #FFFFFF; }"
+    m_whIconBtn = new QPushButton(engineBar);
+    m_whIconBtn->setFixedSize(34, 34);
+    m_whIconBtn->setIconSize(QSize(24, 24));
+    m_whIconBtn->setCursor(Qt::PointingHandCursor);
+    m_whIconBtn->setStyleSheet(
+        "QPushButton { background-color: rgba(96,205,255,0.14); border: 1px solid rgba(96,205,255,0.40); border-radius: 8px; padding: 3px; }"
+        "QPushButton:hover { background-color: rgba(96,205,255,0.28); border-color: #60CDFF; }"
     );
-    connect(whInfoBtn, &QPushButton::clicked, this, [this]() {
-        QMessageBox msg(this);
-        msg.setWindowTitle("Как работают моды Windhawk");
-        msg.setIcon(QMessageBox::Information);
-        msg.setStyleSheet("QMessageBox { background-color: #1B2028; color: #FFFFFF; } QLabel { color: #FFFFFF; font-size: 12.5px; } QPushButton { background-color: #60CDFF; color: #001F2A; border: none; border-radius: 6px; padding: 5px 12px; font-weight: 600; }");
-        msg.setText(
-            "<b>Большинство модов работают вместе с установленной программой Windhawk.</b><br><br>"
-            "Windhawk — это бесплатный движок кастомизации Windows 11 с открытым исходным кодом.<br>"
-            "StereoTweaker управляет его модами, настройками, профилями оформления и предпросмотром в одном окне.<br><br>"
-            "Официальный сайт для бесплатной загрузки: <a style='color:#60CDFF;' href='https://windhawk.net'>https://windhawk.net</a><br><br>"
-            "Статус на этом ПК: " + QString(WindhawkBridge::isWindhawkInstalled()
-                ? (WindhawkBridge::isWindhawkRunning() ? "<span style='color:#6CCB5F;'>установлен и запущен</span>" : "<span style='color:#FCE100;'>установлен, но не запущен</span>")
-                : "<span style='color:#FF99A4;'>не установлен</span>")
-        );
-        auto* dlBtn = msg.addButton("Скачать бесплатно (windhawk.net)", QMessageBox::ActionRole);
-        msg.addButton("Понятно", QMessageBox::AcceptRole);
-        msg.exec();
-        if (msg.clickedButton() == dlBtn) {
+    connect(m_whIconBtn, &QPushButton::clicked, this, [this]() {
+        if (!WindhawkBridge::isWindhawkInstalled()) {
             QDesktopServices::openUrl(QUrl(WindhawkBridge::windhawkDownloadUrl()));
+            if (m_modsFeedbackLabel) {
+                m_modsFeedbackLabel->setStyleSheet("color: #B4A0FF; font-size: 12px;");
+                m_modsFeedbackLabel->setText("Windhawk не установлен — открыта официальная страница загрузки windhawk.net");
+            }
+            return;
+        }
+        QString msg;
+        bool ok = WindhawkBridge::launchWindhawk(&msg);
+        updateWindhawkEngineBadge();
+        QTimer::singleShot(900, this, [this]() {
+            updateWindhawkEngineBadge();
+            reloadModsTable();
+        });
+        if (m_modsFeedbackLabel) {
+            m_modsFeedbackLabel->setStyleSheet(ok ? "color: #6CCB5F; font-size: 12px;" : "color: #FF99A4; font-size: 12px;");
+            m_modsFeedbackLabel->setText(msg.isEmpty() ? "Windhawk открыт." : msg);
         }
     });
 
-    auto* startWhBtn = new QPushButton("Запустить", engineBar);
-    startWhBtn->setCursor(Qt::PointingHandCursor);
-    startWhBtn->setToolTip("Запустить движок Windhawk");
-    startWhBtn->setStyleSheet(
-        "QPushButton { background-color: rgba(108, 203, 95, 0.18); color: #6CCB5F; "
-        "border: 1px solid rgba(108, 203, 95, 0.40); border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
-        "QPushButton:hover { background-color: rgba(108, 203, 95, 0.28); }"
-    );
+    m_whEngineStatusLbl = new QLabel("Windhawk: проверка...", engineBar);
+    m_whEngineStatusLbl->setStyleSheet("color: #60CDFF; font-size: 11.5px; font-weight: 600; border: none; background: transparent;");
 
     auto* stopWhBtn = new QPushButton("Стоп", engineBar);
     stopWhBtn->setCursor(Qt::PointingHandCursor);
     stopWhBtn->setToolTip("Остановить движок Windhawk");
     stopWhBtn->setStyleSheet(
         "QPushButton { background-color: rgba(255, 110, 125, 0.16); color: #FF99A4; "
-        "border: 1px solid rgba(255, 110, 125, 0.35); border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
+        "border: 1px solid rgba(255, 110, 125, 0.35); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; }"
         "QPushButton:hover { background-color: rgba(255, 110, 125, 0.28); }"
-    );
-
-    auto* applyDllsBtn = new QPushButton("DLL", engineBar);
-    applyDllsBtn->setCursor(Qt::PointingHandCursor);
-    applyDllsBtn->setToolTip("Применить локальные встроенные DLL-модули StereoTweaker");
-    applyDllsBtn->setStyleSheet(
-        "QPushButton { background-color: rgba(96, 205, 255, 0.16); color: #60CDFF; "
-        "border: 1px solid rgba(96, 205, 255, 0.35); border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
-        "QPushButton:hover { background-color: rgba(96, 205, 255, 0.26); }"
     );
 
     auto* restartExpBtn = new QPushButton("↻ Explorer", engineBar);
@@ -5149,84 +5632,34 @@ QWidget* MainWindow::createModsTab() {
     restartExpBtn->setToolTip("Перезапустить Проводник Windows");
     restartExpBtn->setStyleSheet(
         "QPushButton { background-color: rgba(255,255,255,0.08); color: #FFFFFF; "
-        "border: 1px solid rgba(255,255,255,0.14); border-radius: 5px; padding: 3px 7px; font-size: 11px; }"
+        "border: 1px solid rgba(255,255,255,0.14); border-radius: 5px; padding: 4px 9px; font-size: 11.5px; }"
         "QPushButton:hover { background-color: rgba(255,255,255,0.14); }"
     );
 
-    auto* downloadWhBtn = new QPushButton("Скачать WH", engineBar);
-    downloadWhBtn->setCursor(Qt::PointingHandCursor);
-    downloadWhBtn->setToolTip("Бесплатно скачать Windhawk с официального сайта https://windhawk.net");
-    downloadWhBtn->setStyleSheet(
-        "QPushButton { background-color: rgba(180, 160, 255, 0.18); color: #B4A0FF; "
-        "border: 1px solid rgba(180, 160, 255, 0.42); border-radius: 5px; padding: 3px 7px; font-size: 11px; font-weight: 600; }"
-        "QPushButton:hover { background-color: rgba(180, 160, 255, 0.30); }"
+    auto* refreshModsListBtn = new QPushButton("↻ Обновить список", engineBar);
+    refreshModsListBtn->setCursor(Qt::PointingHandCursor);
+    refreshModsListBtn->setToolTip("Синхронизировать установленные моды и проверить обновления в каталоге Windhawk");
+    refreshModsListBtn->setStyleSheet(
+        "QPushButton { background-color: rgba(108,203,95,0.18); color: #7CE070; "
+        "border: 1px solid rgba(108,203,95,0.42); border-radius: 5px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; }"
+        "QPushButton:hover { background-color: rgba(108,203,95,0.30); }"
     );
-    connect(downloadWhBtn, &QPushButton::clicked, this, [this]() {
-        QDesktopServices::openUrl(QUrl(WindhawkBridge::windhawkDownloadUrl()));
-        m_modsFeedbackLabel->setStyleSheet("color: #B4A0FF; font-size: 12px;");
-        m_modsFeedbackLabel->setText("Открыта страница загрузки Windhawk: " + WindhawkBridge::windhawkDownloadUrl());
-    });
-
-    auto* addModBtn = new QPushButton("+ Мод", engineBar);
-    addModBtn->setIcon(makeFluentGlyphIcon("\uE710", QColor("#60CDFF")));
-    addModBtn->setIconSize(QSize(12, 12));
-    addModBtn->setCursor(Qt::PointingHandCursor);
-    addModBtn->setToolTip("Добавить или импортировать свой мод Windhawk");
-    addModBtn->setStyleSheet(
-        "QPushButton { background-color: rgba(96,205,255,0.18); color: #60CDFF; "
-        "border: 1px solid rgba(96,205,255,0.40); border-radius: 5px; padding: 3px 7px; font-size: 11px; font-weight: 600; }"
-        "QPushButton:hover { background-color: rgba(96,205,255,0.28); }"
-    );
-    connect(addModBtn, &QPushButton::clicked, this, [this]() { openAddCustomModDialog(); });
-
-    auto* checkModUpdBtn = new QPushButton("↻ Обновления модов", engineBar);
-    checkModUpdBtn->setCursor(Qt::PointingHandCursor);
-    checkModUpdBtn->setToolTip("Проверить наличие обновлений установленных модов Windhawk");
-    checkModUpdBtn->setStyleSheet(
-        "QPushButton { background-color: rgba(108,203,95,0.16); color: #7CE070; "
-        "border: 1px solid rgba(108,203,95,0.38); border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; }"
-        "QPushButton:hover { background-color: rgba(108,203,95,0.28); }"
-    );
-    connect(checkModUpdBtn, &QPushButton::clicked, this, [this]() {
+    connect(refreshModsListBtn, &QPushButton::clicked, this, [this]() {
+        updateWindhawkEngineBadge();
         reloadModsTable();
-        QString whPath = WindhawkBridge::windhawkExecutablePath();
-        if (!whPath.isEmpty()) {
+        loadWindhawkCatalogAsync(true);
+        if (m_modsFeedbackLabel) {
             m_modsFeedbackLabel->setStyleSheet("color: #7CE070; font-size: 12px;");
-            m_modsFeedbackLabel->setText("Список модов синхронизирован с Windhawk. Для обновления отдельного мода нажмите «↗ Открыть в Windhawk».");
-            StereoAiWidget::instance().showNotification("↻ STEREO MOD", "Список и состояния модов синхронизированы с Windhawk.", 5);
-        } else {
-            m_modsFeedbackLabel->setStyleSheet("color: #FCE100; font-size: 12px;");
-            m_modsFeedbackLabel->setText("Windhawk не найден на ПК. Установите бесплатный движок с windhawk.net для синхронизации обновлений.");
+            m_modsFeedbackLabel->setText("Список модов и каталог обновлений Windhawk синхронизированы.");
         }
     });
 
+    ebl->addWidget(m_whIconBtn);
     ebl->addWidget(m_whEngineStatusLbl, 1);
-    ebl->addWidget(whInfoBtn);
-    ebl->addWidget(addModBtn);
-    ebl->addWidget(checkModUpdBtn);
-    ebl->addWidget(downloadWhBtn);
-    ebl->addWidget(startWhBtn);
+    ebl->addWidget(refreshModsListBtn);
     ebl->addWidget(stopWhBtn);
-    ebl->addWidget(applyDllsBtn);
     ebl->addWidget(restartExpBtn);
     layout->addWidget(engineBar);
-
-    // Поясняющая плашка о том, что большинство модов работают через бесплатный Windhawk
-    auto* whNoteBar = new QFrame(page);
-    whNoteBar->setStyleSheet(
-        "QFrame { background-color: rgba(180,160,255,0.08); "
-        "border: 1px solid rgba(180,160,255,0.24); border-radius: 7px; }"
-    );
-    auto* wnbl = new QHBoxLayout(whNoteBar);
-    wnbl->setContentsMargins(10, 4, 10, 4);
-    wnbl->setSpacing(8);
-    auto* wnLbl = new QLabel(
-        "Большинство модов работают с установленным <b>Windhawk</b> — бесплатный движок кастомизации Windows 11. "
-        "<a style='color:#60CDFF;' href='https://windhawk.net'>Скачать бесплатно с windhawk.net</a>", whNoteBar);
-    wnLbl->setOpenExternalLinks(true);
-    wnLbl->setStyleSheet("color: rgba(255,255,255,0.82); font-size: 11px; border: none; background: transparent;");
-    wnbl->addWidget(wnLbl, 1);
-    layout->addWidget(whNoteBar);
 
     m_modsProgressBar = new QProgressBar(page);
     m_modsProgressBar->setRange(0, 0);
@@ -5382,6 +5815,9 @@ QWidget* MainWindow::createModsTab() {
         }).detach();
     });
 
+    auto* editPackBtn = new PillExpandButton(makeFluentGlyphIcon("\uE70F", QColor("#FCE100")), "Настроить набор", QColor("#FCE100"), m_modsRecBar);
+    editPackBtn->setCompactHeight(30);
+    editPackBtn->setToolTip("Создать или настроить состав модов в наборе");
     auto* saveProfBtn = new PillExpandButton(makeFluentGlyphIcon("\uE74E", QColor("#D5C8FF")), "Сохранить", QColor("#B4A0FF"), m_modsRecBar);
     saveProfBtn->setCompactHeight(30);
     saveProfBtn->setToolTip("Сохранить текущие включённые моды и их настройки как свой профиль");
@@ -5409,6 +5845,145 @@ QWidget* MainWindow::createModsTab() {
             m_modsRecDescLbl->setText(all[selIdx].descriptionRu);
         }
     };
+
+    connect(editPackBtn, &QAbstractButton::clicked, this, [this, rebuildPacksCombo]() {
+        QString curId = m_recommendedPackCombo ? m_recommendedPackCombo->currentData().toString() : QString();
+        RecommendedModPack curPack;
+        for (const auto& pk : WindhawkBridge::recommendedPacks()) {
+            if (pk.id == curId) { curPack = pk; break; }
+        }
+        QDialog dlg(this);
+        dlg.setWindowTitle(curPack.isCustomProfile ? "Настройка пользовательского набора" : "Настройка набора модов (создаст свой набор)");
+        dlg.resize(620, 560);
+        dlg.setStyleSheet(
+            "QDialog{background:#121826;color:#FFFFFF;}"
+            "QLineEdit,QTextEdit{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:6px 8px;font-size:12px;}"
+            "QListWidget{background:rgba(255,255,255,0.04);color:#FFFFFF;border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:4px;font-size:12px;}"
+            "QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;}"
+            "QPushButton:hover{background:rgba(96,205,255,0.22);border-color:#60CDFF;}"
+        );
+        auto* vl = new QVBoxLayout(&dlg);
+        vl->setSpacing(8);
+        auto* nameEdit = new QLineEdit(curPack.isCustomProfile ? curPack.titleRu : (curPack.titleRu + " (мой)"), &dlg);
+        nameEdit->setPlaceholderText("Название набора...");
+        auto* descEdit = new QLineEdit(curPack.descriptionRu, &dlg);
+        descEdit->setPlaceholderText("Краткое описание набора...");
+        auto* searchEdit = new QLineEdit(&dlg);
+        searchEdit->setPlaceholderText("Поиск модов по названию или категории...");
+        searchEdit->setClearButtonEnabled(true);
+
+        vl->addWidget(new QLabel("Название набора:", &dlg));
+        vl->addWidget(nameEdit);
+        vl->addWidget(new QLabel("Описание:", &dlg));
+        vl->addWidget(descEdit);
+
+        auto* quickRow = new QHBoxLayout();
+        auto* selActiveBtn = new QPushButton("✓ Выбрать текущие активные", &dlg);
+        auto* selAllBtn = new QPushButton("Выбрать все", &dlg);
+        auto* selNoneBtn = new QPushButton("Снять все", &dlg);
+        auto* cntLbl = new QLabel(&dlg);
+        cntLbl->setStyleSheet("color:#60CDFF;font-weight:600;font-size:12px;");
+        quickRow->addWidget(selActiveBtn);
+        quickRow->addWidget(selAllBtn);
+        quickRow->addWidget(selNoneBtn);
+        quickRow->addStretch();
+        quickRow->addWidget(cntLbl);
+        vl->addLayout(quickRow);
+        vl->addWidget(searchEdit);
+
+        auto* modList = new QListWidget(&dlg);
+        QSet<QString> initialSet(curPack.modIds.begin(), curPack.modIds.end());
+        for (const auto& m : m_mods) {
+            if (!m.isInstalled) continue;
+            auto* it = new QListWidgetItem(QString("%1  [%2]%3").arg(m.title, m.category, m.isEnabled ? "  • Вкл" : ""), modList);
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+            bool inPack = initialSet.contains(m.id) || (!m.windhawkModId.isEmpty() && initialSet.contains(m.windhawkModId));
+            it->setCheckState(inPack ? Qt::Checked : Qt::Unchecked);
+            it->setData(Qt::UserRole, m.id);
+            it->setData(Qt::UserRole + 1, m.isEnabled);
+        }
+        vl->addWidget(modList, 1);
+
+        auto updateCount = [modList, cntLbl]() {
+            int n = 0;
+            for (int i = 0; i < modList->count(); ++i)
+                if (modList->item(i)->checkState() == Qt::Checked) ++n;
+            cntLbl->setText(QString("Выбрано модов: %1").arg(n));
+        };
+        updateCount();
+        connect(modList, &QListWidget::itemChanged, &dlg, [updateCount](QListWidgetItem*) { updateCount(); });
+        connect(selActiveBtn, &QPushButton::clicked, &dlg, [modList, updateCount]() {
+            for (int i = 0; i < modList->count(); ++i)
+                modList->item(i)->setCheckState(modList->item(i)->data(Qt::UserRole + 1).toBool() ? Qt::Checked : Qt::Unchecked);
+            updateCount();
+        });
+        connect(selAllBtn, &QPushButton::clicked, &dlg, [modList, updateCount]() {
+            for (int i = 0; i < modList->count(); ++i)
+                if (!modList->item(i)->isHidden()) modList->item(i)->setCheckState(Qt::Checked);
+            updateCount();
+        });
+        connect(selNoneBtn, &QPushButton::clicked, &dlg, [modList, updateCount]() {
+            for (int i = 0; i < modList->count(); ++i)
+                if (!modList->item(i)->isHidden()) modList->item(i)->setCheckState(Qt::Unchecked);
+            updateCount();
+        });
+        connect(searchEdit, &QLineEdit::textChanged, &dlg, [modList](const QString& q) {
+            QString low = q.trimmed().toLower();
+            for (int i = 0; i < modList->count(); ++i) {
+                auto* it = modList->item(i);
+                it->setHidden(!low.isEmpty() && !it->text().toLower().contains(low));
+            }
+        });
+
+        auto* btnRow = new QHBoxLayout();
+        auto* saveOnlyBtn = new QPushButton("💾 Сохранить набор", &dlg);
+        auto* saveApplyBtn = new QPushButton("⚡ Сохранить и применить", &dlg);
+        saveApplyBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:6px;padding:6px 14px;font-weight:700;}QPushButton:hover{background:#7AD6FF;}");
+        auto* cancelBtn = new QPushButton("Отмена", &dlg);
+        btnRow->addStretch();
+        btnRow->addWidget(cancelBtn);
+        btnRow->addWidget(saveOnlyBtn);
+        btnRow->addWidget(saveApplyBtn);
+        vl->addLayout(btnRow);
+
+        bool applyNow = false;
+        connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+        connect(saveOnlyBtn, &QPushButton::clicked, &dlg, [&]() { applyNow = false; dlg.accept(); });
+        connect(saveApplyBtn, &QPushButton::clicked, &dlg, [&]() { applyNow = true; dlg.accept(); });
+
+        if (dlg.exec() == QDialog::Accepted) {
+            QStringList chosenIds;
+            for (int i = 0; i < modList->count(); ++i) {
+                if (modList->item(i)->checkState() == Qt::Checked)
+                    chosenIds << modList->item(i)->data(Qt::UserRole).toString();
+            }
+            QString msg;
+            QString editId = curPack.isCustomProfile ? curPack.id : QString();
+            bool ok = WindhawkBridge::saveCustomProfileWithMods(editId, nameEdit->text(), descEdit->text(), chosenIds, m_mods, &msg);
+            rebuildPacksCombo();
+            if (ok && m_recommendedPackCombo) {
+                // Выбрать сохранённый набор
+                const auto packsNow = WindhawkBridge::recommendedPacks();
+                QString targetTitle = nameEdit->text().trimmed();
+                for (int i = 0; i < packsNow.size(); ++i) {
+                    if (packsNow[i].titleRu.contains(targetTitle)) {
+                        m_recommendedPackCombo->setCurrentIndex(i);
+                        if (applyNow) {
+                            QString sum;
+                            WindhawkBridge::applyRecommendedPack(packsNow[i].id, true, &sum);
+                            msg = sum;
+                            reloadModsTable();
+                        }
+                        break;
+                    }
+                }
+            }
+            if (m_modsFeedbackLabel) {
+                m_modsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
+                m_modsFeedbackLabel->setText(msg);
+            }
+        }
+    });
 
     connect(saveProfBtn, &QAbstractButton::clicked, this, [this, rebuildPacksCombo]() {
         bool ok = false;
@@ -5461,6 +6036,7 @@ QWidget* MainWindow::createModsTab() {
     rbl->addWidget(m_modsRecDescLbl, 1);
     rbl->addWidget(applyPackAddBtn);
     rbl->addWidget(applyPackOnlyBtn);
+    rbl->addWidget(editPackBtn);
     rbl->addWidget(saveProfBtn);
     rbl->addWidget(delProfBtn);
     rbl->addWidget(exportProfBtn);
@@ -5611,10 +6187,11 @@ QWidget* MainWindow::createModsTab() {
     m_modsTable->setHorizontalHeaderLabels({"Вкл.", "Избр.", "Модуль", "Категория", "Статус", ""});
     m_modsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_modsTable->horizontalHeader()->setStretchLastSection(false);
-    m_modsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    m_modsTable->setColumnWidth(0, 48);
-    m_modsTable->setColumnWidth(1, 48);
-    m_modsTable->setColumnWidth(3, 160);
+    m_modsTable->horizontalHeader()->setMinimumSectionSize(34);
+    m_modsTable->setColumnWidth(0, 46);
+    m_modsTable->setColumnWidth(1, 46);
+    m_modsTable->setColumnWidth(2, 235);
+    m_modsTable->setColumnWidth(3, 150);
     m_modsTable->setColumnWidth(4, 96);
     m_modsTable->setColumnWidth(5, 38);
     m_modsTable->setMouseTracking(true);
@@ -5657,10 +6234,11 @@ QWidget* MainWindow::createModsTab() {
     m_catalogTable->setHorizontalHeaderLabels({"Модуль Windhawk", "Категория", "Юзеры / ★", "Версия", "Действие"});
     m_catalogTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_catalogTable->horizontalHeader()->setStretchLastSection(false);
-    m_catalogTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_catalogTable->horizontalHeader()->setMinimumSectionSize(44);
+    m_catalogTable->setColumnWidth(0, 220);
     m_catalogTable->setColumnWidth(1, 145);
-    m_catalogTable->setColumnWidth(2, 92);
-    m_catalogTable->setColumnWidth(3, 74);
+    m_catalogTable->setColumnWidth(2, 86);
+    m_catalogTable->setColumnWidth(3, 70);
     m_catalogTable->setColumnWidth(4, 108);
     m_catalogTable->setMouseTracking(true);
     m_catalogTable->verticalHeader()->setVisible(false);
@@ -5714,18 +6292,6 @@ QWidget* MainWindow::createModsTab() {
     m_modsFeedbackLabel->setStyleSheet("color: #60CDFF; font-size: 12px;");
     layout->addWidget(m_modsFeedbackLabel);
 
-    connect(startWhBtn, &QPushButton::clicked, this, [this]() {
-        QString msg;
-        bool ok = WindhawkBridge::launchWindhawk(&msg);
-        updateWindhawkEngineBadge();
-        QTimer::singleShot(900, this, [this]() {
-            updateWindhawkEngineBadge();
-            reloadModsTable();
-        });
-        m_modsFeedbackLabel->setStyleSheet(ok ? "color: #6CCB5F; font-size: 12px;" : "color: #FF99A4; font-size: 12px;");
-        m_modsFeedbackLabel->setText(msg.isEmpty() ? "Движок Windhawk запущен." : msg);
-    });
-
     connect(stopWhBtn, &QPushButton::clicked, this, [this]() {
         QString msg;
         bool ok = WindhawkBridge::stopWindhawk(&msg);
@@ -5736,13 +6302,6 @@ QWidget* MainWindow::createModsTab() {
         });
         m_modsFeedbackLabel->setStyleSheet(ok ? "color: #FCE100; font-size: 12px;" : "color: #FF99A4; font-size: 12px;");
         m_modsFeedbackLabel->setText(msg.isEmpty() ? "Движок Windhawk остановлен." : msg);
-    });
-
-    connect(applyDllsBtn, &QPushButton::clicked, this, [this]() {
-        NativeModEngine::applySavedModsOnStartup();
-        reloadModsTable();
-        m_modsFeedbackLabel->setStyleSheet("color: #6CCB5F; font-size: 12px;");
-        m_modsFeedbackLabel->setText("Сохранённые локальные DLL-модули применены через NativeModEngine.");
     });
 
     connect(restartExpBtn, &QPushButton::clicked, this, []() { ContextMenuEditor::restartExplorer(); });
@@ -5897,15 +6456,37 @@ void MainWindow::updateWindhawkEngineBadge() {
     if (!m_whEngineStatusLbl) return;
     bool installed = WindhawkBridge::isWindhawkInstalled();
     bool running = WindhawkBridge::isWindhawkRunning();
+    if (m_whIconBtn) {
+        QString whPath = WindhawkBridge::windhawkExecutablePath();
+        QIcon whIcon;
+        if (!whPath.isEmpty() && QFileInfo::exists(whPath)) {
+            static QFileIconProvider iconProv;
+            whIcon = iconProv.icon(QFileInfo(whPath));
+        }
+        if (whIcon.isNull()) {
+            whIcon = makeFluentGlyphIcon("\uE945", running ? QColor("#6CCB5F") : (installed ? QColor("#FCE100") : QColor("#B4A0FF")));
+        }
+        m_whIconBtn->setIcon(whIcon);
+        if (!installed) {
+            m_whIconBtn->setStyleSheet("QPushButton{background:rgba(255,110,125,0.16);border:1.5px solid rgba(255,110,125,0.55);border-radius:8px;padding:3px;}QPushButton:hover{background:rgba(255,110,125,0.28);}");
+            m_whIconBtn->setToolTip("Windhawk не установлен — нажмите, чтобы скачать с windhawk.net");
+        } else if (running) {
+            m_whIconBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);border:1.5px solid rgba(108,203,95,0.65);border-radius:8px;padding:3px;}QPushButton:hover{background:rgba(108,203,95,0.32);}");
+            m_whIconBtn->setToolTip("Windhawk запущен — нажмите, чтобы открыть окно Windhawk");
+        } else {
+            m_whIconBtn->setStyleSheet("QPushButton{background:rgba(252,225,0,0.15);border:1.5px solid rgba(252,225,0,0.58);border-radius:8px;padding:3px;}QPushButton:hover{background:rgba(252,225,0,0.28);}");
+            m_whIconBtn->setToolTip("Windhawk остановлен — нажмите, чтобы запустить Windhawk");
+        }
+    }
     if (!installed) {
         m_whEngineStatusLbl->setStyleSheet("color: #FF99A4; font-size: 12px; font-weight: 600; border: none; background: transparent;");
-        m_whEngineStatusLbl->setText("Windhawk не найден (доступны локальные DLL и системные твики)");
+        m_whEngineStatusLbl->setText("Windhawk не установлен — нажмите на иконку слева для загрузки");
     } else if (running) {
         m_whEngineStatusLbl->setStyleSheet("color: #6CCB5F; font-size: 12px; font-weight: 600; border: none; background: transparent;");
-        m_whEngineStatusLbl->setText("Движок Windhawk: запущен и активен");
+        m_whEngineStatusLbl->setText("Windhawk запущен и активен");
     } else {
         m_whEngineStatusLbl->setStyleSheet("color: #FCE100; font-size: 12px; font-weight: 600; border: none; background: transparent;");
-        m_whEngineStatusLbl->setText("Движок Windhawk: остановлен (моды Windhawk не активны без запуска)");
+        m_whEngineStatusLbl->setText("Windhawk остановлен — нажмите на иконку слева для запуска");
     }
 }
 
@@ -11501,14 +12082,11 @@ QWidget* MainWindow::createAppSettingsTab() {
     chkWinStart->setChecked(isWinStartupEnabled());
     auto* chkStartMin = new QCheckBox("Запускать свёрнутым в системный трей (тихий старт)", sysCard);
     chkStartMin->setChecked(QSettings("StereoTipLab", "StereoTweaker").value("App/StartMinimized", true).toBool());
-    auto* chkCompact = new QCheckBox("Компактный вид таблиц и карточек", sysCard);
-    chkCompact->setChecked(m_compactView);
     auto* chkRbTray = new QCheckBox("🗑 Показывать иконку Корзины в системном трее (заполненность и автоочистка)", sysCard);
     chkRbTray->setChecked(QSettings("StereoTipLab", "StereoTweaker").value("RecycleBin/TrayEnabled", true).toBool());
 
     sysL->addWidget(chkWinStart);
     sysL->addWidget(chkStartMin);
-    sysL->addWidget(chkCompact);
     sysL->addWidget(chkRbTray);
 
     connect(chkRbTray, &QCheckBox::toggled, this, [this, feedbackLbl](bool on) {
@@ -11548,11 +12126,6 @@ QWidget* MainWindow::createAppSettingsTab() {
         st.sync();
         if (chkWinStart->isChecked()) setWinStartupEnabled(true, minOn);
         feedbackLbl->setText(minOn ? "✓ Программа будет стартовать свёрнутой в трей." : "Программа будет открывать главное окно при старте.");
-    });
-    connect(chkCompact, &QCheckBox::toggled, this, [this](bool on) {
-        if (m_compactViewCheck && m_compactViewCheck->isChecked() != on) {
-            m_compactViewCheck->setChecked(on);
-        }
     });
 
     // === 2. Настройки Stereo Agent (задержка, автоскрытие, внешний вид) ===
