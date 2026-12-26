@@ -135,23 +135,22 @@ const QSet<QString>& commonWrongRuToEnWords() {
 
 // ============================================================
 // Нативный движок словарей Windows 11 (ISpellChecker: ru-RU / en-US)
+// Потоко-локальный COM (thread_local), безопасен из главного потока Qt и любых std::thread!
 // ============================================================
 class WinSpellBridge {
 public:
     static WinSpellBridge& instance() {
-        static WinSpellBridge inst;
+        thread_local WinSpellBridge inst;
         return inst;
     }
 
     bool isSupported(const QString& langTag) {
-        QMutexLocker lk(&m_mtx);
         ensureInit();
         return (langTag.startsWith("ru", Qt::CaseInsensitive) ? (m_ru != nullptr) : (m_en != nullptr));
     }
 
     bool checkWordValid(const QString& word, const QString& langTag) {
         if (word.trimmed().isEmpty()) return true;
-        QMutexLocker lk(&m_mtx);
         ensureInit();
         ISpellChecker* chk = langTag.startsWith("ru", Qt::CaseInsensitive) ? m_ru : m_en;
         if (!chk) return false;
@@ -170,7 +169,6 @@ public:
     QString suggestBest(const QString& word, const QString& langTag, bool* hadErrorOut = nullptr) {
         if (hadErrorOut) *hadErrorOut = false;
         if (word.trimmed().isEmpty()) return word;
-        QMutexLocker lk(&m_mtx);
         ensureInit();
         ISpellChecker* chk = langTag.startsWith("ru", Qt::CaseInsensitive) ? m_ru : m_en;
         if (!chk) return word;
@@ -216,7 +214,6 @@ public:
     }
 
     QString statusSummary() {
-        QMutexLocker lk(&m_mtx);
         ensureInit();
         QStringList langs;
         if (m_ru) langs << "ru-RU";
@@ -231,6 +228,7 @@ private:
         if (m_ru) { m_ru->Release(); m_ru = nullptr; }
         if (m_en) { m_en->Release(); m_en = nullptr; }
         if (m_factory) { m_factory->Release(); m_factory = nullptr; }
+        if (m_comInitedByUs) { CoUninitialize(); }
     }
 
     static QString preserveWordCase(const QString& orig, const QString& repl) {
@@ -255,7 +253,8 @@ private:
     void ensureInit() {
         if (m_inited) return;
         m_inited = true;
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (SUCCEEDED(hrCom)) m_comInitedByUs = true;
         static constexpr CLSID kClsidSpellCheckerFactory =
             { 0x7ab36653, 0x1796, 0x484b, { 0xbd, 0xfa, 0xe7, 0x4f, 0x1d, 0xb7, 0xc1, 0xdc } };
         static constexpr IID kIidISpellCheckerFactory =
@@ -274,8 +273,8 @@ private:
         createLang(L"en-US", &m_en);
     }
 
-    QMutex m_mtx;
     bool m_inited = false;
+    bool m_comInitedByUs = false;
     ISpellCheckerFactory* m_factory = nullptr;
     ISpellChecker* m_ru = nullptr;
     ISpellChecker* m_en = nullptr;
@@ -322,35 +321,38 @@ void releaseModifiersIfPressed() {
 
 void sendCtrlKey(WORD vk) {
     releaseModifiersIfPressed();
-    INPUT inputs[4]{};
-    inputs[0].type = INPUT_KEYBOARD;
-    inputs[0].ki.wVk = VK_CONTROL;
-    inputs[1].type = INPUT_KEYBOARD;
-    inputs[1].ki.wVk = vk;
-    inputs[2].type = INPUT_KEYBOARD;
-    inputs[2].ki.wVk = vk;
-    inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
-    inputs[3].type = INPUT_KEYBOARD;
-    inputs[3].ki.wVk = VK_CONTROL;
-    inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(4, inputs, sizeof(INPUT));
+    const WORD ctrlScan = static_cast<WORD>(MapVirtualKeyW(VK_LCONTROL, MAPVK_VK_TO_VSC));
+    const WORD keyScan  = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+
+    INPUT dCtrl{}; dCtrl.type = INPUT_KEYBOARD; dCtrl.ki.wVk = VK_LCONTROL; dCtrl.ki.wScan = ctrlScan;
+    INPUT dKey{};  dKey.type  = INPUT_KEYBOARD; dKey.ki.wVk  = vk;          dKey.ki.wScan  = keyScan;
+    INPUT uKey{};  uKey.type  = INPUT_KEYBOARD; uKey.ki.wVk  = vk;          uKey.ki.wScan  = keyScan;  uKey.ki.dwFlags  = KEYEVENTF_KEYUP;
+    INPUT uCtrl{}; uCtrl.type = INPUT_KEYBOARD; uCtrl.ki.wVk = VK_LCONTROL; uCtrl.ki.wScan = ctrlScan; uCtrl.ki.dwFlags = KEYEVENTF_KEYUP;
+
+    SendInput(1, &dCtrl, sizeof(INPUT));
+    Sleep(12);
+    SendInput(1, &dKey, sizeof(INPUT));
+    Sleep(12);
+    SendInput(1, &uKey, sizeof(INPUT));
+    Sleep(10);
+    SendInput(1, &uCtrl, sizeof(INPUT));
 }
 
 void sendBackspaces(int count) {
     if (count <= 0) return;
-    QVector<INPUT> in;
-    in.reserve(count * 2);
+    const WORD bkScan = static_cast<WORD>(MapVirtualKeyW(VK_BACK, MAPVK_VK_TO_VSC));
     for (int i = 0; i < count; ++i) {
-        INPUT down{}, up{};
-        down.type = INPUT_KEYBOARD;
-        down.ki.wVk = VK_BACK;
-        up.type = INPUT_KEYBOARD;
-        up.ki.wVk = VK_BACK;
-        up.ki.dwFlags = KEYEVENTF_KEYUP;
-        in.push_back(down);
-        in.push_back(up);
+        INPUT pair[2]{};
+        pair[0].type = INPUT_KEYBOARD;
+        pair[0].ki.wVk = VK_BACK;
+        pair[0].ki.wScan = bkScan;
+        pair[1].type = INPUT_KEYBOARD;
+        pair[1].ki.wVk = VK_BACK;
+        pair[1].ki.wScan = bkScan;
+        pair[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, pair, sizeof(INPUT));
+        if (i + 1 < count) Sleep(3);
     }
-    SendInput(static_cast<UINT>(in.size()), in.data(), sizeof(INPUT));
 }
 
 void sendUnicodeText(const QString& text) {
@@ -783,7 +785,7 @@ StereoSwitcherSettings StereoSwitcherEngine::loadSettings() {
     s.fixDoubleCaps = st.value("FixDoubleCaps", true).toBool();
     s.autoCorrectTypos = st.value("AutoCorrectTypos", true).toBool();
     s.autoFixSpellingOnSpace = st.value("AutoFixSpellingOnSpace", true).toBool();
-    s.learnExceptionsOnBackspace = st.value("LearnExceptionsOnBackspace", true).toBool();
+    s.learnExceptionsOnBackspace = st.value("LearnExceptionsOnBackspace", false).toBool();
     s.playSound = st.value("PlaySound", true).toBool();
 
     s.aiAssistEnabled = st.value("AiAssistEnabled", true).toBool();
@@ -1373,6 +1375,21 @@ void StereoSwitcherEngine::installOrRemoveHook() {
 }
 
 void StereoSwitcherEngine::pollLayoutAndBadge() {
+    // Сбрасываем буфер слова при клике мышью или смене активного окна
+    const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    if (leftDown && !m_prevMouseLeftDown) {
+        m_currentWord.clear();
+    }
+    m_prevMouseLeftDown = leftDown;
+
+    HWND curFg = GetForegroundWindow();
+    if (curFg != m_wordWindowHwnd) {
+        m_wordWindowHwnd = curFg;
+        m_currentWord.clear();
+        m_lastTypedWord.clear();
+        m_lastTypedDelim.clear();
+    }
+
     const QString curLang = currentForegroundLayoutCode();
     const bool langChanged = (curLang != m_lastLayoutCode);
     if (langChanged) {
@@ -1539,6 +1556,11 @@ void StereoSwitcherEngine::replaceTypedWordInPlace(int eraseCharsCount, const QS
 
 void StereoSwitcherEngine::onHookCharacter(wchar_t ch, quint32 /*vk*/) {
     m_lastTypingClock.restart();
+    HWND fgNow = GetForegroundWindow();
+    if (fgNow != m_wordWindowHwnd) {
+        m_wordWindowHwnd = fgNow;
+        m_currentWord.clear();
+    }
     if (isCurrentFocusPasswordField()) {
         m_currentWord.clear();
         return;

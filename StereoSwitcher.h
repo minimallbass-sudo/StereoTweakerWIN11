@@ -24,7 +24,7 @@ struct StereoSwitcherSettings {
     bool fixDoubleCaps = true;              // Исправлять двойные заглавные (ПРивет -> Привет)
     bool autoCorrectTypos = true;           // Автозамена пользовательских сниппетов
     bool autoFixSpellingOnSpace = true;     // Автоисправление опечаток по словарю Windows (ISpellChecker)
-    bool learnExceptionsOnBackspace = true; // Отмена Backspace запоминает слово в исключения
+    bool learnExceptionsOnBackspace = false; // Отмена Backspace запоминает слово в исключения (выкл. по умолчанию)
     bool playSound = true;                  // Короткий звук при автопереключении
 
     // Интеграция со StereoTalk / ИИ и Переводчиком
@@ -169,6 +169,8 @@ private:
     QTimer* m_pollTimer = nullptr;
 
     void* m_kbHook = nullptr;
+    void* m_wordWindowHwnd = nullptr;
+    bool m_prevMouseLeftDown = false;
     QString m_currentWord;
     QString m_lastTypedWord;
     QString m_lastTypedDelim;
