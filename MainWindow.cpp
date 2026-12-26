@@ -16,6 +16,7 @@
 #include <QColorDialog>
 #include <QAbstractNativeEventFilter>
 #include "StereoAiWidget.h"
+#include "StereoQuickLook.h"
 #include "HermesAgentBridge.h"
 #include "StereoOptimaizerEngine.h"
 #include "SystemRestoreManager.h"
@@ -666,7 +667,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.28", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.29", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -1163,6 +1164,7 @@ void MainWindow::setupUi() {
     }
 
     applyCompactViewState();
+    StereoQuickLookEngine::instance().start();
 }
 
 void MainWindow::showTabLoadingOverlay(int tabIndex, const QString& text) {
@@ -12303,6 +12305,69 @@ QWidget* MainWindow::createAppSettingsTab() {
         StereoAiWidget::saveSettings(s);
         StereoAiWidget::instance().applySettings(s);
         feedbackLbl->setText("✓ Настройки Stereo Agent применены (задержка скрытия: " + QString::number(s.autoHideSeconds) + " сек).");
+    });
+
+    // === 2.5 Настройки Stereo Quick Look (предпросмотр файлов от летающего помощника) ===
+    auto [qlCard, qlL] = makeCard("👁 Stereo Quick Look (Предпросмотр файлов от летающего помощника)", "rgba(180,160,255,0.36)");
+    StereoQuickLookSettings qlSt = StereoQuickLookEngine::loadSettings();
+    auto* chkQlOn = new QCheckBox("Включить Stereo Quick Look (помощник подлетает к файлу и раскрывает предпросмотр фото, аудио, видео и текста)", qlCard);
+    chkQlOn->setChecked(qlSt.enabled);
+
+    auto* qlRow1 = new QHBoxLayout();
+    auto* qlHkCombo = new QComboBox(qlCard);
+    qlHkCombo->addItems({"Пробел (Space)", "Alt + Пробел", "F3", "Ctrl + Q", "Отключено (только наведение)"});
+    qlHkCombo->setCurrentIndex(qBound(0, qlSt.hotkeyPreset, 4));
+    qlHkCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:4px 8px;}");
+    qlRow1->addWidget(new QLabel("Горячая клавиша в Проводнике / на Рабочем столе:", qlCard));
+    qlRow1->addWidget(qlHkCombo);
+    qlRow1->addStretch();
+
+    auto* chkQlHover = new QCheckBox("Открывать автоматически при наведении курсора на файл (без нажатия клавиши)", qlCard);
+    chkQlHover->setChecked(qlSt.hoverTriggerEnabled);
+
+    auto* qlRow2 = new QHBoxLayout();
+    auto* qlDelaySpin = new QSpinBox(qlCard);
+    qlDelaySpin->setRange(250, 3000);
+    qlDelaySpin->setSingleStep(50);
+    qlDelaySpin->setValue(qlSt.hoverDelayMs);
+    qlDelaySpin->setSuffix(" мс");
+    qlDelaySpin->setStyleSheet("QSpinBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:4px 8px;}");
+    qlRow2->addWidget(new QLabel("Время удержания курсора при наведении:", qlCard));
+    qlRow2->addWidget(qlDelaySpin);
+    qlRow2->addStretch();
+
+    auto* qlBtnRow = new QHBoxLayout();
+    auto* qlSaveBtn = new QPushButton("💾 Применить настройки Quick Look", qlCard);
+    qlSaveBtn->setCursor(Qt::PointingHandCursor);
+    qlSaveBtn->setStyleSheet("QPushButton{background:rgba(180,160,255,0.22);color:#FFFFFF;border:1px solid rgba(180,160,255,0.50);border-radius:7px;padding:6px 14px;font-weight:700;}QPushButton:hover{background:rgba(180,160,255,0.36);}");
+    auto* qlTestBtn = new QPushButton("👁 Тест предпросмотра (выбрать файл)", qlCard);
+    qlTestBtn->setCursor(Qt::PointingHandCursor);
+    qlTestBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#60CDFF;border:1px solid rgba(96,205,255,0.42);border-radius:7px;padding:6px 14px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.32);color:#fff;}");
+    qlBtnRow->addWidget(qlSaveBtn);
+    qlBtnRow->addWidget(qlTestBtn);
+    qlBtnRow->addStretch();
+
+    qlL->addWidget(chkQlOn);
+    qlL->addLayout(qlRow1);
+    qlL->addWidget(chkQlHover);
+    qlL->addLayout(qlRow2);
+    qlL->addLayout(qlBtnRow);
+
+    connect(qlSaveBtn, &QPushButton::clicked, this, [chkQlOn, qlHkCombo, chkQlHover, qlDelaySpin, feedbackLbl]() {
+        StereoQuickLookSettings s;
+        s.enabled = chkQlOn->isChecked();
+        s.hotkeyPreset = qlHkCombo->currentIndex();
+        s.hoverTriggerEnabled = chkQlHover->isChecked();
+        s.hoverDelayMs = qlDelaySpin->value();
+        StereoQuickLookEngine::instance().applySettings(s);
+        feedbackLbl->setText(QString("✓ Stereo Quick Look сохранён (клавиша: %1, наведение: %2, %3 мс).")
+            .arg(qlHkCombo->currentText(), s.hoverTriggerEnabled ? "вкл" : "выкл").arg(s.hoverDelayMs));
+    });
+    connect(qlTestBtn, &QPushButton::clicked, this, [this]() {
+        QString f = QFileDialog::getOpenFileName(this, "Выберите файл для теста Stereo Quick Look");
+        if (!f.isEmpty()) {
+            StereoQuickLookEngine::instance().previewFileAtCursor(f, QCursor::pos());
+        }
     });
 
     // === 3. Настройки переводчика А⇄Я ===

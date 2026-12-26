@@ -1613,6 +1613,43 @@ void StereoAiWidget::animateTo(const QRect& r, int ms) {
     m_geoAnim->start();
 }
 
+void StereoAiWidget::flyToCursorForQuickLook(const QPoint& cursorPos, std::function<void()> onArrived) {
+    if (!m_quickLookActive) {
+        m_quickLookReturnRect = geometry();
+        m_quickLookActive = true;
+    }
+    m_autoHidden = false;
+    m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_expanded) expand(false);
+    if (!isVisible()) {
+        setWindowOpacity(1.0);
+        show();
+    }
+    raise();
+    enforceTop();
+
+    QScreen* s = QGuiApplication::screenAt(cursorPos);
+    if (!s) s = QGuiApplication::primaryScreen();
+    QRect avail = s ? s->availableGeometry() : QRect(0, 0, 1920, 1080);
+    int sz = m_settings.orbSize;
+    int tx = qBound(avail.left() + 8, cursorPos.x() - sz - 8, avail.right() - sz - 8);
+    int ty = qBound(avail.top() + 8, cursorPos.y() - sz / 2, avail.bottom() - sz - 8);
+    animateTo(QRect(tx, ty, sz, sz), 240);
+    playEventSound(AgentSoundEvent::Select);
+
+    if (onArrived) {
+        QTimer::singleShot(250, this, [onArrived]() { onArrived(); });
+    }
+}
+
+void StereoAiWidget::returnFromQuickLook() {
+    if (!m_quickLookActive) return;
+    m_quickLookActive = false;
+    if (m_quickLookReturnRect.isValid() && !m_expanded) {
+        animateTo(m_quickLookReturnRect, 340);
+    }
+}
+
 void StereoAiWidget::snapToEdge() {
     QScreen* s = QGuiApplication::screenAt(geometry().center());
     if (!s) s = QGuiApplication::primaryScreen();

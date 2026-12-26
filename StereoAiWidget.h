@@ -4,6 +4,7 @@
 #include <QRectF>
 #include <QJsonArray>
 #include <QVector>
+#include <functional>
 
 class QLineEdit;
 class QTextBrowser;
@@ -115,6 +116,8 @@ public:
     void addReminder(qint64 targetEpochMs, const QString& title);
     void startPomodoro(int minutes = -1);
     void stopPomodoro();
+    void flyToCursorForQuickLook(const QPoint& cursorPos, std::function<void()> onArrived);
+    void returnFromQuickLook();
 
     static QString remindersFilePath();
     static QVector<StereoAgentReminder> loadReminders();
@@ -206,6 +209,8 @@ private:
     qreal m_prevNextSlide = 0.0;
     QPoint m_dragOff;
     QRect m_collapsedRect;
+    QRect m_quickLookReturnRect;
+    bool m_quickLookActive = false;
     QPixmap m_shot;
     QString m_winInfo;
     StereoAgentSettings m_settings;
