@@ -19,6 +19,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QRandomGenerator>
 #include <tlhelp32.h>
 
 namespace {
@@ -2725,51 +2726,321 @@ QString WindhawkBridge::fetchModSourceToCache(const QString& modId) {
     return fi.exists() ? cacheFile : QString();
 }
 
+static QStringList splitCompilerOptionsArgs(const QString& raw) {
+    QStringList args;
+    QString cur;
+    bool inQuote = false;
+    QChar quoteChar;
+    for (int i = 0; i < raw.size(); ++i) {
+        QChar ch = raw[i];
+        if (inQuote) {
+            if (ch == quoteChar) inQuote = false;
+            else cur.append(ch);
+        } else if (ch == '"' || ch == '\'') {
+            inQuote = true;
+            quoteChar = ch;
+        } else if (ch.isSpace()) {
+            if (!cur.isEmpty()) { args.append(cur); cur.clear(); }
+        } else {
+            cur.append(ch);
+        }
+    }
+    if (!cur.isEmpty()) args.append(cur);
+    return args;
+}
+
+static QString expandWinEnvPath(QString p) {
+    wchar_t buf[MAX_PATH * 2]{};
+    DWORD n = ExpandEnvironmentStringsW(p.toStdWString().c_str(), buf, MAX_PATH * 2);
+    if (n > 0 && n < MAX_PATH * 2) return QString::fromWCharArray(buf);
+    return p;
+}
+
 bool WindhawkBridge::installOrUpdateModFromCatalog(const QString& modId, QString* messageOut) {
     QString cleanId = modId.trimmed();
+    if (cleanId.startsWith("wh_")) cleanId = cleanId.mid(3);
     if (cleanId.isEmpty()) {
         if (messageOut) *messageOut = "Не указан ID мода.";
         return false;
     }
 
-    // 1. Скачиваем свежий .wh.cpp с официального репозитория Windhawk
-    int st1 = 0;
-    QByteArray src = whHttpGet("https://raw.githubusercontent.com/ramensoftware/windhawk-mods/main/mods/" + cleanId + ".wh.cpp", 2 * 1024 * 1024, &st1);
+    const QString exe = windhawkExecutablePath();
+    if (exe.isEmpty() || !QFileInfo::exists(exe)) {
+        if (messageOut) *messageOut = "Windhawk не найден на ПК. Установите Windhawk и повторите установку мода.";
+        return false;
+    }
+
+    // 1. Читаем пути компилятора, движка и данных из windhawk.ini
+    const QString whInstallDir = QFileInfo(exe).absolutePath();
+    QString compilerPath = whInstallDir + "\\Compiler";
+    QString enginePath;
+    QString appDataPath = whEngineRootDir();
+
+    const QString iniPath = whInstallDir + "\\windhawk.ini";
+    if (QFileInfo::exists(iniPath)) {
+        QSettings ini(iniPath, QSettings::IniFormat);
+        ini.beginGroup("Storage");
+        QString cp = ini.value("CompilerPath", "Compiler").toString().trimmed();
+        QString ep = ini.value("EnginePath").toString().trimmed();
+        QString ap = ini.value("AppDataPath", "%ProgramData%\\Windhawk").toString().trimmed();
+        ini.endGroup();
+
+        if (!cp.isEmpty()) {
+            cp = expandWinEnvPath(cp);
+            compilerPath = QDir::isAbsolutePath(cp) ? cp : QDir::toNativeSeparators(whInstallDir + "\\" + cp);
+        }
+        if (!ep.isEmpty()) {
+            ep = expandWinEnvPath(ep);
+            enginePath = QDir::isAbsolutePath(ep) ? ep : QDir::toNativeSeparators(whInstallDir + "\\" + ep);
+        }
+        if (!ap.isEmpty()) {
+            ap = expandWinEnvPath(ap);
+            appDataPath = QDir::isAbsolutePath(ap) ? ap : QDir::toNativeSeparators(whInstallDir + "\\" + ap);
+        }
+    }
+    if (enginePath.isEmpty() || !QDir(enginePath).exists()) {
+        QDir engBase(whInstallDir + "\\Engine");
+        const QStringList subs = engBase.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
+        if (!subs.isEmpty()) enginePath = QDir::toNativeSeparators(engBase.absoluteFilePath(subs.first()));
+    }
+
+    const QString clangExe = QDir::toNativeSeparators(compilerPath + "\\bin\\clang++.exe");
+    if (!QFileInfo::exists(clangExe)) {
+        if (messageOut) *messageOut = "Не найден компилятор Windhawk (clang++.exe) в " + compilerPath;
+        return false;
+    }
+
+    // 2. Скачиваем свежий исходник .wh.cpp (сначала mods.windhawk.net, затем GitHub)
+    int st1 = 0, st2 = 0;
+    QByteArray src = whHttpGet("https://mods.windhawk.net/mods/" + cleanId + ".wh.cpp", 4 * 1024 * 1024, &st1);
     if (src.isEmpty()) {
-        int st2 = 0;
-        src = whHttpGet("https://mods.windhawk.net/mods/" + cleanId + ".wh.cpp", 2 * 1024 * 1024, &st2);
+        src = whHttpGet("https://raw.githubusercontent.com/ramensoftware/windhawk-mods/main/mods/" + cleanId + ".wh.cpp", 4 * 1024 * 1024, &st2);
+    }
+    if (src.isEmpty()) {
+        if (messageOut) *messageOut = QString("Не удалось скачать исходник «%1.wh.cpp» (HTTP %2 / %3). Проверьте интернет.").arg(cleanId).arg(st1).arg(st2);
+        return false;
     }
 
-    QString savedPath;
-    if (!src.isEmpty()) {
-        QString srcDir = WindhawkSourceParser::modsSourceDirectory();
-        QDir().mkpath(srcDir);
-        savedPath = QDir::toNativeSeparators(srcDir + "\\" + cleanId + ".wh.cpp");
+    // 3. Сохраняем исходник в ModsSource Windhawk + локальный кэш StereoTweaker
+    const QString srcDir = QDir::toNativeSeparators(appDataPath + "\\ModsSource");
+    QDir().mkpath(srcDir);
+    const QString savedPath = QDir::toNativeSeparators(srcDir + "\\" + cleanId + ".wh.cpp");
+    {
         QFile f(savedPath);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            f.write(src);
-            f.close();
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            if (messageOut) *messageOut = "Нет прав записи в " + savedPath + ". Запустите StereoTweaker от имени администратора.";
+            return false;
+        }
+        f.write(src);
+        f.close();
+    }
+    {
+        QString base = qEnvironmentVariable("ProgramData");
+        if (base.isEmpty()) base = "C:\\ProgramData";
+        QString cacheDir = base + "\\StereoTweaker\\wh_src_cache";
+        QDir().mkpath(cacheDir);
+        QFile cf(cacheDir + "\\" + cleanId + ".wh.cpp");
+        if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            cf.write(src);
+            cf.close();
         }
     }
 
-    // 2. Копируем ID в буфер и открываем Windhawk (для компиляции/применения)
-    if (QClipboard* cb = QGuiApplication::clipboard()) {
-        cb->setText(cleanId);
+    // 4. Разбираем метаданные // ==WindhawkMod== из исходника
+    QString modVersion = "1.0";
+    QStringList includes, excludes, archs;
+    QString compilerOptsRaw;
+    {
+        const QString text = QString::fromUtf8(src);
+        const QStringList lines = text.split('\n');
+        bool inMeta = false;
+        for (const QString& rawLine : lines) {
+            const QString line = rawLine.trimmed();
+            if (line == "// ==WindhawkMod==") { inMeta = true; continue; }
+            if (line == "// ==/WindhawkMod==") break;
+            if (!inMeta || !line.startsWith("// @")) continue;
+            const QString body = line.mid(4).trimmed();
+            int sp = body.indexOf(QRegularExpression("\\s+"));
+            if (sp < 0) continue;
+            const QString key = body.left(sp).trimmed();
+            const QString val = body.mid(sp + 1).trimmed();
+            if (key == "version") modVersion = val;
+            else if (key == "include") includes.append(val);
+            else if (key == "exclude") excludes.append(val);
+            else if (key == "architecture") archs.append(val);
+            else if (key == "compilerOptions") {
+                if (!compilerOptsRaw.isEmpty()) compilerOptsRaw += ' ';
+                compilerOptsRaw += val;
+            }
+        }
     }
 
-    QString exe = windhawkExecutablePath();
-    if (!exe.isEmpty() && QFileInfo::exists(exe)) {
-        QProcess::startDetached(exe, {});
-        if (messageOut) {
-            *messageOut = savedPath.isEmpty()
-                ? QString("Windhawk открыт, ID «%1» скопирован в буфер — нажмите «Установить» в Windhawk.").arg(cleanId)
-                : QString("Исходник «%1.wh.cpp» загружен в ModsSource и Windhawk открыт. Нажмите «Установить / Обновить» в окне Windhawk (ID скопирован в буфер).").arg(cleanId);
+    // 5. Определяем целевые архитектуры (x86-64 / x86)
+    QList<QPair<QString, QString>> targets; // {targetTriple, subfolder}
+    QStringList effectiveArchs = archs.isEmpty() ? QStringList{"x86-64", "x86"} : archs;
+    for (const QString& a : effectiveArchs) {
+        if (a == "x86-64" || a == "amd64") {
+            if (QFileInfo::exists(enginePath + "\\64\\windhawk.lib"))
+                targets.emplace_back("x86_64-w64-mingw32", "64");
+        } else if (a == "x86") {
+            if (QFileInfo::exists(enginePath + "\\32\\windhawk.lib"))
+                targets.emplace_back("i686-w64-mingw32", "32");
         }
-        return true;
+    }
+    if (targets.isEmpty() && QFileInfo::exists(enginePath + "\\64\\windhawk.lib")) {
+        targets.emplace_back("x86_64-w64-mingw32", "64");
+    }
+    if (targets.isEmpty()) {
+        if (messageOut) *messageOut = "Не найдены библиотеки движка Windhawk (windhawk.lib) в " + enginePath;
+        return false;
+    }
+
+    QString safeVer = modVersion;
+    safeVer.replace(QRegularExpression("[^0-9A-Za-z._-]"), "_");
+    const int randNum = QRandomGenerator::global()->bounded(100000, 999999);
+    const QString dllFileName = QString("%1_%2_%3.dll").arg(cleanId, safeVer).arg(randNum);
+    const QStringList extraOpts = splitCompilerOptionsArgs(compilerOptsRaw);
+
+    // 6. Компилируем мод штатным компилятором Windhawk (clang++.exe)
+    const QString engineModsDir = QDir::toNativeSeparators(appDataPath + "\\Engine\\Mods");
+    for (const auto& t : targets) {
+        const QString triple = t.first;
+        const QString sub = t.second;
+        const QString outDir = QDir::toNativeSeparators(engineModsDir + "\\" + sub);
+        QDir().mkpath(outDir);
+
+        // Копируем рантайм-DLL компилятора при необходимости (как делает сам Windhawk)
+        const QString rtBin = QDir::toNativeSeparators(compilerPath + "\\" + triple + "\\bin");
+        const QList<QPair<QString, QString>> rtCopies = {
+            {"libc++.dll", "libc++.whl"},
+            {"libunwind.dll", "libunwind.whl"},
+            {"windhawk-mod-shim.dll", "windhawk-mod-shim.dll"}
+        };
+        for (const auto& rc : rtCopies) {
+            const QString sFile = rtBin + "\\" + rc.first;
+            const QString dFile = outDir + "\\" + rc.second;
+            if (QFileInfo::exists(sFile) && !QFileInfo::exists(dFile)) {
+                QFile::copy(sFile, dFile);
+            }
+        }
+
+        const QString whLib = QDir::toNativeSeparators(enginePath + "\\" + sub + "\\windhawk.lib");
+        const QString outDll = QDir::toNativeSeparators(outDir + "\\" + dllFileName);
+
+        QStringList args;
+        args << "-std=c++23" << "-O2" << "-shared"
+             << "-DUNICODE" << "-D_UNICODE"
+             << "-DWINVER=0x0A00" << "-D_WIN32_WINNT=0x0A00" << "-D_WIN32_IE=0x0A00" << "-DNTDDI_VERSION=0x0A000008"
+             << "-D__USE_MINGW_ANSI_STDIO=0"
+             << "-DWH_MOD"
+             << QString("-DWH_MOD_ID=L\"%1\"").arg(cleanId)
+             << QString("-DWH_MOD_VERSION=L\"%1\"").arg(modVersion)
+             << whLib
+             << "-x" << "c++" << savedPath
+             << "-include" << "windhawk_api.h"
+             << "-target" << triple
+             << "-Wl,--export-all-symbols"
+             << "-o" << outDll;
+        args.append(extraOpts);
+
+        QProcess proc;
+        proc.setWorkingDirectory(compilerPath);
+        proc.start(clangExe, args);
+        if (!proc.waitForStarted(10000)) {
+            if (messageOut) *messageOut = "Не удалось запустить компилятор Windhawk: " + clangExe;
+            return false;
+        }
+        if (!proc.waitForFinished(120000)) {
+            proc.kill();
+            if (messageOut) *messageOut = "Превышено время компиляции мода «" + cleanId + "».";
+            return false;
+        }
+        if (proc.exitCode() != 0 || !QFileInfo::exists(outDll)) {
+            const QString errTxt = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+            const QString shortErr = errTxt.split('\n').mid(0, 3).join(" | ").left(260);
+            if (messageOut) *messageOut = QString("Ошибка компиляции мода «%1» (%2): %3").arg(cleanId, sub, shortErr);
+            return false;
+        }
+    }
+
+    // 7. Регистрируем скомпилированный мод в HKLM\SOFTWARE\Windhawk\Engine\Mods\<cleanId>
+    const QString regPath = "SOFTWARE\\Windhawk\\Engine\\Mods\\" + cleanId;
+    HKEY hKey = nullptr;
+    DWORD disp = 0;
+    LONG rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, regPath.toStdWString().c_str(), 0, nullptr,
+                              REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY,
+                              nullptr, &hKey, &disp);
+    if (rc != ERROR_SUCCESS || !hKey) {
+        if (messageOut) *messageOut = "Нет прав администратора для записи в реестр Windhawk. Нажмите «🛡 Права админа (1 клик)» вверху окна и повторите.";
+        return false;
+    }
+
+    const bool wasAlreadyInstalled = (disp == REG_OPENED_EXISTING_KEY);
+    QString oldDllName = readRegStr(HKEY_LOCAL_MACHINE, regPath, L"LibraryFileName");
+    DWORD disabledVal = 0;
+    if (wasAlreadyInstalled) {
+        DWORD sz = sizeof(disabledVal), tp = 0;
+        if (RegQueryValueExW(hKey, L"Disabled", nullptr, &tp, reinterpret_cast<LPBYTE>(&disabledVal), &sz) != ERROR_SUCCESS || tp != REG_DWORD) {
+            disabledVal = 0;
+        }
+    }
+
+    auto setRegSz = [&](const wchar_t* name, const QString& val) {
+        std::wstring ws = val.toStdWString();
+        RegSetValueExW(hKey, name, 0, REG_SZ,
+                       reinterpret_cast<const BYTE*>(ws.c_str()),
+                       static_cast<DWORD>((ws.size() + 1) * sizeof(wchar_t)));
+    };
+    setRegSz(L"LibraryFileName", dllFileName);
+    setRegSz(L"Version", modVersion);
+    setRegSz(L"Include", includes.join(";"));
+    setRegSz(L"Exclude", excludes.join(";"));
+    setRegSz(L"Architecture", archs.join(";"));
+    RegSetValueExW(hKey, L"Disabled", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&disabledVal), sizeof(disabledVal));
+    DWORD changeTs = static_cast<DWORD>(QDateTime::currentSecsSinceEpoch());
+    RegSetValueExW(hKey, L"SettingsChangeTime", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&changeTs), sizeof(changeTs));
+    RegCloseKey(hKey);
+
+    // Удаляем старый .dll (если не занят)
+    if (!oldDllName.isEmpty() && oldDllName != dllFileName) {
+        QFile::remove(engineModsDir + "\\64\\" + oldDllName);
+        QFile::remove(engineModsDir + "\\32\\" + oldDllName);
+    }
+
+    // 8. Синхронизируем C:\ProgramData\Windhawk\userprofile.json, чтобы сам Windhawk видел новую версию
+    const QString profilePath = QDir::toNativeSeparators(appDataPath + "\\userprofile.json");
+    if (QFileInfo::exists(profilePath)) {
+        QFile pf(profilePath);
+        if (pf.open(QIODevice::ReadOnly)) {
+            QJsonDocument doc = QJsonDocument::fromJson(pf.readAll());
+            pf.close();
+            if (doc.isObject()) {
+                QJsonObject root = doc.object();
+                QJsonObject modsMap = root.value("mods").toObject();
+                QJsonObject entry = modsMap.value(cleanId).toObject();
+                entry["disabled"] = (disabledVal != 0);
+                entry["version"] = modVersion;
+                entry["latestVersion"] = modVersion;
+                modsMap[cleanId] = entry;
+                root["mods"] = modsMap;
+                doc.setObject(root);
+                if (pf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    pf.write(doc.toJson(QJsonDocument::Indented));
+                    pf.close();
+                }
+            }
+        }
+    }
+
+    // 9. Если фоновый движок Windhawk не запущен — тихо запускаем в трей, чтобы мод сразу заработал
+    if (!isWindhawkRunning()) {
+        QProcess::startDetached(exe, {"-tray-only"});
     }
 
     if (messageOut) {
-        *messageOut = "Windhawk не установлен на ПК. Установите Windhawk по кнопке вверху, затем повторите установку мода.";
+        *messageOut = wasAlreadyInstalled
+            ? QString("Мод «%1» успешно обновлён до v%2 и применён в Windhawk на лету!").arg(cleanId, modVersion)
+            : QString("Мод «%1» v%2 скомпилирован и установлен в Windhawk (активен на лету)!").arg(cleanId, modVersion);
     }
-    return false;
+    return true;
 }

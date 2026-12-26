@@ -663,7 +663,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.17", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.18", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -5639,7 +5639,17 @@ QWidget* MainWindow::createModsTab() {
     });
     connect(m_modsStateFilterCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); });
     connect(m_modsSortCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadModsTable(); });
-    connect(m_modsSearchEdit, &QLineEdit::textChanged, this, [this]() { reloadModsTable(); populateCatalogTable(); });
+    connect(m_modsSearchEdit, &QLineEdit::textChanged, this, [this](const QString& txt) {
+        if (!txt.trimmed().isEmpty() && m_catalogMods.isEmpty() && !m_catalogLoading) {
+            loadWindhawkCatalogAsync(false);
+        }
+        reloadModsTable();
+        populateCatalogTable();
+        if (txt.trimmed().size() >= 2 && m_modsTabWidget && m_modsTabWidget->currentIndex() == 0 &&
+            m_modsTable && m_modsTable->rowCount() == 0 && m_catalogTable && m_catalogTable->rowCount() > 0) {
+            m_modsTabWidget->setCurrentIndex(1);
+        }
+    });
     connect(m_onlyFavoritesCheck, &QCheckBox::toggled, this, [this]() { reloadModsTable(); });
 
     m_modsTable->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -6180,27 +6190,36 @@ void MainWindow::reloadModsTable() {
     QString query = m_modsSearchEdit ? m_modsSearchEdit->text().trimmed() : QString();
 
     int totalInstalled = 0;
-    QVector<int> filteredIndices;
-    for (int i = 0; i < m_mods.size(); ++i) {
-        const auto& m = m_mods[i];
-        if (!m.isInstalled) continue;
-        ++totalInstalled;
-        if (onlyFav && !m.isFavorite) continue;
-        const QString ovCat = WindhawkBridge::modCategoryOverride(m.id);
-        const QString effCat = ovCat.isEmpty() ? m.category : ovCat;
-        if (!selectedCat.isEmpty() && selectedCat != "Все категории" && effCat != selectedCat) continue;
-        if (stateFilter == 1 && !m.isEnabled) continue;
-        if (stateFilter == 2 && m.isEnabled) continue;
-        if (stateFilter == 3 && !m.hasPreview) continue;
-        if (!query.isEmpty()) {
-            bool match = m.title.contains(query, Qt::CaseInsensitive) ||
-                         m.category.contains(query, Qt::CaseInsensitive) ||
-                         m.targetProcess.contains(query, Qt::CaseInsensitive) ||
-                         m.description.contains(query, Qt::CaseInsensitive) ||
-                         m.purposeRu.contains(query, Qt::CaseInsensitive);
-            if (!match) continue;
+    auto collectInstalled = [&](bool ignoreCategory) {
+        QVector<int> res;
+        for (int i = 0; i < m_mods.size(); ++i) {
+            const auto& m = m_mods[i];
+            if (!m.isInstalled) continue;
+            if (!ignoreCategory) ++totalInstalled;
+            if (onlyFav && !m.isFavorite) continue;
+            const QString ovCat = WindhawkBridge::modCategoryOverride(m.id);
+            const QString effCat = ovCat.isEmpty() ? m.category : ovCat;
+            if (!ignoreCategory && !selectedCat.isEmpty() && selectedCat != "Все категории" && effCat != selectedCat) continue;
+            if (stateFilter == 1 && !m.isEnabled) continue;
+            if (stateFilter == 2 && m.isEnabled) continue;
+            if (stateFilter == 3 && !m.hasPreview) continue;
+            if (!query.isEmpty()) {
+                bool match = m.title.contains(query, Qt::CaseInsensitive) ||
+                             m.id.contains(query, Qt::CaseInsensitive) ||
+                             m.windhawkModId.contains(query, Qt::CaseInsensitive) ||
+                             effCat.contains(query, Qt::CaseInsensitive) ||
+                             m.targetProcess.contains(query, Qt::CaseInsensitive) ||
+                             m.description.contains(query, Qt::CaseInsensitive) ||
+                             m.purposeRu.contains(query, Qt::CaseInsensitive);
+                if (!match) continue;
+            }
+            res.append(i);
         }
-        filteredIndices.append(i);
+        return res;
+    };
+    QVector<int> filteredIndices = collectInstalled(false);
+    if (filteredIndices.isEmpty() && !query.isEmpty() && !selectedCat.isEmpty() && selectedCat != "Все категории") {
+        filteredIndices = collectInstalled(true);
     }
 
     if (sortMode == 1) {
@@ -6380,29 +6399,41 @@ void MainWindow::populateCatalogTable() {
 
     int availCount = 0;
     int updCount = 0;
-    QVector<int> shown;
-    for (int i = 0; i < m_catalogMods.size(); ++i) {
-        const auto& m = m_catalogMods[i];
-        if (!m.installed) ++availCount;
-        if (m.hasUpdate) ++updCount;
-        if (filterMode == 0 && m.installed) continue;
-        if (filterMode == 2 && !m.hasUpdate) continue;
-        const QString ovCat = WindhawkBridge::modCategoryOverride(m.id);
-        const QString effCat = ovCat.isEmpty() ? m.category : ovCat;
-        if (!selectedCat.isEmpty() && selectedCat != "Все категории" && effCat != selectedCat) continue;
-        if (!query.isEmpty()) {
-            bool ok = m.name.contains(query, Qt::CaseInsensitive) ||
-                      m.id.contains(query, Qt::CaseInsensitive) ||
-                      m.description.contains(query, Qt::CaseInsensitive) ||
-                      m.author.contains(query, Qt::CaseInsensitive) ||
-                      m.targetProcess.contains(query, Qt::CaseInsensitive);
-            if (!ok) continue;
+    auto collectCatalog = [&](bool ignoreCategory, bool includeInstalledOnSearch) {
+        QVector<int> res;
+        for (int i = 0; i < m_catalogMods.size(); ++i) {
+            const auto& m = m_catalogMods[i];
+            if (!ignoreCategory && !includeInstalledOnSearch) {
+                if (!m.installed) ++availCount;
+                if (m.hasUpdate) ++updCount;
+            }
+            if (filterMode == 0 && m.installed && !(includeInstalledOnSearch && !query.isEmpty())) continue;
+            if (filterMode == 2 && !m.hasUpdate) continue;
+            const QString ovCat = WindhawkBridge::modCategoryOverride(m.id);
+            const QString effCat = ovCat.isEmpty() ? m.category : ovCat;
+            if (!ignoreCategory && !selectedCat.isEmpty() && selectedCat != "Все категории" && effCat != selectedCat) continue;
+            if (!query.isEmpty()) {
+                bool ok = m.name.contains(query, Qt::CaseInsensitive) ||
+                          m.id.contains(query, Qt::CaseInsensitive) ||
+                          m.description.contains(query, Qt::CaseInsensitive) ||
+                          m.author.contains(query, Qt::CaseInsensitive) ||
+                          effCat.contains(query, Qt::CaseInsensitive) ||
+                          m.targetProcess.contains(query, Qt::CaseInsensitive);
+                if (!ok) continue;
+            }
+            res.append(i);
         }
-        shown.append(i);
+        return res;
+    };
+    QVector<int> shown = collectCatalog(false, !query.isEmpty());
+    if (shown.isEmpty() && !query.isEmpty() && !selectedCat.isEmpty() && selectedCat != "Все категории") {
+        shown = collectCatalog(true, true);
     }
 
     if (m_modsTabWidget) {
-        QString tabLbl = QString("🌐 Каталог Windhawk (%1)").arg(availCount);
+        QString tabLbl = query.isEmpty()
+            ? QString("🌐 Каталог Windhawk (%1)").arg(availCount)
+            : QString("🌐 Каталог Windhawk (Найдено: %1)").arg(shown.size());
         if (updCount > 0) tabLbl += QString(" • ⬆%1").arg(updCount);
         m_modsTabWidget->setTabText(1, tabLbl);
     }
@@ -6436,7 +6467,7 @@ void MainWindow::populateCatalogTable() {
         m_catalogTable->setItem(row, 2, statsItem);
         m_catalogTable->setItem(row, 3, verItem);
 
-        auto* actBtn = new QPushButton(m.hasUpdate ? "⬆ Обновить" : (m.installed ? "✓ Открыть" : "⬇ Установить"), m_catalogTable);
+        auto* actBtn = new QPushButton(m.hasUpdate ? "⬆ Обновить" : (m.installed ? "✓ Установлен" : "⬇ Установить"), m_catalogTable);
         actBtn->setCursor(Qt::PointingHandCursor);
         actBtn->setFixedHeight(25);
         actBtn->setStyleSheet(m.hasUpdate
@@ -6445,24 +6476,33 @@ void MainWindow::populateCatalogTable() {
                 ? "QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:6px;font-size:11px;font-weight:600;padding:2px 6px;}"
                 : "QPushButton{background:rgba(139,92,246,0.28);color:#EFE8FF;border:1px solid rgba(167,139,250,0.6);border-radius:6px;font-size:11px;font-weight:700;padding:2px 6px;}QPushButton:hover{background:#7C3AED;color:#FFFFFF;}"));
         const QString modIdSnap = m.id;
-        connect(actBtn, &QPushButton::clicked, this, [this, modIdSnap, actBtn]() {
+        const bool wasUpd = m.hasUpdate;
+        const bool wasInst = m.installed;
+        connect(actBtn, &QPushButton::clicked, this, [this, modIdSnap, actBtn, wasUpd, wasInst]() {
             actBtn->setEnabled(false);
-            actBtn->setText("⏳…");
+            actBtn->setText("⏳ Сборка…");
+            if (m_modsFeedbackLabel) {
+                m_modsFeedbackLabel->setStyleSheet("color:#60CDFF;font-size:12px;");
+                m_modsFeedbackLabel->setText(QString("Скачиваю и компилирую мод «%1» через движок Windhawk…").arg(modIdSnap));
+            }
             QPointer<MainWindow> self(this);
-            std::thread([self, modIdSnap, actBtn]() {
+            QPointer<QPushButton> btnPtr(actBtn);
+            std::thread([self, modIdSnap, btnPtr, wasUpd, wasInst]() {
                 QString msg;
                 bool ok = WindhawkBridge::installOrUpdateModFromCatalog(modIdSnap, &msg);
-                QMetaObject::invokeMethod(self.data(), [self, actBtn, ok, msg]() {
+                QMetaObject::invokeMethod(self.data(), [self, btnPtr, ok, msg, wasUpd, wasInst]() {
                     if (!self) return;
-                    if (actBtn) {
-                        actBtn->setEnabled(true);
-                        actBtn->setText(ok ? "✓ В Windhawk" : "⬇ Установить");
+                    if (btnPtr) {
+                        btnPtr->setEnabled(true);
+                        btnPtr->setText(ok ? (wasUpd ? "✓ Обновлён" : "✓ Установлен")
+                                           : (wasUpd ? "⬆ Обновить" : (wasInst ? "✓ Установлен" : "⬇ Установить")));
                     }
                     if (self->m_modsFeedbackLabel) {
                         self->m_modsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
                         self->m_modsFeedbackLabel->setText(msg);
                     }
                     self->reloadModsTable();
+                    if (ok) self->loadWindhawkCatalogAsync(false);
                 }, Qt::QueuedConnection);
             }).detach();
         });
@@ -6651,19 +6691,25 @@ void MainWindow::rebuildCatalogModInspector(int catalogIdx) {
 
     connect(instBtn, &QPushButton::clicked, this, [this, modIdSnap, instBtn]() {
         instBtn->setEnabled(false);
-        instBtn->setText("⏳ Загрузка исходника…");
+        instBtn->setText("⏳ Компиляция…");
+        if (m_modsFeedbackLabel) {
+            m_modsFeedbackLabel->setStyleSheet("color:#60CDFF;font-size:12px;");
+            m_modsFeedbackLabel->setText(QString("Скачиваю и компилирую мод «%1» через движок Windhawk…").arg(modIdSnap));
+        }
         QPointer<MainWindow> self(this);
-        std::thread([self, modIdSnap, instBtn]() {
+        QPointer<QPushButton> btnPtr(instBtn);
+        std::thread([self, modIdSnap, btnPtr]() {
             QString msg;
             bool ok = WindhawkBridge::installOrUpdateModFromCatalog(modIdSnap, &msg);
-            QMetaObject::invokeMethod(self.data(), [self, instBtn, ok, msg]() {
+            QMetaObject::invokeMethod(self.data(), [self, btnPtr, ok, msg]() {
                 if (!self) return;
-                if (instBtn) { instBtn->setEnabled(true); instBtn->setText("✓ Открыто в Windhawk"); }
+                if (btnPtr) { btnPtr->setEnabled(true); btnPtr->setText(ok ? "✓ Установлен в Windhawk" : "⬇ Установить мод"); }
                 if (self->m_modsFeedbackLabel) {
                     self->m_modsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
                     self->m_modsFeedbackLabel->setText(msg);
                 }
                 self->reloadModsTable();
+                if (ok) self->loadWindhawkCatalogAsync(false);
             }, Qt::QueuedConnection);
         }).detach();
     });
@@ -6742,19 +6788,25 @@ void MainWindow::rebuildModInspectorWindow(int modIndex) {
             ubtn->setStyleSheet("QPushButton{background:#60CDFF;color:#061220;border:none;border-radius:7px;padding:5px 12px;font-weight:700;font-size:11.5px;}QPushButton:hover{background:#85DBFF;}");
             connect(ubtn, &QPushButton::clicked, this, [this, realModId, ubtn]() {
                 ubtn->setEnabled(false);
-                ubtn->setText("⏳ Обновляю…");
+                ubtn->setText("⏳ Компиляция…");
+                if (m_modsFeedbackLabel) {
+                    m_modsFeedbackLabel->setStyleSheet("color:#60CDFF;font-size:12px;");
+                    m_modsFeedbackLabel->setText(QString("Скачиваю и компилирую обновление «%1» через движок Windhawk…").arg(realModId));
+                }
                 QPointer<MainWindow> self(this);
-                std::thread([self, realModId, ubtn]() {
+                QPointer<QPushButton> btnPtr(ubtn);
+                std::thread([self, realModId, btnPtr]() {
                     QString msg;
                     bool ok = WindhawkBridge::installOrUpdateModFromCatalog(realModId, &msg);
-                    QMetaObject::invokeMethod(self.data(), [self, ubtn, ok, msg]() {
+                    QMetaObject::invokeMethod(self.data(), [self, btnPtr, ok, msg]() {
                         if (!self) return;
-                        if (ubtn) { ubtn->setEnabled(true); ubtn->setText(ok ? "✓ Открыто в Windhawk" : "⬆ Обновить сейчас"); }
+                        if (btnPtr) { btnPtr->setEnabled(true); btnPtr->setText(ok ? "✓ Обновлено" : "⬆ Обновить сейчас"); }
                         if (self->m_modsFeedbackLabel) {
                             self->m_modsFeedbackLabel->setStyleSheet(ok ? "color:#6CCB5F;font-size:12px;" : "color:#FF99A4;font-size:12px;");
                             self->m_modsFeedbackLabel->setText(msg);
                         }
-                        self->loadWindhawkCatalogAsync(true);
+                        self->reloadModsTable();
+                        if (ok) self->loadWindhawkCatalogAsync(false);
                     }, Qt::QueuedConnection);
                 }).detach();
             });
