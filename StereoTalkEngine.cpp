@@ -775,9 +775,15 @@ QString StereoTalkEngine::activeModelShortName() const {
 
 QString StereoTalkEngine::hotkeyDisplayName() const {
     if (m_settings.hotkey == "f9") return "F9";
+    if (m_settings.hotkey == "f8") return "F8";
     if (m_settings.hotkey == "rctrl") return "Правый Ctrl";
+    if (m_settings.hotkey == "ralt") return "Правый Alt";
     if (m_settings.hotkey == "alt_space") return "Alt + Space";
     if (m_settings.hotkey == "ctrl_shift_d") return "Ctrl + Shift + D";
+    if (m_settings.hotkey == "double_alt") return "Двойной Alt";
+    if (m_settings.hotkey == "double_ctrl") return "Двойной Ctrl";
+    if (m_settings.hotkey == "double_shift") return "Двойной Shift";
+    if (m_settings.hotkey == "capslock") return "Caps Lock";
     return "Ctrl + Space";
 }
 
@@ -789,7 +795,13 @@ void StereoTalkEngine::setState(State st, const QString& msg) {
 bool StereoTalkEngine::isHotkeyPressed() const {
     const QString k = m_settings.hotkey;
     if (k == "f9") return (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+    if (k == "f8") return (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
     if (k == "rctrl") return (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
+    if (k == "ralt") return (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+    if (k == "capslock") return (GetAsyncKeyState(VK_CAPITAL) & 0x8000) != 0;
+    if (k == "double_alt") return (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+    if (k == "double_ctrl") return (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (k == "double_shift") return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     if (k == "alt_space") {
         return ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) && ((GetAsyncKeyState(VK_SPACE) & 0x8000) != 0);
     }
@@ -821,6 +833,24 @@ void StereoTalkEngine::pollHotkeys() {
     if (m_micTesting) return;
 
     const bool down = isHotkeyPressed();
+    const bool isDoubleTapMode = (m_settings.hotkey == "double_alt" ||
+                                  m_settings.hotkey == "double_ctrl" ||
+                                  m_settings.hotkey == "double_shift");
+    if (isDoubleTapMode) {
+        if (!down && m_prevHotkeyDown) {
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+            if (m_lastDoubleTapMs > 0 && (nowMs - m_lastDoubleTapMs) <= 380) {
+                m_lastDoubleTapMs = 0;
+                if (m_state == State::Idle) startRecording(false);
+                else if (m_state == State::Recording) stopRecordingAndRecognize();
+            } else {
+                m_lastDoubleTapMs = nowMs;
+            }
+        }
+        m_prevHotkeyDown = down;
+        return;
+    }
+
     if (m_settings.holdMode) {
         if (down && !m_prevHotkeyDown && m_state == State::Idle) {
             startRecording(false);

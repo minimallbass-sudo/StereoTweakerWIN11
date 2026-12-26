@@ -1115,9 +1115,15 @@ QWidget* StereoTalkWidget::createSettingsPage() {
     m_hotkeyCombo->setStyleSheet(kInputStyle);
     m_hotkeyCombo->addItem("Ctrl + Space", "ctrl_space");
     m_hotkeyCombo->addItem("F9", "f9");
+    m_hotkeyCombo->addItem("F8", "f8");
     m_hotkeyCombo->addItem("Правый Ctrl", "rctrl");
+    m_hotkeyCombo->addItem("Правый Alt (AltGr)", "ralt");
     m_hotkeyCombo->addItem("Alt + Space", "alt_space");
     m_hotkeyCombo->addItem("Ctrl + Shift + D", "ctrl_shift_d");
+    m_hotkeyCombo->addItem("Двойной Alt (Alt ×2)", "double_alt");
+    m_hotkeyCombo->addItem("Двойной Ctrl (Ctrl ×2)", "double_ctrl");
+    m_hotkeyCombo->addItem("Двойной Shift (Shift ×2)", "double_shift");
+    m_hotkeyCombo->addItem("Caps Lock", "capslock");
     vl->addWidget(makeSettingRow("Сочетание клавиш", "Зажмите (или нажмите в режиме переключателя) для голосовой диктовки.", m_hotkeyCombo, inner));
 
     m_holdModeChk = new QCheckBox("Удерживать", inner);

@@ -21,7 +21,7 @@ class QHBoxLayout;
 
 struct StereoQuickLookSettings {
     bool enabled = true;
-    int hotkeyPreset = 0;         // 0=Пробел (Space), 1=Alt+Пробел, 2=F3, 3=Ctrl+Q, 4=Отключено
+    int hotkeyPreset = 0;         // 0=Space, 1=Alt+Space, 2=F3, 3=Ctrl+Q, 4=Off, 5=Double Alt, 6=Double Ctrl, 7=Double Shift, 8=F4, 9=Tab
     bool hoverTriggerEnabled = true;
     int hoverDelayMs = 700;       // 250..3000 мс задержки при наведении на файл
     QString ffmpegPath;           // Пусто = автопоиск ffmpeg.exe на дисках и в PATH
@@ -137,6 +137,9 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void changeEvent(QEvent* event) override;
@@ -206,6 +209,7 @@ private:
     QLabel* m_statusLbl = nullptr;
     qint64 m_openedAtMs = 0;
     bool m_closing = false;
+    bool m_topRightTileHover = false;
 };
 
 // Глобальный движок Stereo Quick Look (горячая клавиша + точный hover по файлам + FFmpeg + Vision AI)

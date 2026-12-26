@@ -41,7 +41,7 @@ struct StereoAgentSettings {
     int cueStyle = 0;           // 0=колокольчик, 1=мягкий импульс, 2=высокий пинг
     bool escCloses = true;
     bool globalHotkey = true;
-    int hotkeyPreset = 0;       // 0=Ctrl+Alt+Space, 1=Ctrl+Shift+Space, 2=Alt+Space, 3=Ctrl+Alt+A
+    int hotkeyPreset = 0;       // 0=Ctrl+Alt+Space, 1=Ctrl+Shift+Space, 2=Alt+Space, 3=Ctrl+Alt+A, 4=Double Alt, 5=Double Ctrl, 6=Double Shift, 7=Right Alt, 8=F8
     int orbSize = 116;          // 96, 116, 136
     int orbColorTheme = 0;      // 0=Синий, 1=Изумрудный, 2=Фиолетовый, 3=Янтарный, 4=Коралловый
     bool hourlyChimeEnabled = true;
@@ -82,7 +82,7 @@ public:
     explicit StereoAiOrb(QWidget* parent = nullptr, int sizePx = 112);
     static void drawOrb(class QPainter& p, QRectF box, qreal phase);
     static void drawSplitCornerTiles(class QPainter& p, QRectF windowRect, qreal phase, qreal tileSize = 16.0);
-    static void drawAnimatedTiles(class QPainter& p, QRectF windowRect, qreal phase, qreal splitT, qreal bellT = 0.0);
+    static void drawAnimatedTiles(class QPainter& p, QRectF windowRect, qreal phase, qreal splitT, qreal bellT = 0.0, bool topRightCloseHover = false);
 protected:
     void paintEvent(QPaintEvent*) override;
 private:
@@ -171,6 +171,7 @@ protected:
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseDoubleClickEvent(QMouseEvent*) override;
+    void leaveEvent(QEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
 
@@ -218,8 +219,10 @@ private:
     qreal m_bellAlertProgress = 0.0;
     int m_bellAlertDurationMs = 6000;
     QRect m_savedPosBeforeHide;
-    bool m_hiddenOnRightEdge = true;
+    int m_hiddenEdge = 1; // 0=Left, 1=Right, 2=Top
+    bool m_topRightTileHover = false;
     QWidget* m_edgeGlowWin = nullptr;
+    QPropertyAnimation* m_fadeAnim = nullptr;
     StereoPromoToastSettings m_promoSettings;
     qreal m_mediaDelaySec = 0.0;
     qreal m_mediaSlide = 0.0;

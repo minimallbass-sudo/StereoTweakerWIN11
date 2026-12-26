@@ -52,7 +52,7 @@
 #include <QCryptographicHash>
 
 
-// Тонкое боковое свечение на краю экрана, куда залетел помощник (при наведении помощник вылетает обратно)
+// Тонкое свечение на краю экрана (слева, справа или сверху), куда залетел помощник
 class EdgeGlowStripWidget : public QWidget {
 public:
     explicit EdgeGlowStripWidget(QWidget* parent = nullptr)
@@ -71,17 +71,33 @@ public:
         });
     }
 
-    bool rightEdge = true;
+    int edgeMode = 1; // 0=Left, 1=Right, 2=Top
     std::function<void()> onHoverWake;
 
-    void showAtEdge(const QRect& screenAvail, int centerY, bool onRight) {
-        rightEdge = onRight;
-        int y = qBound(screenAvail.top() + 24, centerY - height() / 2, screenAvail.bottom() - height() - 24);
-        int x = onRight ? (screenAvail.right() - width() + 1) : screenAvail.left();
-        move(x, y);
+    void showAtEdge(const QRect& screenAvail, int centerCoord, int mode) {
+        edgeMode = mode;
+        if (edgeMode == 2) {
+            setFixedSize(116, 14);
+            int x = qBound(screenAvail.left() + 24, centerCoord - width() / 2, screenAvail.right() - width() - 24);
+            int y = screenAvail.top();
+            move(x, y);
+        } else {
+            setFixedSize(14, 108);
+            int y = qBound(screenAvail.top() + 24, centerCoord - height() / 2, screenAvail.bottom() - height() - 24);
+            int x = (edgeMode == 1) ? (screenAvail.right() - width() + 1) : screenAvail.left();
+            move(x, y);
+        }
         show();
         raise();
+        SetWindowPos(reinterpret_cast<HWND>(winId()), HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         if (!m_animTimer->isActive()) m_animTimer->start();
+    }
+
+    void ensureTopmost() {
+        if (!isVisible()) return;
+        SetWindowPos(reinterpret_cast<HWND>(winId()), HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     void hideGlow() {
@@ -102,23 +118,41 @@ protected:
         // Невидимая подложка alpha=1 гарантирует 100% приём наведения мыши по всей площади полоски
         p.fillRect(rect(), QColor(0, 0, 0, 1));
         const qreal pulse = 0.60 + 0.40 * qSin(m_phase);
-        QLinearGradient g(rightEdge ? QPointF(width(), 0) : QPointF(0, 0),
-                          rightEdge ? QPointF(0, 0) : QPointF(width(), 0));
-        g.setColorAt(0.0, QColor(96, 205, 255, int(230 * pulse)));
-        g.setColorAt(0.45, QColor(42, 157, 244, int(145 * pulse)));
-        g.setColorAt(1.0, QColor(96, 205, 255, 0));
         p.setPen(Qt::NoPen);
-        p.setBrush(g);
-        p.drawRoundedRect(rect().adjusted(0, 6, 0, -6), 6, 6);
 
-        // Яркая тонкая сердцевина на самом краю экрана
-        QLinearGradient core(0, 12, 0, height() - 12);
-        core.setColorAt(0.0, QColor(180, 238, 255, 0));
-        core.setColorAt(0.5, QColor(220, 248, 255, int(245 * pulse)));
-        core.setColorAt(1.0, QColor(180, 238, 255, 0));
-        p.setBrush(core);
-        QRectF cr = rightEdge ? QRectF(width() - 3.5, 12, 3.5, height() - 24) : QRectF(0, 12, 3.5, height() - 24);
-        p.drawRoundedRect(cr, 1.8, 1.8);
+        if (edgeMode == 2) {
+            // Верхний край экрана (горизонтальное свечение вниз)
+            QLinearGradient g(0, 0, 0, height());
+            g.setColorAt(0.0, QColor(96, 205, 255, int(235 * pulse)));
+            g.setColorAt(0.45, QColor(42, 157, 244, int(150 * pulse)));
+            g.setColorAt(1.0, QColor(96, 205, 255, 0));
+            p.setBrush(g);
+            p.drawRoundedRect(rect().adjusted(6, 0, -6, 0), 6, 6);
+
+            QLinearGradient core(12, 0, width() - 12, 0);
+            core.setColorAt(0.0, QColor(180, 238, 255, 0));
+            core.setColorAt(0.5, QColor(220, 248, 255, int(248 * pulse)));
+            core.setColorAt(1.0, QColor(180, 238, 255, 0));
+            p.setBrush(core);
+            p.drawRoundedRect(QRectF(12, 0, width() - 24, 3.5), 1.8, 1.8);
+        } else {
+            const bool rightEdge = (edgeMode == 1);
+            QLinearGradient g(rightEdge ? QPointF(width(), 0) : QPointF(0, 0),
+                              rightEdge ? QPointF(0, 0) : QPointF(width(), 0));
+            g.setColorAt(0.0, QColor(96, 205, 255, int(230 * pulse)));
+            g.setColorAt(0.45, QColor(42, 157, 244, int(145 * pulse)));
+            g.setColorAt(1.0, QColor(96, 205, 255, 0));
+            p.setBrush(g);
+            p.drawRoundedRect(rect().adjusted(0, 6, 0, -6), 6, 6);
+
+            QLinearGradient core(0, 12, 0, height() - 12);
+            core.setColorAt(0.0, QColor(180, 238, 255, 0));
+            core.setColorAt(0.5, QColor(220, 248, 255, int(245 * pulse)));
+            core.setColorAt(1.0, QColor(180, 238, 255, 0));
+            p.setBrush(core);
+            QRectF cr = rightEdge ? QRectF(width() - 3.5, 12, 3.5, height() - 24) : QRectF(0, 12, 3.5, height() - 24);
+            p.drawRoundedRect(cr, 1.8, 1.8);
+        }
     }
 
 private:
@@ -664,7 +698,7 @@ StereoAgentSettings StereoAiWidget::loadSettings() {
     cfg.cueStyle = qBound(0, s.value("StereoAgent/CueStyle", 0).toInt(), 2);
     cfg.escCloses = s.value("StereoAgent/EscCloses", true).toBool();
     cfg.globalHotkey = s.value("StereoAgent/GlobalHotkey", true).toBool();
-    cfg.hotkeyPreset = qBound(0, s.value("StereoAgent/HotkeyPreset", 0).toInt(), 3);
+    cfg.hotkeyPreset = qBound(0, s.value("StereoAgent/HotkeyPreset", 0).toInt(), 8);
     cfg.orbSize = qBound(88, s.value("StereoAgent/OrbSize", 116).toInt(), 156);
     cfg.orbColorTheme = qBound(0, s.value("StereoAgent/OrbColorTheme", 0).toInt(), 4);
     cfg.hourlyChimeEnabled = s.value("StereoAgent/HourlyChime", true).toBool();
@@ -912,6 +946,7 @@ StereoAiWidget::StereoAiWidget()
     : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
+    setMouseTracking(true);
     m_settings = loadSettings();
     resize(m_settings.orbSize, m_settings.orbSize);
 
@@ -1006,6 +1041,7 @@ StereoAiWidget::StereoAiWidget()
 
     m_geoAnim = new QPropertyAnimation(this, "geometry", this);
     m_geoAnim->setEasingCurve(QEasingCurve::InOutCubic);
+    m_fadeAnim = new QPropertyAnimation(this, "windowOpacity", this);
 
     // Независимая 3D-кнопка Play/Pause с плавным векторным переворотом + боковые Prev / Next + крестик закрыть (60 fps)
     auto* mediaWin = new MediaFlipWidget(nullptr);
@@ -1244,24 +1280,34 @@ void StereoAiWidget::hideToNearestEdge() {
     QScreen* scr = QGuiApplication::screenAt(geometry().center());
     if (!scr) scr = QGuiApplication::primaryScreen();
     QRect a = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
-    m_hiddenOnRightEdge = (geometry().center().x() >= a.center().x());
-    int offX = m_hiddenOnRightEdge ? (a.right() + 12) : (a.left() - width() - 12);
-    QRect target(offX, geometry().y(), width(), height());
+
+    const int dLeft  = qAbs(geometry().center().x() - a.left());
+    const int dRight = qAbs(a.right() - geometry().center().x());
+    const int dTop   = qAbs(geometry().center().y() - a.top());
+    if (dTop <= dLeft && dTop <= dRight) m_hiddenEdge = 2; // Верхний край
+    else if (dLeft < dRight) m_hiddenEdge = 0;             // Левый край
+    else m_hiddenEdge = 1;                                 // Правый край
+
+    QRect target = geometry();
+    if (m_hiddenEdge == 2)      target.moveTop(a.top() - height() - 12);
+    else if (m_hiddenEdge == 0) target.moveLeft(a.left() - width() - 12);
+    else                        target.moveLeft(a.right() + 12);
 
     if (m_mediaBtnWin) m_mediaBtnWin->hide();
     m_geoAnim->stop();
-    m_geoAnim->setDuration(380);
+    m_geoAnim->setDuration(360);
     m_geoAnim->setStartValue(geometry());
     m_geoAnim->setEndValue(target);
     m_geoAnim->setEasingCurve(QEasingCurve::InCubic);
     m_geoAnim->start();
 
-    auto* f = new QPropertyAnimation(this, "windowOpacity", this);
-    f->setDuration(360);
-    f->setStartValue(windowOpacity());
-    f->setEndValue(0.0);
-    f->setEasingCurve(QEasingCurve::InCubic);
-    connect(f, &QPropertyAnimation::finished, this, [this, a]() {
+    m_fadeAnim->stop();
+    m_fadeAnim->disconnect();
+    m_fadeAnim->setDuration(340);
+    m_fadeAnim->setStartValue(windowOpacity());
+    m_fadeAnim->setEndValue(0.0);
+    m_fadeAnim->setEasingCurve(QEasingCurve::InCubic);
+    connect(m_fadeAnim, &QPropertyAnimation::finished, this, [this, a]() {
         if (!m_autoHidden) return;
         hide();
         if (!m_edgeGlowWin) {
@@ -1269,14 +1315,17 @@ void StereoAiWidget::hideToNearestEdge() {
             eg->onHoverWake = [this]() { flyOutFromEdge(); };
             m_edgeGlowWin = eg;
         }
-        static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->showAtEdge(a, m_savedPosBeforeHide.center().y(), m_hiddenOnRightEdge);
+        int coord = (m_hiddenEdge == 2) ? m_savedPosBeforeHide.center().x() : m_savedPosBeforeHide.center().y();
+        static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->showAtEdge(a, coord, m_hiddenEdge);
     });
-    f->start(QAbstractAnimation::DeleteWhenStopped);
+    m_fadeAnim->start();
 }
 
 void StereoAiWidget::flyOutFromEdge() {
     m_autoHidden = false;
     m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+    m_fadeAnim->stop();
+    m_fadeAnim->disconnect();
     if (m_edgeGlowWin) static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->hideGlow();
 
     QScreen* scr = QGuiApplication::primaryScreen();
@@ -1291,9 +1340,16 @@ void StereoAiWidget::flyOutFromEdge() {
         sy = qBound(a.top() + 6, sy, a.bottom() - sz - 6);
         dest = QRect(sx, sy, sz, sz);
     }
-    bool fromRight = (dest.center().x() >= a.center().x());
-    int startX = fromRight ? (a.right() + 10) : (a.left() - sz - 10);
-    QRect startR(startX, dest.y(), sz, sz);
+    QScreen* dScr = QGuiApplication::screenAt(dest.center());
+    if (dScr) a = dScr->availableGeometry();
+
+    const int dLeft  = qAbs(dest.center().x() - a.left());
+    const int dRight = qAbs(a.right() - dest.center().x());
+    const int dTop   = qAbs(dest.center().y() - a.top());
+    QRect startR = dest;
+    if (dTop <= dLeft && dTop <= dRight) startR.moveTop(a.top() - sz - 10);
+    else if (dLeft < dRight)             startR.moveLeft(a.left() - sz - 10);
+    else                                 startR.moveLeft(a.right() + 10);
 
     setGeometry(startR);
     setWindowOpacity(0.0);
@@ -1303,18 +1359,17 @@ void StereoAiWidget::flyOutFromEdge() {
     m_collapsedRect = dest;
 
     m_geoAnim->stop();
-    m_geoAnim->setDuration(420);
+    m_geoAnim->setDuration(400);
     m_geoAnim->setStartValue(startR);
     m_geoAnim->setEndValue(dest);
     m_geoAnim->setEasingCurve(QEasingCurve::OutBack);
     m_geoAnim->start();
 
-    auto* f = new QPropertyAnimation(this, "windowOpacity", this);
-    f->setDuration(300);
-    f->setStartValue(0.0);
-    f->setEndValue(1.0);
-    f->setEasingCurve(QEasingCurve::OutCubic);
-    f->start(QAbstractAnimation::DeleteWhenStopped);
+    m_fadeAnim->setDuration(280);
+    m_fadeAnim->setStartValue(0.0);
+    m_fadeAnim->setEndValue(1.0);
+    m_fadeAnim->setEasingCurve(QEasingCurve::OutCubic);
+    m_fadeAnim->start();
 }
 
 void StereoAiWidget::addTimer(int seconds, const QString& title) {
@@ -1645,11 +1700,41 @@ void StereoAiWidget::pollAutoHideAndCorner() {
         m_cornerLatched = false;
     }
 
-    // Проверка наведения на боковую светящуюся полоску (резерв поверх enterEvent для 100% срабатывания)
-    if (m_autoHidden && m_edgeGlowWin && m_edgeGlowWin->isVisible()) {
-        if (m_edgeGlowWin->frameGeometry().adjusted(-8, -8, 8, 8).contains(cur)) {
-            flyOutFromEdge();
-            return;
+    // Неубиваемая проверка возврата со скрытого края (слева / справа / сверху)
+    if (m_autoHidden && !m_quickLookActive) {
+        if (!isVisible()) {
+            if (!m_edgeGlowWin) {
+                auto* eg = new EdgeGlowStripWidget(nullptr);
+                eg->onHoverWake = [this]() { flyOutFromEdge(); };
+                m_edgeGlowWin = eg;
+            }
+            auto* eg = static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin);
+            if (!eg->isVisible()) {
+                QRect a = scr->availableGeometry();
+                int coord = (m_hiddenEdge == 2) ? m_savedPosBeforeHide.center().x() : m_savedPosBeforeHide.center().y();
+                eg->showAtEdge(a, coord, m_hiddenEdge);
+            } else {
+                static int topTick = 0;
+                if (++topTick >= 15) { topTick = 0; eg->ensureTopmost(); }
+            }
+            if (eg->frameGeometry().adjusted(-10, -10, 10, 10).contains(cur)) {
+                flyOutFromEdge();
+                return;
+            }
+            // Резервная проверка прямо по краю экрана (даже если полоска перекрыта другим окном)
+            const QRect ag = scr->availableGeometry();
+            bool hitEdge = false;
+            if (m_hiddenEdge == 2) {
+                hitEdge = (cur.y() <= ag.top() + 8) && (qAbs(cur.x() - m_savedPosBeforeHide.center().x()) <= 78);
+            } else if (m_hiddenEdge == 0) {
+                hitEdge = (cur.x() <= ag.left() + 8) && (qAbs(cur.y() - m_savedPosBeforeHide.center().y()) <= 78);
+            } else {
+                hitEdge = (cur.x() >= ag.right() - 8) && (qAbs(cur.y() - m_savedPosBeforeHide.center().y()) <= 78);
+            }
+            if (hitEdge) {
+                flyOutFromEdge();
+                return;
+            }
         }
     }
 
@@ -1761,25 +1846,104 @@ void StereoAiWidget::updateTrayIcon() {
     }
 }
 
+namespace {
+    HHOOK g_agentKbHook = nullptr;
+    StereoAiWidget* g_agentPtr = nullptr;
+    std::atomic<bool> g_agentHkEnabled{true};
+    std::atomic<int>  g_agentHkPreset{0};
+    DWORD g_agentLastTapVk = 0;
+    qint64 g_agentLastTapMs = 0;
+    bool g_agentKeyDownNow = false;
+    bool g_agentOtherKey = false;
+
+    bool isAgentModMatch(DWORD vk, int preset) {
+        if (preset == 4) return vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU;
+        if (preset == 5) return vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL;
+        if (preset == 6) return vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT;
+        return false;
+    }
+
+    LRESULT CALLBACK agentDoubleTapHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
+        if (nCode == HC_ACTION && g_agentPtr && g_agentHkEnabled.load()) {
+            const int preset = g_agentHkPreset.load();
+            auto* kb = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
+            if (kb && !(kb->flags & LLKHF_INJECTED)) {
+                const bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
+                const bool isUp   = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+                if (preset == 4 || preset == 5 || preset == 6) {
+                    if (isAgentModMatch(kb->vkCode, preset)) {
+                        if (isDown && !g_agentKeyDownNow) {
+                            g_agentKeyDownNow = true;
+                            g_agentOtherKey = false;
+                        } else if (isUp && g_agentKeyDownNow) {
+                            g_agentKeyDownNow = false;
+                            if (!g_agentOtherKey) {
+                                qint64 now = QDateTime::currentMSecsSinceEpoch();
+                                if (g_agentLastTapVk == static_cast<DWORD>(preset) && (now - g_agentLastTapMs) <= 380) {
+                                    g_agentLastTapVk = 0;
+                                    g_agentLastTapMs = 0;
+                                    QMetaObject::invokeMethod(g_agentPtr, []() {
+                                        if (g_agentPtr) g_agentPtr->toggleWidget();
+                                    }, Qt::QueuedConnection);
+                                } else {
+                                    g_agentLastTapVk = static_cast<DWORD>(preset);
+                                    g_agentLastTapMs = now;
+                                }
+                            }
+                        }
+                    } else if (isDown) {
+                        g_agentOtherKey = true;
+                        g_agentLastTapVk = 0;
+                    }
+                } else if (preset == 7 && isDown && kb->vkCode == VK_RMENU) {
+                    QMetaObject::invokeMethod(g_agentPtr, []() {
+                        if (g_agentPtr) g_agentPtr->toggleWidget();
+                    }, Qt::QueuedConnection);
+                } else if (preset == 8 && isDown && kb->vkCode == VK_F8) {
+                    QMetaObject::invokeMethod(g_agentPtr, []() {
+                        if (g_agentPtr) g_agentPtr->toggleWidget();
+                    }, Qt::QueuedConnection);
+                }
+            }
+        }
+        return CallNextHookEx(g_agentKbHook, nCode, wParam, lParam);
+    }
+}
+
 void StereoAiWidget::registerHotkey(bool enable) {
+    g_agentPtr = this;
+    g_agentHkEnabled.store(enable);
+    g_agentHkPreset.store(m_settings.hotkeyPreset);
+
     HWND hwnd = reinterpret_cast<HWND>(winId());
     if (m_hotkeyRegistered) {
         UnregisterHotKey(hwnd, kHotkeyId);
         m_hotkeyRegistered = false;
     }
-    if (enable) {
-        UINT mods = MOD_CONTROL | MOD_ALT;
-        UINT vk = VK_SPACE;
-        switch (m_settings.hotkeyPreset) {
-        case 1: mods = MOD_CONTROL | MOD_SHIFT; vk = VK_SPACE; break;
-        case 2: mods = MOD_ALT; vk = VK_SPACE; break;
-        case 3: mods = MOD_CONTROL | MOD_ALT; vk = 'A'; break;
-        default: break;
+    if (g_agentKbHook && (!enable || m_settings.hotkeyPreset < 4)) {
+        UnhookWindowsHookEx(g_agentKbHook);
+        g_agentKbHook = nullptr;
+    }
+    if (!enable) return;
+
+    if (m_settings.hotkeyPreset >= 4) {
+        if (!g_agentKbHook) {
+            g_agentKbHook = SetWindowsHookExW(WH_KEYBOARD_LL, agentDoubleTapHookProc, GetModuleHandleW(nullptr), 0);
         }
-        if (RegisterHotKey(hwnd, kHotkeyId, mods | MOD_NOREPEAT, vk)) {
-            m_hotkeyRegistered = true;
-            AppLogger::log("Stereo Agent: глобальная горячая клавиша зарегистрирована");
-        }
+        return;
+    }
+
+    UINT mods = MOD_CONTROL | MOD_ALT;
+    UINT vk = VK_SPACE;
+    switch (m_settings.hotkeyPreset) {
+    case 1: mods = MOD_CONTROL | MOD_SHIFT; vk = VK_SPACE; break;
+    case 2: mods = MOD_ALT; vk = VK_SPACE; break;
+    case 3: mods = MOD_CONTROL | MOD_ALT; vk = 'A'; break;
+    default: break;
+    }
+    if (RegisterHotKey(hwnd, kHotkeyId, mods | MOD_NOREPEAT, vk)) {
+        m_hotkeyRegistered = true;
+        AppLogger::log("Stereo Agent: глобальная горячая клавиша зарегистрирована");
     }
 }
 
@@ -2029,15 +2193,20 @@ void StereoAiWidget::returnFromQuickLook(const QPoint& fromCenterPos) {
     }
 
     if (returnToEdge) {
-        // Если помощник вылетал из скрытого состояния у края — возвращаем прямо к его краю и снова показываем свечение
+        // Если помощник вылетал из скрытого состояния у края — возвращаем прямо к его краю (слева/справа/сверху)
         QScreen* scr = QGuiApplication::screenAt(dest.center());
         if (!scr) scr = QGuiApplication::primaryScreen();
         QRect a = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
-        bool toRight = (dest.center().x() >= a.center().x());
+        const int dLeft  = qAbs(dest.center().x() - a.left());
+        const int dRight = qAbs(a.right() - dest.center().x());
+        const int dTop   = qAbs(dest.center().y() - a.top());
+        int edge = (dTop <= dLeft && dTop <= dRight) ? 2 : (dLeft < dRight ? 0 : 1);
         m_savedPosBeforeHide = dest;
-        m_hiddenOnRightEdge = toRight;
-        int offX = toRight ? (a.right() + 10) : (a.left() - sz - 10);
-        QRect edgeTarget(offX, dest.y(), sz, sz);
+        m_hiddenEdge = edge;
+        QRect edgeTarget = dest;
+        if (edge == 2)      edgeTarget.moveTop(a.top() - sz - 10);
+        else if (edge == 0) edgeTarget.moveLeft(a.left() - sz - 10);
+        else                edgeTarget.moveLeft(a.right() + 10);
 
         m_geoAnim->stop();
         m_geoAnim->setEasingCurve(QEasingCurve::InOutCubic);
@@ -2056,7 +2225,8 @@ void StereoAiWidget::returnFromQuickLook(const QPoint& fromCenterPos) {
                 eg->onHoverWake = [this]() { flyOutFromEdge(); };
                 m_edgeGlowWin = eg;
             }
-            static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->showAtEdge(a, m_savedPosBeforeHide.center().y(), m_hiddenOnRightEdge);
+            int coord = (m_hiddenEdge == 2) ? m_savedPosBeforeHide.center().x() : m_savedPosBeforeHide.center().y();
+            static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->showAtEdge(a, coord, m_hiddenEdge);
         });
     } else {
         // Возвращаем квадратики точно на прежнее место на экране, откуда они вылетели
@@ -2429,7 +2599,7 @@ void StereoAiWidget::paintEvent(QPaintEvent*) {
         p.setBrush(QColor(32, 32, 32, int(244 * splitT)));
         p.setPen(QPen(QColor(255, 255, 255, int(30 * splitT)), 1.0));
         p.drawRoundedRect(cardR, 12, 12);
-        StereoAiOrb::drawAnimatedTiles(p, cardR, m_phase, splitT, 0.0);
+        StereoAiOrb::drawAnimatedTiles(p, cardR, m_phase, splitT, 0.0, m_topRightTileHover);
         return;
     }
 
@@ -2647,7 +2817,7 @@ void StereoAiOrb::drawSplitCornerTiles(QPainter& p, QRectF windowRect, qreal pha
     drawAnimatedTiles(p, windowRect, phase, 1.0, 0.0);
 }
 
-void StereoAiOrb::drawAnimatedTiles(QPainter& p, QRectF windowRect, qreal phase, qreal splitT, qreal bellT) {
+void StereoAiOrb::drawAnimatedTiles(QPainter& p, QRectF windowRect, qreal phase, qreal splitT, qreal bellT, bool topRightCloseHover) {
     splitT = qBound(0.0, splitT, 1.0);
     bellT  = qBound(0.0, bellT, 1.0);
     const qreal easeSplit = splitT * splitT * (3.0 - 2.0 * splitT); // smoothstep
@@ -2700,9 +2870,21 @@ void StereoAiOrb::drawAnimatedTiles(QPainter& p, QRectF windowRect, qreal phase,
         const qreal py = closedPos[i].y() * (1.0 - easeSplit) + openPos[i].y() * easeSplit;
         const qreal d  = 0.8 * qSin(phase * 1.5 + i * 1.1);
         QRectF tr(px + ((i % 2 == 0) ? -d : d), py + ((i < 2) ? -d : d), tileW, tileW);
-        QColor tTop = cTop.lighter(100 + (3 - i) * 4);
-        QColor tMid = cMid.lighter(96 + (3 - i) * 4);
-        drawSingleWin11Tile3D(p, tr, tTop, tMid, cBot, 50 + 38 * breath);
+        if (i == 1 && easeSplit > 0.65 && topRightCloseHover) {
+            drawSingleWin11Tile3D(p, tr.adjusted(-1.0, -1.0, 1.0, 1.0),
+                                  QColor(255, 118, 122), QColor(232, 17, 35), QColor(158, 11, 22), 110);
+            p.save();
+            p.setPen(QPen(QColor(255, 255, 255, 240), 1.65, Qt::SolidLine, Qt::RoundCap));
+            const QPointF tc = tr.center();
+            const qreal xr = tr.width() * 0.24;
+            p.drawLine(QPointF(tc.x() - xr, tc.y() - xr), QPointF(tc.x() + xr, tc.y() + xr));
+            p.drawLine(QPointF(tc.x() + xr, tc.y() - xr), QPointF(tc.x() - xr, tc.y() + xr));
+            p.restore();
+        } else {
+            QColor tTop = cTop.lighter(100 + (3 - i) * 4);
+            QColor tMid = cMid.lighter(96 + (3 - i) * 4);
+            drawSingleWin11Tile3D(p, tr, tTop, tMid, cBot, 50 + 38 * breath);
+        }
     }
 
     if (bellT > 0.02 && easeSplit < 0.2) {
@@ -2730,6 +2912,12 @@ void StereoAiOrb::paintEvent(QPaintEvent*) {
 void StereoAiWidget::mousePressEvent(QMouseEvent* e) {
     m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
     m_autoHidden = false;
+    if (m_expanded && e->button() == Qt::LeftButton && QRectF(width() - 34, 0, 34, 34).contains(e->position())) {
+        m_topRightTileHover = false;
+        unsetCursor();
+        expand(false);
+        return;
+    }
     if (e->button() == Qt::RightButton) {
         showCapsuleMenu();
         return;
@@ -2741,6 +2929,15 @@ void StereoAiWidget::mousePressEvent(QMouseEvent* e) {
 }
 
 void StereoAiWidget::mouseMoveEvent(QMouseEvent* e) {
+    if (m_expanded && !m_dragging) {
+        bool over = QRectF(width() - 34, 0, 34, 34).contains(e->position());
+        if (over != m_topRightTileHover) {
+            m_topRightTileHover = over;
+            if (over) setCursor(Qt::PointingHandCursor);
+            else unsetCursor();
+            update();
+        }
+    }
     if (!m_dragging) return;
     QPoint np = e->globalPosition().toPoint() - m_dragOff;
     if ((np - pos()).manhattanLength() > 4) m_moved = true;
@@ -2748,6 +2945,15 @@ void StereoAiWidget::mouseMoveEvent(QMouseEvent* e) {
         m_geoAnim->stop();
         move(np);
     }
+}
+
+void StereoAiWidget::leaveEvent(QEvent* e) {
+    if (m_topRightTileHover) {
+        m_topRightTileHover = false;
+        unsetCursor();
+        update();
+    }
+    QWidget::leaveEvent(e);
 }
 
 void StereoAiWidget::mouseReleaseEvent(QMouseEvent* e) {

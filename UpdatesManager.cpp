@@ -360,7 +360,7 @@ QVector<AvailableUpdateItem> UpdatesManager::checkAllUpdates(ProgressFn onProgre
 
     if (onProgress) onProgress(12, "Параллельный поиск: Windows Update, драйверы и программы (winget)...");
 
-    // Поток 1: Windows Update (драйверы + компоненты) с быстрым таймаутом 24 сек
+    // Поток 1: Windows Update (драйверы + компоненты) — автозапуск wuauserv, 55 сек + офлайн-фолбэк
     std::thread tWu([&]() {
         QString wuReason;
         if (!isWuServiceAccessible(&wuReason)) {
@@ -372,6 +372,8 @@ QVector<AvailableUpdateItem> UpdatesManager::checkAllUpdates(ProgressFn onProgre
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
             "$OutputEncoding = [System.Text.Encoding]::UTF8; "
             "try { "
+            "  $svc = Get-Service wuauserv -ErrorAction SilentlyContinue; "
+            "  if ($svc -and $svc.Status -ne 'Running') { Start-Service wuauserv -ErrorAction SilentlyContinue } "
             "  $s = New-Object -ComObject Microsoft.Update.Session; "
             "  $srch = $s.CreateUpdateSearcher(); "
             "  $srch.Online = $true; "
@@ -379,29 +381,31 @@ QVector<AvailableUpdateItem> UpdatesManager::checkAllUpdates(ProgressFn onProgre
             "  $queries = @(\"IsInstalled=0 and Type='Driver'\", \"IsInstalled=0 and Type='Software' and IsHidden=0\"); "
             "  $seen = @{}; "
             "  foreach ($q in $queries) { "
-            "    try { "
-            "      $res = $srch.Search($q); "
-            "      foreach ($u in $res.Updates) { "
-            "        $uid = $u.Identity.UpdateID; "
-            "        if ($seen.ContainsKey($uid)) { continue } "
-            "        $seen[$uid] = $true; "
-            "        $t = if ($u.Type -eq 2) {'Драйвер'} else {'Компонент Windows'}; "
-            "        $src = if ($u.Type -eq 2) {'wu_driver'} else {'wu_software'}; "
-            "        $mb = [math]::Round($u.MaxDownloadSize / 1MB, 1); "
-            "        $title = ($u.Title -replace '\\|','/'); "
-            "        Write-Output ('UPD|' + $t + '|' + $title + '|' + $mb + ' МБ|' + $uid + '|' + $src); "
-            "      } "
-            "    } catch {} "
+            "    $res = $null; "
+            "    try { $res = $srch.Search($q) } catch { "
+            "      try { $srch.Online = $false; $res = $srch.Search($q) } catch {} "
+            "    } "
+            "    if (-not $res) { continue } "
+            "    foreach ($u in $res.Updates) { "
+            "      $uid = $u.Identity.UpdateID; "
+            "      if ($seen.ContainsKey($uid)) { continue } "
+            "      $seen[$uid] = $true; "
+            "      $t = if ($u.Type -eq 2) {'Драйвер'} else {'Компонент Windows'}; "
+            "      $src = if ($u.Type -eq 2) {'wu_driver'} else {'wu_software'}; "
+            "      $mb = [math]::Round($u.MaxDownloadSize / 1MB, 1); "
+            "      $title = ($u.Title -replace '\\|','/'); "
+            "      Write-Output ('UPD|' + $t + '|' + $title + '|' + $mb + ' МБ|' + $uid + '|' + $src); "
+            "    } "
             "  } "
             "} catch { Write-Output ('ERR|' + $_.Exception.Message) }";
         int rc = 0;
         bool timedOut = false;
         QString wuOut = stripSpinners(runExeUtf8("powershell.exe",
             {"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psWu},
-            24000, &rc, &timedOut));
+            55000, &rc, &timedOut));
         if (timedOut) {
             std::lock_guard<std::mutex> lk(mtx);
-            notes << "Windows Update не ответил за 24 сек (проверьте интернет или службу wuauserv).";
+            notes << "Windows Update отвечает слишком долго (55 сек) — проверьте интернет или службу wuauserv.";
             return;
         }
         QSet<QString> localSeen;
@@ -456,12 +460,19 @@ QVector<AvailableUpdateItem> UpdatesManager::checkAllUpdates(ProgressFn onProgre
         }
         int rc = 0;
         bool timedOut = false;
+        // Без --include-unknown (пакеты с Unknown-версией в winget не имеют корректного апгрейда и вызывают ошибки)
         QString wgOut = stripSpinners(runExeUtf8(winget, {
-            "upgrade", "--include-unknown", "--accept-source-agreements", "--disable-interactivity"
-        }, 28000, &rc, &timedOut));
+            "upgrade", "--accept-source-agreements", "--disable-interactivity"
+        }, 45000, &rc, &timedOut));
+        if (timedOut || (rc != 0 && !wgOut.contains("---"))) {
+            // Резервный запрос только по источнику winget (если msstore временно недоступен)
+            wgOut = stripSpinners(runExeUtf8(winget, {
+                "upgrade", "--source", "winget", "--accept-source-agreements", "--disable-interactivity"
+            }, 35000, &rc, &timedOut));
+        }
         if (timedOut) {
             std::lock_guard<std::mutex> lk(mtx);
-            notes << "winget не ответил за 28 сек.";
+            notes << "winget не ответил за 45 сек.";
             return;
         }
         bool inTable = false;
@@ -479,7 +490,9 @@ QVector<AvailableUpdateItem> UpdatesManager::checkAllUpdates(ProgressFn onProgre
                 continue;
             }
             AvailableUpdateItem parsed;
-            if (parseWingetUpgradeLine(line, parsed) && !localSeen.contains(parsed.actionId.toLower())) {
+            if (parseWingetUpgradeLine(line, parsed) &&
+                !parsed.versionInfo.startsWith("Unknown", Qt::CaseInsensitive) &&
+                !localSeen.contains(parsed.actionId.toLower())) {
                 localSeen.insert(parsed.actionId.toLower());
                 wgItems.append(parsed);
             }
@@ -539,15 +552,19 @@ UpdateInstallReport UpdatesManager::installItemsWithProgress(const QVector<Avail
                 "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
                 "try { "
                 "  $s = New-Object -ComObject Microsoft.Update.Session; "
-                "  $srch = $s.CreateUpdateSearcher(); $srch.Online = $true; "
+                "  $srch = $s.CreateUpdateSearcher(); "
                 "  $q = if ('%1' -eq 'wu_driver') {\"IsInstalled=0 and Type='Driver'\"} else {\"IsInstalled=0 and Type='Software'\"}; "
-                "  $res = $srch.Search($q); "
                 "  $coll = New-Object -ComObject Microsoft.Update.UpdateColl; "
-                "  foreach ($u in $res.Updates) { "
-                "    if ($u.Identity.UpdateID -eq '%2') { "
-                "      if (-not $u.EulaAccepted) { $u.AcceptEula() | Out-Null } "
-                "      $coll.Add($u) | Out-Null; break "
+                "  foreach ($onlineMode in @($false, $true)) { "
+                "    $srch.Online = $onlineMode; "
+                "    try { $res = $srch.Search($q) } catch { continue } "
+                "    foreach ($u in $res.Updates) { "
+                "      if ($u.Identity.UpdateID -eq '%2') { "
+                "        if (-not $u.EulaAccepted) { $u.AcceptEula() | Out-Null } "
+                "        $coll.Add($u) | Out-Null; break "
+                "      } "
                 "    } "
+                "    if ($coll.Count -gt 0) { break } "
                 "  } "
                 "  if ($coll.Count -eq 0) { Write-Output 'RES|NOTFOUND'; exit 0 } "
                 "  Write-Output 'STAGE|DOWNLOAD'; "
@@ -610,43 +627,69 @@ UpdateInstallReport UpdatesManager::installItemsWithProgress(const QVector<Avail
             int lastPct = 10;
             int rc = 0;
             bool timedOut = false;
-            QString out = runExeUtf8(winget, {
-                "upgrade", "--id", it.actionId, "--exact",
-                "--accept-source-agreements", "--accept-package-agreements",
-                "--silent", "--force", "--disable-interactivity"
-            }, 240000, &rc, &timedOut,
-            [row, &lastPct, &onItemProgress](const QString& chunk) {
-                if (!onItemProgress) return;
-                static const QRegularExpression pctRe(R"((\d{1,3})\s*%)");
-                auto m = pctRe.match(chunk);
-                if (m.hasMatch()) {
-                    int p = qBound(15, m.captured(1).toInt(), 92);
-                    if (p > lastPct) {
-                        lastPct = p;
-                        onItemProgress(row, p, QString("Загрузка %1%…").arg(p), false, false);
-                    }
-                } else if (chunk.contains("Downloading", Qt::CaseInsensitive) || chunk.contains("Скачивание", Qt::CaseInsensitive) || chunk.contains("Загрузка", Qt::CaseInsensitive)) {
-                    if (lastPct < 30) { lastPct = 30; onItemProgress(row, 30, "Скачивание…", false, false); }
-                } else if (chunk.contains("Starting package install", Qt::CaseInsensitive) || chunk.contains("Установка", Qt::CaseInsensitive) || chunk.contains("Installing", Qt::CaseInsensitive)) {
-                    if (lastPct < 75) { lastPct = 75; onItemProgress(row, 75, "Установка…", false, false); }
+
+            auto runWgUpgrade = [&](bool silent, bool force) -> QString {
+                QStringList args = {"upgrade", "--id", it.actionId, "--exact",
+                                    "--accept-source-agreements", "--accept-package-agreements",
+                                    "--disable-interactivity"};
+                if (it.source == "winget" || it.source == "msstore") {
+                    args << "--source" << it.source;
                 }
-            });
+                if (silent) args << "--silent";
+                if (force)  args << "--force";
+                return runExeUtf8(winget, args, 240000, &rc, &timedOut,
+                    [row, &lastPct, &onItemProgress](const QString& chunk) {
+                        if (!onItemProgress) return;
+                        static const QRegularExpression pctRe(R"((\d{1,3})\s*%)");
+                        auto m = pctRe.match(chunk);
+                        if (m.hasMatch()) {
+                            int p = qBound(15, m.captured(1).toInt(), 92);
+                            if (p > lastPct) {
+                                lastPct = p;
+                                onItemProgress(row, p, QString("Загрузка %1%…").arg(p), false, false);
+                            }
+                        } else if (chunk.contains("Downloading", Qt::CaseInsensitive) || chunk.contains("Скачивание", Qt::CaseInsensitive) || chunk.contains("Загрузка", Qt::CaseInsensitive)) {
+                            if (lastPct < 30) { lastPct = 30; onItemProgress(row, 30, "Скачивание…", false, false); }
+                        } else if (chunk.contains("Starting package install", Qt::CaseInsensitive) || chunk.contains("Установка", Qt::CaseInsensitive) || chunk.contains("Installing", Qt::CaseInsensitive)) {
+                            if (lastPct < 75) { lastPct = 75; onItemProgress(row, 75, "Установка…", false, false); }
+                        }
+                    });
+            };
 
-            const bool ok = !timedOut && (rc == 0 ||
-                out.contains("Successfully installed", Qt::CaseInsensitive) ||
-                out.contains("Успешно установлено", Qt::CaseInsensitive) ||
-                out.contains("No available upgrade found", Qt::CaseInsensitive) ||
-                out.contains("Доступных обновлений не найдено", Qt::CaseInsensitive));
+            auto isWgSuccess = [](int code, const QString& txt, bool tOut) -> bool {
+                if (tOut) return false;
+                if (code == 0 || code == 3010 || code == 1641 || code == -1978335189) return true;
+                return txt.contains("Successfully installed", Qt::CaseInsensitive) ||
+                       txt.contains("Успешно установлено", Qt::CaseInsensitive) ||
+                       txt.contains("No available upgrade found", Qt::CaseInsensitive) ||
+                       txt.contains("Доступных обновлений не найдено", Qt::CaseInsensitive) ||
+                       txt.contains("already installed", Qt::CaseInsensitive) ||
+                       txt.contains("уже установлен", Qt::CaseInsensitive);
+            };
 
-            if (out.contains("restart", Qt::CaseInsensitive) || out.contains("перезагруз", Qt::CaseInsensitive)) {
+            QString out = runWgUpgrade(true, false);
+            bool ok = isWgSuccess(rc, out, timedOut);
+            if (!ok && !timedOut) {
+                // Повтор с --force (если установщик требует принудительного обновления)
+                if (onItemProgress) onItemProgress(row, 45, "Повтор установки…", false, false);
+                out = runWgUpgrade(true, true);
+                ok = isWgSuccess(rc, out, timedOut);
+            }
+
+            if (rc == 3010 || rc == 1641 || out.contains("restart", Qt::CaseInsensitive) || out.contains("перезагруз", Qt::CaseInsensitive)) {
                 rep.rebootRequired = true;
             }
             if (ok) {
                 ++rep.appsUpdated;
-                if (onItemProgress) onItemProgress(row, 100, "Обновлено ✓", true, true);
+                QString okMsg = (rc == 3010 || rc == 1641) ? "Обновлено (нужен перезапуск) ✓"
+                              : (rc == -1978335189 ? "Уже актуально ✓" : "Обновлено ✓");
+                if (onItemProgress) onItemProgress(row, 100, okMsg, true, true);
             } else {
                 ++rep.failedOrSkipped;
-                QString reason = timedOut ? "Таймаут" : QString("Ошибка (%1)").arg(rc);
+                QString reason = timedOut ? "Таймаут"
+                    : (out.contains("running", Qt::CaseInsensitive) || out.contains("запущен", Qt::CaseInsensitive) ? "Закройте программу и повторите"
+                    : (out.contains("hash", Qt::CaseInsensitive) || out.contains("хэш", Qt::CaseInsensitive) ? "Несовпадение хэша пакета"
+                    : QString("Требует ручной установки (%1)").arg(rc)));
                 AppLogger::log(QString("UpdatesManager winget fail [%1]: rc=%2 %3").arg(it.actionId).arg(rc).arg(out.right(220)));
                 if (onItemProgress) onItemProgress(row, 100, reason, true, false);
             }

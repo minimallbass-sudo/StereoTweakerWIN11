@@ -94,53 +94,92 @@ namespace {
         return c.contains("edit") || c.contains("richedit") || c.contains("searchbox");
     }
 
+    DWORD g_qlLastTapPreset = 0;
+    qint64 g_qlLastTapMs = 0;
+    bool g_qlModDownNow = false;
+    bool g_qlOtherKeyBetween = false;
+
+    bool isQlDoubleModMatch(DWORD vk, int preset) {
+        if (preset == 5) return vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU;
+        if (preset == 6) return vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL;
+        if (preset == 7) return vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT;
+        return false;
+    }
+
     LRESULT CALLBACK quickLookKeyHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
-        if (nCode == HC_ACTION && g_qlEnginePtr && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
+        if (nCode == HC_ACTION && g_qlEnginePtr && g_qlEnabled.load()) {
+            const bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
+            const bool isUp   = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
             auto* kb = reinterpret_cast<KBDLLHOOKSTRUCT*>(lParam);
             if (kb && !(kb->flags & LLKHF_INJECTED)) {
-                if (g_qlEnabled.load()) {
-                    const int preset = g_qlHotkeyPreset.load();
-                    if (kb->vkCode == VK_ESCAPE && (g_qlEnginePtr->isPopupVisible() || g_qlEnginePtr->isAudioOverlayActive())) {
-                        QMetaObject::invokeMethod(g_qlEnginePtr, []() {
-                            StereoQuickLookEngine::instance().closePopup();
-                            StereoQuickLookEngine::instance().stopAudioOverlay();
-                        }, Qt::QueuedConnection);
-                        return 1;
-                    }
-                    if (preset != 4) {
+                const int preset = g_qlHotkeyPreset.load();
+                if (isDown && kb->vkCode == VK_ESCAPE && (g_qlEnginePtr->isPopupVisible() || g_qlEnginePtr->isAudioOverlayActive())) {
+                    QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                        StereoQuickLookEngine::instance().closePopup();
+                        StereoQuickLookEngine::instance().stopAudioOverlay();
+                    }, Qt::QueuedConnection);
+                    return 1;
+                }
+                if (preset != 4) {
+                    bool match = false;
+                    if (preset == 5 || preset == 6 || preset == 7) {
+                        if (isQlDoubleModMatch(kb->vkCode, preset)) {
+                            if (isDown && !g_qlModDownNow) {
+                                g_qlModDownNow = true;
+                                g_qlOtherKeyBetween = false;
+                            } else if (isUp && g_qlModDownNow) {
+                                g_qlModDownNow = false;
+                                if (!g_qlOtherKeyBetween) {
+                                    qint64 now = QDateTime::currentMSecsSinceEpoch();
+                                    if (g_qlLastTapPreset == static_cast<DWORD>(preset) && (now - g_qlLastTapMs) <= 380) {
+                                        g_qlLastTapPreset = 0;
+                                        g_qlLastTapMs = 0;
+                                        match = true;
+                                    } else {
+                                        g_qlLastTapPreset = static_cast<DWORD>(preset);
+                                        g_qlLastTapMs = now;
+                                    }
+                                }
+                            }
+                        } else if (isDown) {
+                            g_qlOtherKeyBetween = true;
+                            g_qlLastTapPreset = 0;
+                        }
+                    } else if (isDown) {
                         bool altDown   = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
                         bool ctrlDown  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
                         bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                        bool match = false;
                         if (preset == 0 && kb->vkCode == VK_SPACE && !altDown && !ctrlDown && !shiftDown) match = true;
                         else if (preset == 1 && kb->vkCode == VK_SPACE && altDown && !ctrlDown) match = true;
                         else if (preset == 2 && kb->vkCode == VK_F3 && !altDown && !ctrlDown) match = true;
                         else if (preset == 3 && kb->vkCode == 'Q' && ctrlDown && !altDown) match = true;
+                        else if (preset == 8 && kb->vkCode == VK_F4 && !altDown && !ctrlDown) match = true;
+                        else if (preset == 9 && kb->vkCode == VK_TAB && !altDown && !ctrlDown) match = true;
+                    }
 
-                        if (match) {
-                            if (g_qlEnginePtr->isPopupVisible()) {
-                                QMetaObject::invokeMethod(g_qlEnginePtr, []() {
-                                    StereoQuickLookEngine::instance().closePopup();
-                                }, Qt::QueuedConnection);
-                                return 1;
-                            }
-                            if (g_qlEnginePtr->isAudioOverlayActive()) {
-                                QMetaObject::invokeMethod(g_qlEnginePtr, []() {
-                                    StereoQuickLookEngine::instance().stopAudioOverlay();
-                                }, Qt::QueuedConnection);
-                                return 1;
-                            }
-                            HWND fg = GetForegroundWindow();
-                            if (isExplorerOrDesktopHwnd(fg) && !isEditingTextInForeground()) {
-                                QMetaObject::invokeMethod(g_qlEnginePtr, []() {
-                                    QPoint cur = QCursor::pos();
-                                    QString path = StereoQuickLookEngine::queryExplorerSelectedFile(true, cur);
-                                    if (!path.isEmpty()) {
-                                        StereoQuickLookEngine::instance().previewFileAtCursor(path, cur);
-                                    }
-                                }, Qt::QueuedConnection);
-                                return 1;
-                            }
+                    if (match) {
+                        if (g_qlEnginePtr->isPopupVisible()) {
+                            QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                                StereoQuickLookEngine::instance().closePopup();
+                            }, Qt::QueuedConnection);
+                            return (preset >= 5 && preset <= 7) ? CallNextHookEx(g_qlKeyHook, nCode, wParam, lParam) : 1;
+                        }
+                        if (g_qlEnginePtr->isAudioOverlayActive()) {
+                            QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                                StereoQuickLookEngine::instance().stopAudioOverlay();
+                            }, Qt::QueuedConnection);
+                            return (preset >= 5 && preset <= 7) ? CallNextHookEx(g_qlKeyHook, nCode, wParam, lParam) : 1;
+                        }
+                        HWND fg = GetForegroundWindow();
+                        if (isExplorerOrDesktopHwnd(fg) && !isEditingTextInForeground()) {
+                            QMetaObject::invokeMethod(g_qlEnginePtr, []() {
+                                QPoint cur = QCursor::pos();
+                                QString path = StereoQuickLookEngine::queryExplorerSelectedFile(true, cur);
+                                if (!path.isEmpty()) {
+                                    StereoQuickLookEngine::instance().previewFileAtCursor(path, cur);
+                                }
+                            }, Qt::QueuedConnection);
+                            return (preset >= 5 && preset <= 7) ? CallNextHookEx(g_qlKeyHook, nCode, wParam, lParam) : 1;
                         }
                     }
                 }
@@ -1199,6 +1238,7 @@ StereoQuickLookPopup::StereoQuickLookPopup(QWidget* parent)
     : QWidget(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool) {
     setAttribute(Qt::WA_TranslucentBackground);
     setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
     resize(740, 540);
     setupUi();
     m_dock = new QuickLookBottomDock(nullptr);
@@ -1243,7 +1283,38 @@ void StereoQuickLookPopup::paintEvent(QPaintEvent*) {
     p.setPen(QPen(QColor(255, 255, 255, int(30 * splitT)), 1.0));
     p.drawRoundedRect(cardR, 12, 12);
     // Плавный морфинг 4 3D-квадратиков Windows 11 от центра к 4 углам окна без прыжков!
-    StereoAiOrb::drawAnimatedTiles(p, cardR, m_cornerPhase, splitT, 0.0);
+    StereoAiOrb::drawAnimatedTiles(p, cardR, m_cornerPhase, splitT, 0.0, m_topRightTileHover);
+}
+
+void StereoQuickLookPopup::mouseMoveEvent(QMouseEvent* event) {
+    bool over = QRectF(width() - 34, 0, 34, 34).contains(event->position());
+    if (over != m_topRightTileHover) {
+        m_topRightTileHover = over;
+        if (over) setCursor(Qt::PointingHandCursor);
+        else unsetCursor();
+        update();
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void StereoQuickLookPopup::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && QRectF(width() - 34, 0, 34, 34).contains(event->position())) {
+        m_topRightTileHover = false;
+        unsetCursor();
+        closeWithAnimation();
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void StereoQuickLookPopup::leaveEvent(QEvent* event) {
+    if (m_topRightTileHover) {
+        m_topRightTileHover = false;
+        unsetCursor();
+        update();
+    }
+    QWidget::leaveEvent(event);
 }
 
 void StereoQuickLookPopup::setupUi() {

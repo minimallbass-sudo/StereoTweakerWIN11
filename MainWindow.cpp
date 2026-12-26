@@ -676,7 +676,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.35", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.36", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -10276,8 +10276,12 @@ QWidget* MainWindow::createAiTab() {
     auto* hkRow = new QHBoxLayout();
     hkRow->addWidget(new QLabel("Сочетание клавиш:", ctrlCard));
     auto* hkCombo = new QComboBox(ctrlCard);
-    hkCombo->addItems({"Ctrl + Alt + Space", "Ctrl + Shift + Space", "Alt + Space", "Ctrl + Alt + A"});
-    hkCombo->setCurrentIndex(cfg.hotkeyPreset);
+    hkCombo->addItems({
+        "Ctrl + Alt + Space", "Ctrl + Shift + Space", "Alt + Space", "Ctrl + Alt + A",
+        "Двойной Alt (Alt ×2)", "Двойной Ctrl (Ctrl ×2)", "Двойной Shift (Shift ×2)",
+        "Правый Alt (AltGr)", "F8"
+    });
+    hkCombo->setCurrentIndex(qBound(0, cfg.hotkeyPreset, 8));
     hkRow->addWidget(hkCombo);
     hkRow->addSpacing(14);
     hkRow->addWidget(new QLabel("Звуковой сигнал:", ctrlCard));
@@ -12253,8 +12257,12 @@ QWidget* MainWindow::createQuickLookTab() {
 
     auto* rowHk = new QHBoxLayout();
     auto* hkCombo = new QComboBox(c1);
-    hkCombo->addItems({"Пробел (Space)", "Alt + Пробел", "F3", "Ctrl + Q", "Отключено (только наведение)"});
-    hkCombo->setCurrentIndex(qBound(0, s.hotkeyPreset, 4));
+    hkCombo->addItems({
+        "Пробел (Space)", "Alt + Пробел", "F3", "Ctrl + Q", "Отключено (только наведение)",
+        "Двойной Alt (Alt ×2)", "Двойной Ctrl (Ctrl ×2)", "Двойной Shift (Shift ×2)",
+        "F4", "Tab"
+    });
+    hkCombo->setCurrentIndex(qBound(0, s.hotkeyPreset, 9));
     rowHk->addWidget(new QLabel("Горячая клавиша в Проводнике / на Рабочем столе:", c1));
     rowHk->addWidget(hkCombo);
     rowHk->addStretch();

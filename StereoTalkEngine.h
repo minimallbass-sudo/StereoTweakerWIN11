@@ -219,6 +219,7 @@ private:
     bool m_prevHotkeyDown = false;
     bool m_prevEscDown = false;
     bool m_hotkeyToggleLatch = false;
+    qint64 m_lastDoubleTapMs = 0;
     QTimer* m_pollTimer = nullptr;
     QElapsedTimer m_recordClock;
     void* m_prevForegroundHwnd = nullptr;
