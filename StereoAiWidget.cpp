@@ -37,6 +37,9 @@
 #include <functional>
 #include <windows.h>
 #include <mmsystem.h>
+#include <winhttp.h>
+#include <QCalendarWidget>
+#include <QTimeZone>
 #include <QDialog>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -48,6 +51,78 @@
 #include <QStandardPaths>
 #include <QCryptographicHash>
 
+
+// Тонкое боковое свечение на краю экрана, куда залетел помощник (при наведении помощник вылетает обратно)
+class EdgeGlowStripWidget : public QWidget {
+public:
+    explicit EdgeGlowStripWidget(QWidget* parent = nullptr)
+        : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setMouseTracking(true);
+        setCursor(Qt::PointingHandCursor);
+        resize(14, 108);
+        m_animTimer = new QTimer(this);
+        m_animTimer->setInterval(33);
+        connect(m_animTimer, &QTimer::timeout, this, [this]() {
+            if (!isVisible()) return;
+            m_phase += 0.08;
+            update();
+        });
+    }
+
+    bool rightEdge = true;
+    std::function<void()> onHoverWake;
+
+    void showAtEdge(const QRect& screenAvail, int centerY, bool onRight) {
+        rightEdge = onRight;
+        int y = qBound(screenAvail.top() + 24, centerY - height() / 2, screenAvail.bottom() - height() - 24);
+        int x = onRight ? (screenAvail.right() - width() + 1) : screenAvail.left();
+        move(x, y);
+        show();
+        raise();
+        if (!m_animTimer->isActive()) m_animTimer->start();
+    }
+
+    void hideGlow() {
+        if (m_animTimer) m_animTimer->stop();
+        hide();
+    }
+
+protected:
+    void enterEvent(QEnterEvent*) override {
+        if (onHoverWake) onHoverWake();
+    }
+    void mousePressEvent(QMouseEvent*) override {
+        if (onHoverWake) onHoverWake();
+    }
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const qreal pulse = 0.60 + 0.40 * qSin(m_phase);
+        QLinearGradient g(rightEdge ? QPointF(width(), 0) : QPointF(0, 0),
+                          rightEdge ? QPointF(0, 0) : QPointF(width(), 0));
+        g.setColorAt(0.0, QColor(96, 205, 255, int(230 * pulse)));
+        g.setColorAt(0.45, QColor(42, 157, 244, int(145 * pulse)));
+        g.setColorAt(1.0, QColor(96, 205, 255, 0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(g);
+        p.drawRoundedRect(rect().adjusted(0, 6, 0, -6), 6, 6);
+
+        // Яркая тонкая сердцевина на самом краю экрана
+        QLinearGradient core(0, 12, 0, height() - 12);
+        core.setColorAt(0.0, QColor(180, 238, 255, 0));
+        core.setColorAt(0.5, QColor(220, 248, 255, int(245 * pulse)));
+        core.setColorAt(1.0, QColor(180, 238, 255, 0));
+        p.setBrush(core);
+        QRectF cr = rightEdge ? QRectF(width() - 3.5, 12, 3.5, height() - 24) : QRectF(0, 12, 3.5, height() - 24);
+        p.drawRoundedRect(cr, 1.8, 1.8);
+    }
+
+private:
+    QTimer* m_animTimer = nullptr;
+    qreal m_phase = 0.0;
+};
 
 // Периодическая плавающая плашка с предложениями (поддержка картинки и кнопки со ссылкой)
 class PromoToastWidget : public QWidget {
@@ -991,6 +1066,14 @@ StereoAiWidget::StereoAiWidget()
                 m_orbitBannerProgress = 0.0;
             }
         }
+        if (m_bellAlertActive) {
+            const qreal bStep = 16.0 / qMax(2000, m_bellAlertDurationMs);
+            m_bellAlertProgress += bStep;
+            if (m_bellAlertProgress >= 1.0) {
+                m_bellAlertActive = false;
+                m_bellAlertProgress = 0.0;
+            }
+        }
         const bool showPlayer = isVisible() && !m_expanded &&
                                 (m_qlAudioActive || (m_settings.mediaButtonEnabled && (m_mediaPinned || (m_mediaActive && m_mediaDelaySec >= 1.2))));
         const qreal targetSlide = showPlayer ? 1.0 : 0.0;
@@ -1066,6 +1149,7 @@ StereoAiWidget::StereoAiWidget()
             --m_pomodoroLeftSec;
             if (m_pomodoroLeftSec <= 0) {
                 playEventSound(AgentSoundEvent::Reply);
+                triggerBellAlert(6200);
                 triggerOrbitalBanner("⏱ ПОМОДОРО!", 6500);
                 showNotification("⏱ ПОМОДОРО ЗАВЕРШЁН", "Отличная работа! Сделайте перерыв 5 минут.", 12);
                 if (m_settings.ttsEnabled) StereoTts::instance().speak("Помодоро завершён! Пора сделать короткий перерыв.");
@@ -1083,6 +1167,7 @@ StereoAiWidget::StereoAiWidget()
                     const QString lbl = rem.title.trimmed().isEmpty()
                         ? (rem.isTimer ? QString("Таймер завершён!") : QString("Напоминание!"))
                         : rem.title.trimmed();
+                    triggerBellAlert(6500);
                     triggerOrbitalBanner(rem.isTimer ? "⏰ ТАЙМЕР!" : "🔔 НАПОМИНАНИЕ", 6800);
                     showNotification(rem.isTimer ? "⏰ ТАЙМЕР ЗАВЕРШЁН" : "🔔 НАПОМИНАНИЕ", lbl, 14);
                     if (m_settings.ttsEnabled) StereoTts::instance().speak(lbl);
@@ -1102,6 +1187,7 @@ StereoAiWidget::~StereoAiWidget() {
     hideCapsuleMenu();
     if (m_mediaBtnWin) { m_mediaBtnWin->deleteLater(); m_mediaBtnWin = nullptr; }
     if (m_promoWin) { m_promoWin->deleteLater(); m_promoWin = nullptr; }
+    if (m_edgeGlowWin) { m_edgeGlowWin->deleteLater(); m_edgeGlowWin = nullptr; }
 }
 
 void StereoAiWidget::scheduleNextPromoToast() {
@@ -1135,11 +1221,98 @@ void StereoAiWidget::triggerOrbitalBanner(const QString& text, int durationMs) {
     m_orbitBannerActive = true;
     m_autoHidden = false;
     m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
-    if (!isVisible()) {
-        showWidget();
-        setWindowOpacity(1.0);
-    }
+    if (!isVisible()) flyOutFromEdge();
     update();
+}
+
+void StereoAiWidget::triggerBellAlert(int durationMs) {
+    m_bellAlertDurationMs = qBound(2500, durationMs, 15000);
+    m_bellAlertProgress = 0.0;
+    m_bellAlertActive = true;
+    m_autoHidden = false;
+    m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+    if (!isVisible()) flyOutFromEdge();
+    update();
+}
+
+void StereoAiWidget::hideToNearestEdge() {
+    if (m_expanded || m_autoHidden) return;
+    m_autoHidden = true;
+    m_savedPosBeforeHide = geometry();
+    QScreen* scr = QGuiApplication::screenAt(geometry().center());
+    if (!scr) scr = QGuiApplication::primaryScreen();
+    QRect a = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+    m_hiddenOnRightEdge = (geometry().center().x() >= a.center().x());
+    int offX = m_hiddenOnRightEdge ? (a.right() + 12) : (a.left() - width() - 12);
+    QRect target(offX, geometry().y(), width(), height());
+
+    if (m_mediaBtnWin) m_mediaBtnWin->hide();
+    m_geoAnim->stop();
+    m_geoAnim->setDuration(380);
+    m_geoAnim->setStartValue(geometry());
+    m_geoAnim->setEndValue(target);
+    m_geoAnim->setEasingCurve(QEasingCurve::InCubic);
+    m_geoAnim->start();
+
+    auto* f = new QPropertyAnimation(this, "windowOpacity", this);
+    f->setDuration(360);
+    f->setStartValue(windowOpacity());
+    f->setEndValue(0.0);
+    f->setEasingCurve(QEasingCurve::InCubic);
+    connect(f, &QPropertyAnimation::finished, this, [this, a]() {
+        if (!m_autoHidden) return;
+        hide();
+        if (!m_edgeGlowWin) {
+            auto* eg = new EdgeGlowStripWidget(nullptr);
+            eg->onHoverWake = [this]() { flyOutFromEdge(); };
+            m_edgeGlowWin = eg;
+        }
+        static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->showAtEdge(a, m_savedPosBeforeHide.center().y(), m_hiddenOnRightEdge);
+    });
+    f->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void StereoAiWidget::flyOutFromEdge() {
+    m_autoHidden = false;
+    m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_edgeGlowWin) static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->hideGlow();
+
+    QScreen* scr = QGuiApplication::primaryScreen();
+    QRect a = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+    int sz = m_settings.orbSize;
+    QRect dest = m_savedPosBeforeHide;
+    if (!dest.isValid() || dest.width() != sz) {
+        QSettings st;
+        int sx = st.value("StereoAgent/PosX", a.right() - sz - 14).toInt();
+        int sy = st.value("StereoAgent/PosY", a.center().y() - sz / 2).toInt();
+        sx = qBound(a.left() + 6, sx, a.right() - sz - 6);
+        sy = qBound(a.top() + 6, sy, a.bottom() - sz - 6);
+        dest = QRect(sx, sy, sz, sz);
+    }
+    bool fromRight = (dest.center().x() >= a.center().x());
+    int startX = fromRight ? (a.right() + 10) : (a.left() - sz - 10);
+    QRect startR(startX, dest.y(), sz, sz);
+
+    setGeometry(startR);
+    setWindowOpacity(0.0);
+    show();
+    raise();
+    enforceTop();
+    m_collapsedRect = dest;
+
+    m_geoAnim->stop();
+    m_geoAnim->setDuration(420);
+    m_geoAnim->setStartValue(startR);
+    m_geoAnim->setEndValue(dest);
+    m_geoAnim->setEasingCurve(QEasingCurve::OutBack);
+    m_geoAnim->start();
+
+    auto* f = new QPropertyAnimation(this, "windowOpacity", this);
+    f->setDuration(300);
+    f->setStartValue(0.0);
+    f->setEndValue(1.0);
+    f->setEasingCurve(QEasingCurve::OutCubic);
+    f->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void StereoAiWidget::addTimer(int seconds, const QString& title) {
@@ -1245,28 +1418,137 @@ void StereoAiWidget::openRemindersDialog() {
     customRow->addWidget(addTBtn);
     vl->addLayout(customRow);
 
-    auto* remLbl = new QLabel("🔔 Напоминание на точное время:", &dlg);
-    remLbl->setStyleSheet("color:#24D37F;font-weight:700;font-size:12.5px;");
+    auto* remLbl = new QLabel("📅 Календарь, напоминания и Google Календарь:", &dlg);
+    remLbl->setStyleSheet("color:#60CDFF;font-weight:700;font-size:12.5px;");
     vl->addWidget(remLbl);
 
+    auto* calSplit = new QHBoxLayout();
+    auto* calWidget = new QCalendarWidget(&dlg);
+    calWidget->setMaximumHeight(185);
+    calWidget->setGridVisible(false);
+    calWidget->setStyleSheet(
+        "QCalendarWidget QWidget { background-color: #202020; color: #F3F3F3; }"
+        "QCalendarWidget QAbstractItemView:enabled { background-color: #1B1B1B; color: #F3F3F3; selection-background-color: #60CDFF; selection-color: #000000; }"
+        "QCalendarWidget QToolButton { color: #FFFFFF; background: rgba(255,255,255,0.06); border-radius: 5px; padding: 3px 6px; }");
+    calSplit->addWidget(calWidget, 1);
+
+    auto* remRightCol = new QVBoxLayout();
     auto* remRow = new QHBoxLayout();
     auto* timeEdit = new QTimeEdit(QTime::currentTime().addSecs(1800), &dlg);
     timeEdit->setDisplayFormat("HH:mm");
     auto* remTitleEdit = new QLineEdit(&dlg);
-    remTitleEdit->setPlaceholderText("Текст напоминания…");
-    auto* addRBtn = new QPushButton("+ Добавить", &dlg);
-    addRBtn->setStyleSheet("QPushButton{background:rgba(36,211,127,0.22);color:#7CE070;border:1px solid rgba(36,211,127,0.5);border-radius:7px;padding:6px 12px;font-weight:700;}");
-    connect(addRBtn, &QPushButton::clicked, &dlg, [this, timeEdit, remTitleEdit, reloadList]() {
-        QDateTime dt(QDate::currentDate(), timeEdit->time());
-        if (dt <= QDateTime::currentDateTime()) dt = dt.addDays(1);
+    remTitleEdit->setPlaceholderText("Событие / напоминание…");
+    remRow->addWidget(timeEdit);
+    remRow->addWidget(remTitleEdit, 1);
+    remRightCol->addLayout(remRow);
+
+    auto* remBtns = new QHBoxLayout();
+    auto* addRBtn = new QPushButton("+ Напоминание", &dlg);
+    addRBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:6px;padding:6px 12px;font-weight:600;}QPushButton:hover{background:#7CD6FF;}");
+    auto* addGcalBtn = new QPushButton("📅 В Google Календарь ↗", &dlg);
+    addGcalBtn->setStyleSheet("QPushButton{background:rgba(66,133,244,0.22);color:#93C5FD;border:1px solid rgba(66,133,244,0.55);border-radius:6px;padding:6px 10px;font-weight:600;}QPushButton:hover{background:rgba(66,133,244,0.38);color:#fff;}");
+    auto* openGcalBtn = new QPushButton("Открыть Google Календарь", &dlg);
+    remBtns->addWidget(addRBtn);
+    remBtns->addWidget(addGcalBtn);
+    remBtns->addWidget(openGcalBtn);
+    remRightCol->addLayout(remBtns);
+
+    auto* gcalRow = new QHBoxLayout();
+    QSettings gSt("StereoTipLab", "StereoTweaker");
+    auto* icsEdit = new QLineEdit(gSt.value("StereoAgent/GoogleCalIcsUrl").toString(), &dlg);
+    icsEdit->setPlaceholderText("Ссылка iCal (.ics) из настроек Google Календаря (для синхронизации)…");
+    auto* syncGcalBtn = new QPushButton("🔄 Синхронизировать", &dlg);
+    gcalRow->addWidget(icsEdit, 1);
+    gcalRow->addWidget(syncGcalBtn);
+    remRightCol->addLayout(gcalRow);
+
+    auto* gcalStatusLbl = new QLabel("", &dlg);
+    gcalStatusLbl->setStyleSheet("color:rgba(255,255,255,0.68);font-size:11px;");
+    remRightCol->addWidget(gcalStatusLbl);
+    remRightCol->addStretch();
+    calSplit->addLayout(remRightCol, 1);
+    vl->addLayout(calSplit);
+
+    connect(addRBtn, &QPushButton::clicked, &dlg, [this, calWidget, timeEdit, remTitleEdit, reloadList]() {
+        QDateTime dt(calWidget->selectedDate(), timeEdit->time());
+        if (dt <= QDateTime::currentDateTime()) dt = QDateTime::currentDateTime().addSecs(60);
         addReminder(dt.toMSecsSinceEpoch(), remTitleEdit->text());
         remTitleEdit->clear();
         reloadList();
     });
-    remRow->addWidget(timeEdit);
-    remRow->addWidget(remTitleEdit, 1);
-    remRow->addWidget(addRBtn);
-    vl->addLayout(remRow);
+    connect(addGcalBtn, &QPushButton::clicked, &dlg, [calWidget, timeEdit, remTitleEdit]() {
+        QDateTime startDt(calWidget->selectedDate(), timeEdit->time());
+        QDateTime endDt = startDt.addSecs(3600);
+        QString sUtc = startDt.toUTC().toString("yyyyMMdd'T'HHmmss'Z'");
+        QString eUtc = endDt.toUTC().toString("yyyyMMdd'T'HHmmss'Z'");
+        QString txt = remTitleEdit->text().trimmed().isEmpty() ? QString("Напоминание Stereo Agent") : remTitleEdit->text().trimmed();
+        QUrl u("https://calendar.google.com/calendar/render");
+        u.setQuery(QString("action=TEMPLATE&text=%1&dates=%2/%3&details=StereoTweaker+Win11")
+            .arg(QString::fromLatin1(QUrl::toPercentEncoding(txt)), sUtc, eUtc));
+        QDesktopServices::openUrl(u);
+    });
+    connect(openGcalBtn, &QPushButton::clicked, &dlg, []() {
+        QDesktopServices::openUrl(QUrl("https://calendar.google.com"));
+    });
+    connect(syncGcalBtn, &QPushButton::clicked, &dlg, [this, icsEdit, gcalStatusLbl, reloadList]() {
+        QString urlStr = icsEdit->text().trimmed();
+        QSettings st("StereoTipLab", "StereoTweaker");
+        st.setValue("StereoAgent/GoogleCalIcsUrl", urlStr);
+        if (urlStr.isEmpty()) { gcalStatusLbl->setText("Укажите ссылку формата https://calendar.google.com/calendar/ical/.../basic.ics"); return; }
+        gcalStatusLbl->setText("⏳ Загрузка событий из Google Календаря…");
+        QUrl u(urlStr);
+        QByteArray raw;
+        if (u.isValid() && !u.host().isEmpty()) {
+            HINTERNET hSess = WinHttpOpen(L"StereoAgent/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+            if (hSess) {
+                WinHttpSetTimeouts(hSess, 5000, 5000, 12000, 12000);
+                HINTERNET hConn = WinHttpConnect(hSess, u.host().toStdWString().c_str(), static_cast<INTERNET_PORT>(u.port(443)), 0);
+                if (hConn) {
+                    QString path = u.path() + (u.hasQuery() ? ("?" + u.query()) : QString());
+                    HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", path.toStdWString().c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, u.scheme() == "https" ? WINHTTP_FLAG_SECURE : 0);
+                    if (hReq) {
+                        if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(hReq, nullptr)) {
+                            DWORD avail = 0;
+                            while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                                QByteArray ch(int(avail), 0); DWORD rd = 0;
+                                if (WinHttpReadData(hReq, ch.data(), avail, &rd) && rd > 0) raw.append(ch.constData(), int(rd));
+                            }
+                        }
+                        WinHttpCloseHandle(hReq);
+                    }
+                    WinHttpCloseHandle(hConn);
+                }
+                WinHttpCloseHandle(hSess);
+            }
+        }
+        int imported = 0;
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        const QStringList lines = QString::fromUtf8(raw).replace("\r\n", "\n").split('\n');
+        bool inEv = false; QString evSum; QDateTime evDt;
+        for (const QString& ln : lines) {
+            if (ln.startsWith("BEGIN:VEVENT")) { inEv = true; evSum.clear(); evDt = QDateTime(); }
+            else if (inEv && ln.startsWith("SUMMARY:")) evSum = ln.mid(8).trimmed();
+            else if (inEv && ln.startsWith("DTSTART")) {
+                QString val = ln.section(':', 1).trimmed();
+                if (val.endsWith('Z')) {
+                    evDt = QDateTime::fromString(val, "yyyyMMdd'T'HHmmss'Z'");
+                    evDt.setTimeZone(QTimeZone::utc());
+                    evDt = evDt.toLocalTime();
+                } else if (val.size() >= 15) {
+                    evDt = QDateTime::fromString(val.left(15), "yyyyMMdd'T'HHmmss");
+                }
+            } else if (ln.startsWith("END:VEVENT") && inEv) {
+                inEv = false;
+                if (evDt.isValid() && evDt.toMSecsSinceEpoch() > nowMs && evDt.toMSecsSinceEpoch() < nowMs + 7LL * 86400 * 1000 && !evSum.isEmpty()) {
+                    bool exists = false;
+                    for (const auto& r : m_reminders) if (r.title == "[GCal] " + evSum && qAbs(r.targetEpochMs - evDt.toMSecsSinceEpoch()) < 60000) exists = true;
+                    if (!exists) { addReminder(evDt.toMSecsSinceEpoch(), "[GCal] " + evSum); ++imported; }
+                }
+            }
+        }
+        reloadList();
+        gcalStatusLbl->setText(raw.isEmpty() ? "⚠ Не удалось загрузить .ics (проверьте ссылку и интернет)." : QString("✓ Синхронизировано событий на ближайшие 7 дней: %1").arg(imported));
+    });
 
     vl->addWidget(new QLabel("Активные:", &dlg));
     vl->addWidget(listW, 1);
@@ -1353,15 +1635,7 @@ void StereoAiWidget::pollAutoHideAndCorner() {
         if (!m_cornerLatched && (nowMs - m_cornerEnterMs) >= reqHoldMs) {
             m_cornerLatched = true;
             if (!isVisible() || m_autoHidden || windowOpacity() < 0.5) {
-                m_autoHidden = false;
-                m_lastInteractMs = nowMs;
-                showWidget();
-                auto* f = new QPropertyAnimation(this, "windowOpacity", this);
-                f->setDuration(320);
-                f->setStartValue(windowOpacity());
-                f->setEndValue(1.0);
-                f->setEasingCurve(QEasingCurve::OutCubic);
-                f->start(QAbstractAnimation::DeleteWhenStopped);
+                flyOutFromEdge();
             }
         }
     } else if (!nearCorner) {
@@ -1376,19 +1650,7 @@ void StereoAiWidget::pollAutoHideAndCorner() {
     }
     const qint64 idleMs = QDateTime::currentMSecsSinceEpoch() - m_lastInteractMs;
     if (idleMs >= qint64(qBound(5, m_settings.autoHideSeconds, 300)) * 1000LL) {
-        m_autoHidden = true;
-        auto* f = new QPropertyAnimation(this, "windowOpacity", this);
-        f->setDuration(480);
-        f->setStartValue(windowOpacity());
-        f->setEndValue(0.0);
-        f->setEasingCurve(QEasingCurve::InCubic);
-        connect(f, &QPropertyAnimation::finished, this, [this]{
-            if (m_autoHidden) {
-                hide();
-                if (m_mediaBtnWin) m_mediaBtnWin->hide();
-            }
-        });
-        f->start(QAbstractAnimation::DeleteWhenStopped);
+        hideToNearestEdge();
     }
 }
 
@@ -1649,21 +1911,11 @@ void StereoAiWidget::showWidget() {
     m_autoHidden = false;
     m_lastInteractMs = QDateTime::currentMSecsSinceEpoch();
     if (!isVisible()) {
-        QRect a = QGuiApplication::primaryScreen()->availableGeometry();
-        int sz = m_settings.orbSize;
-        resize(sz, sz);
-        move(a.right() - sz - 12, a.center().y() - sz / 2);
-        m_collapsedRect = geometry();
-        setWindowOpacity(0);
-        show();
+        flyOutFromEdge();
         playCue(true);
-        auto* f = new QPropertyAnimation(this, "windowOpacity", this);
-        f->setDuration(550);
-        f->setStartValue(0.0);
-        f->setEndValue(1.0);
-        f->setEasingCurve(QEasingCurve::InOutCubic);
-        f->start(QAbstractAnimation::DeleteWhenStopped);
         AppLogger::log("Stereo Agent: виджет показан");
+    } else {
+        if (m_edgeGlowWin) static_cast<EdgeGlowStripWidget*>(m_edgeGlowWin)->hideGlow();
     }
     enforceTop();
 }
@@ -1672,8 +1924,7 @@ void StereoAiWidget::toggleWidget() {
     if (isVisible()) {
         playEventSound(AgentSoundEvent::Disable);
         hideCapsuleMenu();
-        hide();
-        if (m_mediaBtnWin) m_mediaBtnWin->hide();
+        hideToNearestEdge();
     } else {
         showWidget();
     }
@@ -1875,40 +2126,38 @@ void StereoAiWidget::showCapsuleMenu() {
         }
     }});
 
-    auto* pop = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
-    pop->setAttribute(Qt::WA_TranslucentBackground);
-    m_capsulePopup = pop;
+    // Контекстное меню в стиле Windows 11 Fluent 2 (Acrylic Dark) + кнопка открытия StereoTweaker Win11
+    QMenu win11Menu(this);
+    win11Menu.setWindowFlags(win11Menu.windowFlags() | Qt::WindowStaysOnTopHint);
+    win11Menu.setStyleSheet(
+        "QMenu { background-color: #2C2C2C; color: #F3F3F3; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 5px; font-family: 'Segoe UI Variable','Segoe UI',sans-serif; font-size: 12.5px; }"
+        "QMenu::item { padding: 7px 22px 7px 14px; border-radius: 5px; margin: 1px 2px; }"
+        "QMenu::item:selected { background-color: rgba(96,205,255,0.20); color: #FFFFFF; }"
+        "QMenu::separator { height: 1px; background: rgba(255,255,255,0.09); margin: 4px 10px; }"
+    );
 
-    const int capW = 196;
-    const int capH = 38;
-    const int gap = 8;
-    const int totalH = items.size() * (capH + gap) + gap;
-    int px = qBound(a.left() + 8, geometry().center().x() - capW / 2, a.right() - capW - 8);
-    int py = openUp ? (geometry().top() - totalH - 6) : (geometry().bottom() + 6);
-    py = qBound(a.top() + 8, py, a.bottom() - totalH - 8);
-    pop->setGeometry(px, py, capW, totalH);
+    QAction* openAppAct = win11Menu.addAction("🪟  Открыть StereoTweaker Win11");
+    connect(openAppAct, &QAction::triggered, this, [this]() {
+        playEventSound(AgentSoundEvent::Select);
+        emit openMainAppRequested();
+    });
+    win11Menu.addSeparator();
 
     for (int i = 0; i < items.size(); ++i) {
-        auto* btn = new QPushButton(items[i].first, pop);
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setStyleSheet(
-            "QPushButton{background:rgba(20,34,62,0.88);color:#EAF6FF;border:1px solid rgba(96,205,255,0.52);"
-            "border-radius:18px;padding:6px 14px;font-size:12.5px;font-weight:600;text-align:left;}"
-            "QPushButton:hover{background:rgba(96,205,255,0.38);color:#FFFFFF;border-color:#FFFFFF;}");
-        int endY = openUp ? (totalH - (i + 1) * (capH + gap)) : (gap + i * (capH + gap));
-        int startY = openUp ? (totalH - capH) : 0;
-        btn->setGeometry(0, startY, capW, capH);
+        if (i == 1) win11Menu.addSeparator();
         auto fn = items[i].second;
-        connect(btn, &QPushButton::clicked, this, [this, fn]{ playEventSound(AgentSoundEvent::Select); hideCapsuleMenu(); fn(); });
-        auto* anim = new QPropertyAnimation(btn, "geometry", pop);
-        anim->setDuration(300 + i * 45);
-        anim->setStartValue(QRect(14, startY, capW - 28, capH));
-        anim->setEndValue(QRect(0, endY, capW, capH));
-        anim->setEasingCurve(QEasingCurve::OutBack);
-        anim->start(QAbstractAnimation::DeleteWhenStopped);
+        QAction* act = win11Menu.addAction(items[i].first);
+        connect(act, &QAction::triggered, this, [this, fn]() {
+            playEventSound(AgentSoundEvent::Select);
+            fn();
+        });
     }
-    pop->show();
+    win11Menu.addSeparator();
+    QAction* hideEdgeAct = win11Menu.addAction("➡  Скрыть к ближайшему краю");
+    connect(hideEdgeAct, &QAction::triggered, this, [this]() { hideToNearestEdge(); });
+
     playCue(true);
+    win11Menu.exec(QCursor::pos());
 }
 
 void StereoAiWidget::captureUnder() {
@@ -2085,39 +2334,53 @@ void StereoAiWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::TextAntialiasing);
-    const bool isExpanding = m_expanded || width() > m_settings.orbSize + 24;
-    if (isExpanding) {
-        p.setBrush(QColor(32, 32, 32, 244));
-        p.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
-        p.drawRoundedRect(rect().adjusted(4, 4, -4, -4), 12, 12);
-        // 4 3D-квадратика Windows 11 раздвигаются по 4 углам окна!
-        StereoAiOrb::drawSplitCornerTiles(p, QRectF(rect()).adjusted(4, 4, -4, -4), m_phase, 15.0);
+
+    // Непрерывный коэффициент раскрытия 0.0 -> 1.0 (0 прыжков при сборке и разборке 4 квадратиков!)
+    const qreal splitT = qBound(0.0, qreal(width() - m_settings.orbSize) / qMax<qreal>(1.0, kChat.width() - m_settings.orbSize), 1.0);
+    if (splitT > 0.015) {
+        const QRectF cardR = QRectF(rect()).adjusted(6, 6, -6, -6);
+        p.setBrush(QColor(32, 32, 32, int(244 * splitT)));
+        p.setPen(QPen(QColor(255, 255, 255, int(30 * splitT)), 1.0));
+        p.drawRoundedRect(cardR, 12, 12);
+        StereoAiOrb::drawAnimatedTiles(p, cardR, m_phase, splitT, 0.0);
         return;
     }
+
     QRectF orb = QRectF(rect()).adjusted(2, 2, -2, -2);
 
-    // 3D-орбита в стиле Universal Pictures (часть букв за сферой -> сфера -> часть букв спереди поверх сферы)
+    // 3D-орбита времени/таймера: быстрый вылет (0..0.18) -> пауза в центре (~3.5с, 0.18..0.82) -> быстрое исчезновение (0.82..1.0)
     auto drawUniversalOrbitPass = [&](bool frontPass) {
         if (!m_orbitBannerActive || m_expanded || m_orbitBannerText.isEmpty()) return;
         const QPointF c = orb.center();
-        const qreal rx = orb.width() * 0.46;
-        const qreal ry = orb.height() * 0.24;
-        const qreal tiltRad = -0.22; // лёгкий кинематографический наклон орбиты
+        const qreal rx = orb.width() * 0.39;
+        const qreal ry = orb.height() * 0.21;
+        const qreal tiltRad = -0.18;
         const QString txt = m_orbitBannerText;
         const int n = txt.size();
-        // Плавное появление в начале и исчезновение в конце
-        qreal env = 1.0;
-        if (m_orbitBannerProgress < 0.12) env = m_orbitBannerProgress / 0.12;
-        else if (m_orbitBannerProgress > 0.85) env = (1.0 - m_orbitBannerProgress) / 0.15;
-        env = qBound(0.0, env, 1.0);
 
-        // Полный облет: текст вылетает из-за левого края сферы, проходит спереди и уходит за правый край
-        const qreal baseAngle = -M_PI * 1.15 + m_orbitBannerProgress * (M_PI * 2.35);
-        const qreal charStep = 0.28;
+        const qreal t = qBound(0.0, m_orbitBannerProgress, 1.0);
+        qreal env = 1.0;
+        qreal baseAngle = M_PI * 0.5; // ровно спереди по центру!
+        if (t < 0.18) {
+            qreal u = t / 0.18;
+            qreal easeOut = 1.0 - qPow(1.0 - u, 3.0);
+            env = u;
+            baseAngle = -M_PI * 0.55 + easeOut * (M_PI * 1.05);
+        } else if (t > 0.82) {
+            qreal u = (t - 0.82) / 0.18;
+            qreal easeIn = u * u * u;
+            env = 1.0 - u;
+            baseAngle = M_PI * 0.5 + easeIn * (M_PI * 1.05);
+        } else {
+            // Остановка по центру на несколько секунд с мягким дыханием
+            qreal holdU = (t - 0.18) / 0.64;
+            baseAngle = M_PI * 0.5 + 0.06 * qSin(holdU * M_PI * 2.0);
+        }
+        const qreal charStep = 0.23;
 
         for (int i = 0; i < n; ++i) {
             const qreal a = baseAngle - (i - (n - 1) * 0.5) * charStep;
-            const qreal z = qSin(a); // <0 = за сферой, >=0 = спереди поверх сферы
+            const qreal z = qSin(a);
             if ((z >= 0.0) != frontPass) continue;
 
             const qreal x0 = rx * qCos(a);
@@ -2125,38 +2388,46 @@ void StereoAiWidget::paintEvent(QPaintEvent*) {
             const qreal x = c.x() + x0 * qCos(tiltRad) - y0 * qSin(tiltRad);
             const qreal y = c.y() + x0 * qSin(tiltRad) + y0 * qCos(tiltRad);
 
-            const qreal depthScale = 0.62 + 0.56 * ((z + 1.0) * 0.5);
-            const qreal alpha = env * (frontPass ? (0.72 + 0.28 * z) : (0.18 + 0.32 * (z + 1.0)));
+            const qreal depthScale = 0.68 + 0.44 * ((z + 1.0) * 0.5);
+            const qreal alpha = env * (frontPass ? (0.80 + 0.20 * z) : (0.18 + 0.30 * (z + 1.0)));
 
             p.save();
             p.translate(x, y);
-            p.rotate(qRadiansToDegrees(tiltRad) * 0.65 - qCos(a) * 10.0);
+            p.rotate(qRadiansToDegrees(tiltRad) * 0.45 - qCos(a) * 6.0);
             p.scale(depthScale, depthScale);
             p.setOpacity(qBound(0.0, alpha, 1.0));
 
-            QFont f("Segoe UI", 14, QFont::Black);
-            f.setPixelSize(qBound(13, int(orb.height() * 0.19), 24));
+            QFont f("Segoe UI Variable", 13, QFont::Black);
+            f.setPixelSize(qBound(12, int(orb.height() * 0.17), 20));
             p.setFont(f);
 
             const QString chStr = txt.mid(i, 1);
             if (frontPass) {
-                // Кинематографическое свечение + объёмная тень
-                p.setPen(QColor(0, 12, 32, 210));
-                p.drawText(QRectF(-16, -15, 34, 34), Qt::AlignCenter, chStr);
-                p.setPen(QColor(255, 224, 120, 220));
-                p.drawText(QRectF(-17, -16, 34, 34), Qt::AlignCenter, chStr);
+                p.setPen(QColor(0, 12, 32, 220));
+                p.drawText(QRectF(-15, -14, 32, 32), Qt::AlignCenter, chStr);
+                p.setPen(QColor(96, 205, 255, 220));
+                p.drawText(QRectF(-16, -15, 32, 32), Qt::AlignCenter, chStr);
                 p.setPen(QColor(255, 255, 255, 255));
-                p.drawText(QRectF(-17, -17, 34, 34), Qt::AlignCenter, chStr);
+                p.drawText(QRectF(-16, -16, 32, 32), Qt::AlignCenter, chStr);
             } else {
-                p.setPen(QColor(150, 215, 255, 190));
-                p.drawText(QRectF(-17, -17, 34, 34), Qt::AlignCenter, chStr);
+                p.setPen(QColor(150, 215, 255, 180));
+                p.drawText(QRectF(-16, -16, 32, 32), Qt::AlignCenter, chStr);
             }
             p.restore();
         }
     };
 
+    // Плавный профиль 3D-колокольчика (вылет -> звон в центре -> уход)
+    qreal bellT = 0.0;
+    if (m_bellAlertActive) {
+        const qreal bt = qBound(0.0, m_bellAlertProgress, 1.0);
+        if (bt < 0.14) bellT = bt / 0.14;
+        else if (bt > 0.86) bellT = (1.0 - bt) / 0.14;
+        else bellT = 1.0;
+    }
+
     drawUniversalOrbitPass(false);
-    StereoAiOrb::drawOrb(p, orb, m_phase);
+    StereoAiOrb::drawAnimatedTiles(p, orb, m_phase, 0.0, bellT);
     drawUniversalOrbitPass(true);
 
     // Если активен Помодоро или ближайший таймер — рисуем компактную неоновую плашку обратного отсчёта на бейдже
@@ -2245,60 +2516,115 @@ static void resolveWin11OrbPalette(QColor& cHalo, QColor& cTop, QColor& cMid, QC
     }
 }
 
+static void drawWin11Bell3D(QPainter& p, const QPointF& center, qreal size, qreal phase, qreal alpha) {
+    if (alpha <= 0.02) return;
+    p.save();
+    p.translate(center);
+    p.setOpacity(qBound(0.0, alpha, 1.0));
+    const qreal swingDeg = 18.0 * qSin(phase * 9.0);
+    p.rotate(swingDeg);
+    p.scale(0.65 + 0.35 * alpha, 0.65 + 0.35 * alpha);
+
+    // Свечение колокольчика
+    QRadialGradient gl(QPointF(0, 0), size * 0.85);
+    gl.setColorAt(0.0, QColor(255, 215, 90, 140));
+    gl.setColorAt(1.0, QColor(96, 205, 255, 0));
+    p.setPen(Qt::NoPen);
+    p.setBrush(gl);
+    p.drawEllipse(QPointF(0, 0), size * 0.85, size * 0.85);
+
+    // 3D корпус колокольчика (в том же стеклянном 3D-стиле Windows 11)
+    QPainterPath bell;
+    const qreal r = size * 0.44;
+    bell.moveTo(0, -r * 1.15);
+    bell.cubicTo(r * 0.82, -r * 1.05, r * 0.88, r * 0.25, r * 1.12, r * 0.68);
+    bell.lineTo(-r * 1.12, r * 0.68);
+    bell.cubicTo(-r * 0.88, r * 0.25, -r * 0.82, -r * 1.05, 0, -r * 1.15);
+    QLinearGradient bg(QPointF(-r, -r), QPointF(r, r));
+    bg.setColorAt(0.0, QColor(255, 245, 190));
+    bg.setColorAt(0.45, QColor(250, 195, 65));
+    bg.setColorAt(1.0, QColor(185, 110, 15));
+    p.setBrush(bg);
+    p.setPen(QPen(QColor(255, 255, 255, 175), 1.1));
+    p.drawPath(bell);
+
+    // Язычок колокольчика
+    p.setBrush(QColor(255, 236, 155));
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(QPointF(r * 0.16 * qSin(phase * 9.0), r * 0.84), r * 0.26, r * 0.24);
+    p.restore();
+}
+
 void StereoAiOrb::drawSplitCornerTiles(QPainter& p, QRectF windowRect, qreal phase, qreal tileSize) {
+    Q_UNUSED(tileSize);
+    drawAnimatedTiles(p, windowRect, phase, 1.0, 0.0);
+}
+
+void StereoAiOrb::drawAnimatedTiles(QPainter& p, QRectF windowRect, qreal phase, qreal splitT, qreal bellT) {
+    splitT = qBound(0.0, splitT, 1.0);
+    bellT  = qBound(0.0, bellT, 1.0);
+    const qreal easeSplit = splitT * splitT * (3.0 - 2.0 * splitT); // smoothstep
+
     QColor cHalo, cTop, cMid, cBot;
     resolveWin11OrbPalette(cHalo, cTop, cMid, cBot);
-    const qreal pulse = 0.5 + 0.5 * qSin(phase * 1.4);
-    const qreal s = tileSize;
-    const qreal off = 3.0;
-    const QRectF corners[4] = {
-        QRectF(windowRect.left() - off,  windowRect.top() - off,     s, s), // TL
-        QRectF(windowRect.right() - s + off, windowRect.top() - off, s, s), // TR
-        QRectF(windowRect.left() - off,  windowRect.bottom() - s + off, s, s), // BL
-        QRectF(windowRect.right() - s + off, windowRect.bottom() - s + off, s, s) // BR
+    const qreal breath = 0.5 + 0.5 * qSin(phase * 1.25);
+
+    const qreal minDim = qMin(windowRect.width(), windowRect.height());
+    // Безопасный размер и свечение — ГАРАНТИРОВАННО не обрезается по краям даже при разлёте под колокольчик!
+    const qreal side = minDim * (0.45 + 0.025 * breath);
+    const qreal gap  = side * (0.10 + 0.42 * bellT);
+    const qreal baseTile = (side - side * 0.10) * 0.5;
+    const qreal cornerTile = 15.0;
+    const qreal tileW = baseTile * (1.0 - easeSplit) + cornerTile * easeSplit;
+
+    const qreal swayX = (1.0 - easeSplit) * minDim * 0.015 * qSin(phase * 0.7);
+    const qreal swayY = (1.0 - easeSplit) * minDim * 0.015 * qCos(phase * 0.9);
+    const QPointF c = windowRect.center() + QPointF(swayX, swayY);
+
+    // Круглое свечение (радиус строго <= 0.46 * minDim — никогда не обрезается!)
+    if (easeSplit < 0.85) {
+        const qreal haloR = minDim * 0.46;
+        p.setPen(Qt::NoPen);
+        QRadialGradient halo(c, haloR);
+        halo.setColorAt(0.0, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), int((72 + 48 * breath) * (1.0 - easeSplit))));
+        halo.setColorAt(0.55, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), int(32 * (1.0 - easeSplit))));
+        halo.setColorAt(1.0, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), 0));
+        p.setBrush(halo);
+        p.drawEllipse(c, haloR, haloR);
+    }
+
+    const qreal halfSpan = baseTile + gap * 0.5;
+    const QPointF closedPos[4] = {
+        QPointF(c.x() - halfSpan, c.y() - halfSpan),
+        QPointF(c.x() + gap * 0.5, c.y() - halfSpan),
+        QPointF(c.x() - halfSpan, c.y() + gap * 0.5),
+        QPointF(c.x() + gap * 0.5, c.y() + gap * 0.5)
     };
+    const qreal cornerOff = 2.0;
+    const QPointF openPos[4] = {
+        QPointF(windowRect.left() - cornerOff, windowRect.top() - cornerOff),
+        QPointF(windowRect.right() - cornerTile + cornerOff, windowRect.top() - cornerOff),
+        QPointF(windowRect.left() - cornerOff, windowRect.bottom() - cornerTile + cornerOff),
+        QPointF(windowRect.right() - cornerTile + cornerOff, windowRect.bottom() - cornerTile + cornerOff)
+    };
+
     for (int i = 0; i < 4; ++i) {
-        const qreal d = 1.2 * qSin(phase * 1.6 + i * 1.3);
-        QRectF r = corners[i].translated((i % 2 == 0) ? -d * 0.5 : d * 0.5, (i < 2) ? -d * 0.5 : d * 0.5);
-        drawSingleWin11Tile3D(p, r, cTop, cMid, cBot, 55 + 45 * pulse);
+        const qreal px = closedPos[i].x() * (1.0 - easeSplit) + openPos[i].x() * easeSplit;
+        const qreal py = closedPos[i].y() * (1.0 - easeSplit) + openPos[i].y() * easeSplit;
+        const qreal d  = 0.8 * qSin(phase * 1.5 + i * 1.1);
+        QRectF tr(px + ((i % 2 == 0) ? -d : d), py + ((i < 2) ? -d : d), tileW, tileW);
+        QColor tTop = cTop.lighter(100 + (3 - i) * 4);
+        QColor tMid = cMid.lighter(96 + (3 - i) * 4);
+        drawSingleWin11Tile3D(p, tr, tTop, tMid, cBot, 50 + 38 * breath);
+    }
+
+    if (bellT > 0.02 && easeSplit < 0.2) {
+        drawWin11Bell3D(p, c, minDim * 0.34, phase, bellT);
     }
 }
 
 void StereoAiOrb::drawOrb(QPainter& p, QRectF box, qreal phase) {
-    const qreal breath = 0.5 + 0.5 * qSin(phase * 1.25);
-    const qreal swayX = box.width() * 0.03 * qSin(phase * 0.7);
-    const qreal swayY = box.height() * 0.03 * qCos(phase * 0.9);
-    const QPointF c = box.center() + QPointF(swayX, swayY);
-    const qreal side = qMin(box.width(), box.height()) * (0.62 + 0.04 * breath);
-    const qreal gap = side * 0.095;
-    const qreal tile = (side - gap) * 0.5;
-
-    QColor cHalo, cTop, cMid, cBot;
-    resolveWin11OrbPalette(cHalo, cTop, cMid, cBot);
-
-    // Мягкое внешнее свечение Windows 11 Bloom
-    p.setPen(Qt::NoPen);
-    QRadialGradient halo(c, side * 0.92);
-    halo.setColorAt(0.25, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), int(55 + 55 * breath)));
-    halo.setColorAt(1.0, QColor(cHalo.red(), cHalo.green(), cHalo.blue(), 0));
-    p.setBrush(halo);
-    p.drawEllipse(c, side * 0.92, side * 0.92);
-
-    // 4 объёмных 3D-квадратика в форме логотипа Windows 11 с живой микродвижухой
-    const qreal leftX = c.x() - side * 0.5;
-    const qreal topY  = c.y() - side * 0.5;
-    for (int row = 0; row < 2; ++row) {
-        for (int col = 0; col < 2; ++col) {
-            const int idx = row * 2 + col;
-            const qreal dx = (col == 0 ? -1.0 : 1.0) * (0.8 + 0.8 * qSin(phase * 1.5 + idx * 0.9));
-            const qreal dy = (row == 0 ? -1.0 : 1.0) * (0.8 + 0.8 * qCos(phase * 1.5 + idx * 0.9));
-            QRectF tr(leftX + col * (tile + gap) + dx, topY + row * (tile + gap) + dy, tile, tile);
-            // Лёгкое отличие оттенков как на 3D-логотипе Win 11
-            QColor tTop = cTop.lighter(100 + (3 - idx) * 4);
-            QColor tMid = cMid.lighter(96 + (3 - idx) * 4);
-            drawSingleWin11Tile3D(p, tr, tTop, tMid, cBot, 60 + 40 * breath);
-        }
-    }
+    drawAnimatedTiles(p, box, phase, 0.0, 0.0);
 }
 
 StereoAiOrb::StereoAiOrb(QWidget* parent, int sizePx) : QWidget(parent) {
@@ -2343,8 +2669,12 @@ void StereoAiWidget::mouseReleaseEvent(QMouseEvent* e) {
     if (m_moved) {
         captureUnder();
         if (m_expanded) return;
-        // Чат открывается ТОЛЬКО по двойному клику — при перетаскивании просто прилипаем к краю
-        snapToEdge();
+        // Запоминаем новую позицию помощника после перетягивания (без принудительного возврата к краю!)
+        m_collapsedRect = geometry();
+        m_savedPosBeforeHide = geometry();
+        QSettings st;
+        st.setValue("StereoAgent/PosX", pos().x());
+        st.setValue("StereoAgent/PosY", pos().y());
     } else {
         // Одиночный клик НЕ открывает чат — только перетягивание или двойной клик
         playEventSound(AgentSoundEvent::Click);

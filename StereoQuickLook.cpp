@@ -746,15 +746,22 @@ void QuickLookBottomDock::clearButtons() {
     }
 }
 
-QPushButton* QuickLookBottomDock::addToolButton(const QString& text, const QString& tooltip, bool accent, bool checkable) {
-    auto* btn = new QPushButton(text, this);
+QPushButton* QuickLookBottomDock::addToolButton(const QString& glyph, const QString& tooltip, bool accent, bool checkable, bool isGlyph) {
+    auto* btn = new QPushButton(glyph, this);
     btn->setToolTip(tooltip);
     btn->setCheckable(checkable);
     btn->setCursor(Qt::PointingHandCursor);
     btn->setFocusPolicy(Qt::NoFocus);
-    btn->setStyleSheet(accent
-        ? "QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:14px;padding:5px 12px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:11.5px;font-weight:600;}QPushButton:hover{background:#7CD6FF;}"
-        : "QPushButton{background:rgba(255,255,255,0.08);color:#F3F3F3;border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:5px 10px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:11.5px;font-weight:500;}QPushButton:hover{background:rgba(96,205,255,0.22);border-color:#60CDFF;color:#FFFFFF;}QPushButton:checked{background:rgba(96,205,255,0.34);border-color:#60CDFF;color:#FFFFFF;}");
+    if (isGlyph) {
+        btn->setFixedSize(34, 34);
+        btn->setStyleSheet(accent
+            ? "QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:17px;font-family:'Segoe Fluent Icons','Segoe MDL2 Assets','Segoe UI Symbol',sans-serif;font-size:15px;}QPushButton:hover{background:#7CD6FF;}"
+            : "QPushButton{background:rgba(255,255,255,0.08);color:#F3F3F3;border:1px solid rgba(255,255,255,0.12);border-radius:17px;font-family:'Segoe Fluent Icons','Segoe MDL2 Assets','Segoe UI Symbol',sans-serif;font-size:15px;}QPushButton:hover{background:rgba(96,205,255,0.24);border-color:#60CDFF;color:#FFFFFF;}QPushButton:checked{background:rgba(96,205,255,0.38);border-color:#60CDFF;color:#FFFFFF;}");
+    } else {
+        btn->setStyleSheet(accent
+            ? "QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:14px;padding:5px 12px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:11.5px;font-weight:600;}QPushButton:hover{background:#7CD6FF;}"
+            : "QPushButton{background:rgba(255,255,255,0.08);color:#F3F3F3;border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:5px 10px;font-family:'Segoe UI Variable','Segoe UI',sans-serif;font-size:11.5px;font-weight:500;}QPushButton:hover{background:rgba(96,205,255,0.22);border-color:#60CDFF;color:#FFFFFF;}QPushButton:checked{background:rgba(96,205,255,0.34);border-color:#60CDFF;color:#FFFFFF;}");
+    }
     m_row->addWidget(btn);
     return btn;
 }
@@ -862,12 +869,13 @@ bool StereoQuickLookPopup::isPointInsidePopupOrDockPhysical(POINT pt) const {
 void StereoQuickLookPopup::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
+    const qreal splitT = qBound(0.0, qreal(width() - 56) / qMax<qreal>(1.0, m_targetPopupW - 56), 1.0);
     QRectF cardR = QRectF(rect()).adjusted(6, 6, -6, -6);
-    p.setBrush(QColor(32, 32, 32, 244));
-    p.setPen(QPen(QColor(255, 255, 255, 30), 1.0));
+    p.setBrush(QColor(32, 32, 32, int(244 * splitT)));
+    p.setPen(QPen(QColor(255, 255, 255, int(30 * splitT)), 1.0));
     p.drawRoundedRect(cardR, 12, 12);
-    // 4 объёмных 3D-квадратика Windows 11 по 4 углам раскрытого предпросмотра!
-    StereoAiOrb::drawSplitCornerTiles(p, cardR, m_cornerPhase, 15.0);
+    // Плавный морфинг 4 3D-квадратиков Windows 11 от центра к 4 углам окна без прыжков!
+    StereoAiOrb::drawAnimatedTiles(p, cardR, m_cornerPhase, splitT, 0.0);
 }
 
 void StereoQuickLookPopup::setupUi() {
@@ -1006,47 +1014,47 @@ void StereoQuickLookPopup::rebuildBottomDock() {
 
     int page = m_stack->currentIndex();
     if (page == 0) {
-        auto* prevB = m_dock->addToolButton("‹", "Предыдущее фото (←)");
-        auto* nextB = m_dock->addToolButton("›", "Следующее фото (→)");
+        auto* prevB = m_dock->addToolButton("\uE76B", "Предыдущее фото (←)");
+        auto* nextB = m_dock->addToolButton("\uE76C", "Следующее фото (→)");
         prevB->setEnabled(m_siblingImages.size() > 1);
         nextB->setEnabled(m_siblingImages.size() > 1);
         connect(prevB, &QPushButton::clicked, this, [this]() { stepSiblingImage(-1); });
         connect(nextB, &QPushButton::clicked, this, [this]() { stepSiblingImage(+1); });
 
-        auto* rotL = m_dock->addToolButton("↺", "Повернуть -90°");
-        auto* rotR = m_dock->addToolButton("↻", "Повернуть +90°");
+        auto* rotL = m_dock->addToolButton("\uE7A7", "Повернуть на -90°");
+        auto* rotR = m_dock->addToolButton("\uE7AD", "Повернуть на +90°");
         connect(rotL, &QPushButton::clicked, this, [this]() { m_imgCanvas->rotateBy(-90); });
         connect(rotR, &QPushButton::clicked, this, [this]() { m_imgCanvas->rotateBy(+90); });
 
-        m_loupeBtn = m_dock->addToolButton("🔍 Лупа", "Экранная лупа 2.8x", false, true);
+        m_loupeBtn = m_dock->addToolButton("\uE721", "Экранная лупа 2.8x", false, true);
         connect(m_loupeBtn, &QPushButton::clicked, this, [this](bool on) { m_imgCanvas->setLoupeEnabled(on); });
 
-        auto* copyB = m_dock->addToolButton("📋", "Копировать изображение");
+        auto* copyB = m_dock->addToolButton("\uE8C8", "Копировать изображение");
         connect(copyB, &QPushButton::clicked, this, [this]() {
             QImage im = m_imgCanvas->currentRenderedImage();
             if (!im.isNull()) { QApplication::clipboard()->setImage(im); m_statusLbl->setText("✓ Изображение скопировано."); }
         });
 
-        auto* editB = m_dock->addToolButton("✏ Фото", "Изменить в «Фотографии Windows 11»");
+        auto* editB = m_dock->addToolButton("\uE70F", "Изменить в «Фотографии Windows 11»");
         connect(editB, &QPushButton::clicked, this, &StereoQuickLookPopup::openInWin11PhotosEdit);
 
-        m_aiVisionBtn = m_dock->addToolButton("🤖 ИИ", "Распознать и описать фото через ИИ");
+        m_aiVisionBtn = m_dock->addToolButton("\uE99A", "Распознать и описать фото через ИИ");
         connect(m_aiVisionBtn, &QPushButton::clicked, this, &StereoQuickLookPopup::recognizeImageWithAi);
     } else if (page == 1) {
-        auto* b10 = m_dock->addToolButton("-10с", "Назад на 10 секунд");
-        auto* f10 = m_dock->addToolButton("+10с", "Вперёд на 10 секунд");
+        auto* b10 = m_dock->addToolButton("\uED3C", "Назад на 10 секунд");
+        auto* f10 = m_dock->addToolButton("\uED3D", "Вперёд на 10 секунд");
         connect(b10, &QPushButton::clicked, this, [this]() { seekMediaMs(qMax<qint64>(0, m_currentPosMs - 10000)); });
         connect(f10, &QPushButton::clicked, this, [this]() { seekMediaMs(qMin(m_mediaDurationMs > 0 ? m_mediaDurationMs : m_currentPosMs + 10000, m_currentPosMs + 10000)); });
         if (m_mediaIsVideo) {
-            auto* snapB = m_dock->addToolButton("📸 PNG", "Сохранить текущий кадр");
-            auto* mp3B  = m_dock->addToolButton("🎵 MP3", "Извлечь аудиодорожку в MP3");
-            auto* gifB  = m_dock->addToolButton("🎞 GIF", "Создать 5-сек GIF с текущей секунды");
+            auto* snapB = m_dock->addToolButton("\uE722", "Сохранить текущий кадр PNG");
+            auto* mp3B  = m_dock->addToolButton("\uE8D6", "Извлечь аудиодорожку в MP3");
+            auto* gifB  = m_dock->addToolButton("\uE714", "Создать 5-сек GIF с текущей секунды");
             connect(snapB, &QPushButton::clicked, this, &StereoQuickLookPopup::saveCurrentVideoFrame);
             connect(mp3B,  &QPushButton::clicked, this, [this]() { quickConvertMedia("mp3"); });
             connect(gifB,  &QPushButton::clicked, this, [this]() { quickConvertMedia("gif"); });
         }
         if (!StereoQuickLookEngine::findFfplayPath().isEmpty()) {
-            auto* ffB = m_dock->addToolButton("▶ FFplay", "Открыть в полном плеере FFplay");
+            auto* ffB = m_dock->addToolButton("\uE768", "Открыть в полном плеере FFplay");
             connect(ffB, &QPushButton::clicked, this, [this]() {
                 QString fp = StereoQuickLookEngine::findFfplayPath();
                 if (!fp.isEmpty() && !m_filePath.isEmpty()) {
@@ -1056,14 +1064,14 @@ void StereoQuickLookPopup::rebuildBottomDock() {
             });
         }
     } else if (page == 2) {
-        auto* cpT = m_dock->addToolButton("📋 Копировать текст", "Скопировать содержимое");
-        auto* cpP = m_dock->addToolButton("🔗 Путь", "Скопировать путь к файлу");
+        auto* cpT = m_dock->addToolButton("\uE8C8", "Скопировать текст");
+        auto* cpP = m_dock->addToolButton("\uE71B", "Скопировать путь к файлу");
         connect(cpT, &QPushButton::clicked, this, [this]() { QApplication::clipboard()->setText(m_textEdit->toPlainText()); m_statusLbl->setText("✓ Текст скопирован."); });
         connect(cpP, &QPushButton::clicked, this, [this]() { QApplication::clipboard()->setText(m_filePath); m_statusLbl->setText("✓ Путь скопирован."); });
     }
 
-    auto* openB = m_dock->addToolButton("▶ Открыть", "Открыть файл стандартным приложением", true);
-    auto* dirB  = m_dock->addToolButton("📂 Папка", "Показать в Проводнике");
+    auto* openB = m_dock->addToolButton("\uE8A7", "Открыть файл стандартным приложением", true);
+    auto* dirB  = m_dock->addToolButton("\uE8B7", "Показать в Проводнике");
     connect(openB, &QPushButton::clicked, this, [this]() {
         if (!m_filePath.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_filePath));
     });
@@ -1098,6 +1106,7 @@ void StereoQuickLookPopup::adaptWindowRectForContent(const QSize& contentSz, con
     int tx = qBound(avail.left() + 14, anchorPos.x() + 16, avail.right() - targetSz.width() - 14);
     int ty = qBound(avail.top() + 14, anchorPos.y() - targetSz.height() / 2, avail.bottom() - targetSz.height() - 62);
     QRect endRect(tx, ty, targetSz.width(), targetSz.height());
+    m_targetPopupW = targetSz.width();
 
     if (animateOpen) {
         QRect startRect(anchorPos.x() - 28, anchorPos.y() - 28, 56, 56);

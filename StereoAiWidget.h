@@ -82,6 +82,7 @@ public:
     explicit StereoAiOrb(QWidget* parent = nullptr, int sizePx = 112);
     static void drawOrb(class QPainter& p, QRectF box, qreal phase);
     static void drawSplitCornerTiles(class QPainter& p, QRectF windowRect, qreal phase, qreal tileSize = 16.0);
+    static void drawAnimatedTiles(class QPainter& p, QRectF windowRect, qreal phase, qreal splitT, qreal bellT = 0.0);
 protected:
     void paintEvent(QPaintEvent*) override;
 private:
@@ -112,6 +113,9 @@ public:
                           const QString& buttonText = QString());
     void reloadPromoToastSettings();
     void triggerOrbitalBanner(const QString& text, int durationMs = 6200);
+    void triggerBellAlert(int durationMs = 6000);
+    void hideToNearestEdge();
+    void flyOutFromEdge();
     void openRemindersDialog();
     void addTimer(int seconds, const QString& title);
     void addReminder(qint64 targetEpochMs, const QString& title);
@@ -159,6 +163,7 @@ public:
 signals:
     void historyChanged();
     void voiceButtonClicked();
+    void openMainAppRequested();
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -209,6 +214,12 @@ private:
     qreal m_orbitBannerProgress = 0.0;
     int m_orbitBannerDurationMs = 6200;
     QString m_orbitBannerText;
+    bool m_bellAlertActive = false;
+    qreal m_bellAlertProgress = 0.0;
+    int m_bellAlertDurationMs = 6000;
+    QRect m_savedPosBeforeHide;
+    bool m_hiddenOnRightEdge = true;
+    QWidget* m_edgeGlowWin = nullptr;
     StereoPromoToastSettings m_promoSettings;
     qreal m_mediaDelaySec = 0.0;
     qreal m_mediaSlide = 0.0;

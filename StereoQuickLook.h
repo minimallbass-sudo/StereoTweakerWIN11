@@ -82,7 +82,7 @@ class QuickLookBottomDock : public QWidget {
 public:
     explicit QuickLookBottomDock(QWidget* parent = nullptr);
     void clearButtons();
-    QPushButton* addToolButton(const QString& text, const QString& tooltip, bool accent = false, bool checkable = false);
+    QPushButton* addToolButton(const QString& glyph, const QString& tooltip, bool accent = false, bool checkable = false, bool isGlyph = true);
     void flyOutUnder(const QRect& popupRect);
     void flyInAndHide(const QRect& popupRect);
 
@@ -138,6 +138,7 @@ private:
     int m_siblingIdx = -1;
     std::atomic<int> m_loadToken{0};
     qreal m_cornerPhase = 0.0;
+    int m_targetPopupW = 740;
     QTimer* m_cornerTimer = nullptr;
 
     QLabel* m_headerTitle = nullptr;
