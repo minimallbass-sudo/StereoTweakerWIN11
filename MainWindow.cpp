@@ -430,13 +430,14 @@ void MainWindow::setupUi() {
         "Stereo Mod",
         "Stereo Agent",
         "StereoTalk",
-        "Stereo Optimaizer"
+        "Stereo Optimaizer",
+        "Stereo Switcher"
     };
     const QStringList tabGlyphs = {
         "\uE713", "\uE8FD", "\uE71D", "\uE74D",
         "\uE7E8", "\uE9F9", "\uE74C", "\uE9D9",
         "\uE895", "\uE719", "\uE950", "\uE99A",
-        "\uE720", "\uEDA2"
+        "\uE720", "\uEDA2", "\uE765"
     };
 
     m_navButtons.resize(tabNames.size());
@@ -461,7 +462,7 @@ void MainWindow::setupUi() {
         {"Персонализация", "\uE790", "#60CDFF", {1, 10}},
         {"Система",        "\uE9D9", "#6CCB5F", {0, 4, 5, 6, 7, 8, 13}},
         {"Программы Win",  "\uE71D", "#B4A0FF", {2, 3, 9}},
-        {"ИИ и голос",     "\uE720", "#24D37F", {11, 12}}
+        {"Помощник",       "\uE99A", "#24D37F", {11, 12, 14}}
     };
 
     auto groupBtns = std::make_shared<QVector<QPushButton*>>();
@@ -623,7 +624,7 @@ void MainWindow::setupUi() {
         "QPushButton:hover { background-color: rgba(96, 205, 255, 0.26); color: #FFFFFF; }"
     );
     connect(appSettingsSideBtn, &QPushButton::clicked, this, [this, makeTabStyle, tabGlyphs]() {
-        switchTab(14);
+        switchTab(15);
         if (m_pageHeaderTitle) m_pageHeaderTitle->setText("Настройки программы");
         for (int k = 0; k < m_navButtons.size(); ++k) {
             m_navButtons[k]->setStyleSheet(makeTabStyle(false));
@@ -663,7 +664,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.19", m_sidebar);
+    auto* versionLbl = new QLabel("v1.2.20", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -834,6 +835,12 @@ void MainWindow::setupUi() {
             if (m_selTranslator) m_selTranslator->openSettingsDialog(this);
         });
 
+        QAction* traySwitcherOpenAct = trayMenu->addAction("⌨ Открыть Stereo Switcher…");
+        connect(traySwitcherOpenAct, &QAction::triggered, this, [this]() {
+            showNormal(); raise(); activateWindow();
+            if (m_navButtons.size() > 14) m_navButtons[14]->click();
+        });
+
         QMenu* procsSub = trayMenu->addMenu("📊 Процессы (Live)");
         procsSub->setStyleSheet(trayMenu->styleSheet());
         connect(procsSub, &QMenu::aboutToShow, this, [this, procsSub]() {
@@ -984,11 +991,16 @@ void MainWindow::setupUi() {
     }
 
     m_stereoTalkWidget = new StereoTalkWidget(m_stereoTalkEngine, this);
+    m_stereoSwitcherEngine = new StereoSwitcherEngine(this);
+    m_stereoSwitcherEngine->attachStereoTalk(m_stereoTalkEngine);
+    if (m_selTranslator) m_selTranslator->attachSwitcher(m_stereoSwitcherEngine);
+    m_stereoSwitcherWidget = new StereoSwitcherWidget(m_stereoSwitcherEngine, this);
 
     m_stack->addWidget(createModsTab());
     m_stack->addWidget(createAiTab());
     m_stack->addWidget(m_stereoTalkWidget);
     m_stack->addWidget(createStereoOptimaizerTab());
+    m_stack->addWidget(m_stereoSwitcherWidget);
     m_stack->addWidget(createAppSettingsTab());
     m_tabLoadingOverlay = new CircularLoadingOverlay(m_stack);
     m_stack->installEventFilter(m_tabLoadingOverlay);
@@ -1063,6 +1075,7 @@ void MainWindow::setupUi() {
                 else if (i == 10) reloadModsTable();
                 else if (i == 11) { refreshAiStatus(); StereoAiWidget::instance().showWidget(); }
                 else if (i == 12 && m_stereoTalkWidget) m_stereoTalkWidget->refreshAll();
+                else if (i == 14 && m_stereoSwitcherWidget) m_stereoSwitcherWidget->refreshFromEngine();
             });
         });
     }

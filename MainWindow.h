@@ -35,6 +35,8 @@
 #include "ResourceWaveGraphWidget.h"
 #include "AiAssistant.h"
 #include "SelectionTranslator.h"
+#include "StereoSwitcher.h"
+#include "StereoSwitcherWidget.h"
 #include "PillExpandButton.h"
 #include "StereoTalkEngine.h"
 #include "StereoTalkWidget.h"
@@ -171,6 +173,8 @@ private:
     bool m_skipRestorePromptThisSession = false;
     QCheckBox* m_compactViewCheck = nullptr;
     SelectionTranslator* m_selTranslator = nullptr;
+    StereoSwitcherEngine* m_stereoSwitcherEngine = nullptr;
+    StereoSwitcherWidget* m_stereoSwitcherWidget = nullptr;
     StereoTalkEngine* m_stereoTalkEngine = nullptr;
     StereoTalkWidget* m_stereoTalkWidget = nullptr;
     StereoTalkIndicatorWidget* m_stereoTalkIndicator = nullptr;

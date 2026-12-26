@@ -12,6 +12,8 @@
 #include <memory>
 #include <atomic>
 
+class StereoSwitcherEngine;
+
 struct TranslatorSettings {
     bool enabled = true;
     bool triggerOnSelect = true;
@@ -60,6 +62,7 @@ class TranslatorBadgeWidget : public QWidget {
     Q_PROPERTY(qreal visualOpacity READ visualOpacity WRITE setVisualOpacity)
 public:
     explicit TranslatorBadgeWidget(QWidget* parent = nullptr);
+    void setShowSwitcherActions(bool show);
     void showAtCursor(const QPoint& globalPos, bool oppositeToContextMenu = false);
     void fadeOutAndHide();
 
@@ -68,6 +71,8 @@ public:
 
 signals:
     void clicked();
+    void switchLayoutClicked();
+    void aiFixClicked();
     void disableRequested();
     void openSettingsRequested();
 
@@ -81,7 +86,8 @@ protected:
 private:
     bool m_hovered = false;
     bool m_thinking = false;
-    int m_hoverBtn = 0; // 0=translate, 1=copy, 2=cut
+    bool m_showSwitcherActions = true;
+    int m_hoverBtn = 0; // 0=translate, 1=copy, 2=cut, 3=layout, 4=ai
     qreal m_spinAngle = 0.0;
     qreal m_idlePhase = 0.0;
     qreal m_visualOpacity = 1.0;
@@ -125,6 +131,8 @@ private:
     QLabel* m_statusLbl = nullptr;
     LensScrollTextWidget* m_textCanvas = nullptr;
     QPushButton* m_origBtn = nullptr;
+    QPushButton* m_layoutBtn = nullptr;
+    QPushButton* m_aiFixBtn = nullptr;
     QPushButton* m_copyBtn = nullptr;
     QPushButton* m_pinBtn = nullptr;
     QPushButton* m_closeBtn = nullptr;
@@ -164,6 +172,8 @@ public:
     void translateTextNow(const QString& text, const QPoint& globalPos);
     void translateClipboardNow();
     void openSettingsDialog(QWidget* parentWindow = nullptr);
+    void attachSwitcher(StereoSwitcherEngine* switcher);
+    void setSwitcherBridgeEnabled(bool enabled);
 
 signals:
     void enabledChanged(bool enabled);
@@ -178,9 +188,15 @@ private:
     bool isPointInsideOwnUi(const QPoint& globalPos) const;
     bool isExcludedWindow(void* hwndVoid) const;
     bool isCursorIBeam() const;
+    bool isCursorOverTextTarget(const QPoint& globalPos) const;
     QString tryReadLocalQtSelection() const;
 
     TranslatorSettings m_settings;
+    QPointer<StereoSwitcherEngine> m_switcher;
+    bool m_switcherBridgeEnabled = true;
+    bool m_hasActiveSelection = false;
+    QPoint m_selectionAnchorPos;
+    void* m_selectionHwnd = nullptr;
     QTimer* m_pollTimer = nullptr;
     bool m_prevLeftDown = false;
     bool m_prevRightDown = false;

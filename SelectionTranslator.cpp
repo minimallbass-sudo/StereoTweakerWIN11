@@ -1,4 +1,5 @@
 #include "SelectionTranslator.h"
+#include "StereoSwitcher.h"
 #include "AiAssistant.h"
 #include <windows.h>
 #include <QApplication>
@@ -336,9 +337,9 @@ TranslatorBadgeWidget::TranslatorBadgeWidget(QWidget* parent)
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setCursor(Qt::PointingHandCursor);
-    setToolTip("A⇄Я Перевести • Копировать (Ctrl+C) • Вырезать (Ctrl+X)");
-    // Главный круг переводчика (44×44) + два меньших кружка справа: Копировать и Вырезать (28×28)
-    setFixedSize(124, 58);
+    setToolTip("A⇄Я Перевести • Копировать (Ctrl+C) • Вырезать (Ctrl+X) • Раскладка (⇄) • ИИ-правка (✨)");
+    // Главный круг переводчика (44×44) + мини-кружки: Копировать, Вырезать, Раскладка, ИИ
+    setFixedSize(188, 58);
 
     m_opacityAnim = new QPropertyAnimation(this, "visualOpacity", this);
     m_opacityAnim->setDuration(190);
@@ -371,6 +372,15 @@ TranslatorBadgeWidget::TranslatorBadgeWidget(QWidget* parent)
         }
         update();
     });
+}
+
+void TranslatorBadgeWidget::setShowSwitcherActions(bool show) {
+    m_showSwitcherActions = show;
+    setFixedSize(show ? 188 : 124, 58);
+    setToolTip(show
+        ? "A⇄Я Перевести • Копировать (Ctrl+C) • Вырезать (Ctrl+X) • Раскладка (⇄) • ИИ-правка (✨)"
+        : "A⇄Я Перевести • Копировать (Ctrl+C) • Вырезать (Ctrl+X)");
+    update();
 }
 
 void TranslatorBadgeWidget::setVisualOpacity(qreal v) {
@@ -452,6 +462,8 @@ void TranslatorBadgeWidget::mousePressEvent(QMouseEvent* event) {
         const QPointF p = event->position();
         const QPointF copyC(72.0, 29.0);
         const QPointF cutC(104.0, 29.0);
+        const QPointF layoutC(136.0, 29.0);
+        const QPointF aiC(168.0, 29.0);
         if (QLineF(p, copyC).length() <= 15.0) {
             hide();
             sendCtrlC();
@@ -461,6 +473,18 @@ void TranslatorBadgeWidget::mousePressEvent(QMouseEvent* event) {
         if (QLineF(p, cutC).length() <= 15.0) {
             hide();
             sendCtrlX();
+            event->accept();
+            return;
+        }
+        if (m_showSwitcherActions && QLineF(p, layoutC).length() <= 15.0) {
+            hide();
+            emit switchLayoutClicked();
+            event->accept();
+            return;
+        }
+        if (m_showSwitcherActions && QLineF(p, aiC).length() <= 15.0) {
+            hide();
+            emit aiFixClicked();
             event->accept();
             return;
         }
@@ -566,6 +590,10 @@ void TranslatorBadgeWidget::paintEvent(QPaintEvent*) {
     };
     drawMiniAction(QPointF(72.0, 29.0), "⧉", QColor(20, 68, 86, 240), QColor(96, 224, 210, 225));
     drawMiniAction(QPointF(104.0, 29.0), "✂", QColor(86, 38, 48, 240), QColor(255, 148, 130, 225));
+    if (m_showSwitcherActions) {
+        drawMiniAction(QPointF(136.0, 29.0), "⇄", QColor(24, 54, 98, 244), QColor(96, 205, 255, 235));
+        drawMiniAction(QPointF(168.0, 29.0), "✨", QColor(52, 34, 96, 244), QColor(180, 140, 255, 235));
+    }
 }
 
 // ============================================================
@@ -606,6 +634,17 @@ TranslatorPopupWidget::TranslatorPopupWidget(QWidget* parent)
     m_origBtn->setCursor(Qt::PointingHandCursor);
     m_origBtn->setStyleSheet(miniBtnStyle);
 
+    m_layoutBtn = new QPushButton("⇄", this);
+    m_layoutBtn->setFixedWidth(26);
+    m_layoutBtn->setCursor(Qt::PointingHandCursor);
+    m_layoutBtn->setToolTip("Переключить раскладку текста (Stereo Switcher) и обновить перевод");
+    m_layoutBtn->setStyleSheet(miniBtnStyle);
+
+    m_aiFixBtn = new QPushButton("✨ ИИ", this);
+    m_aiFixBtn->setCursor(Qt::PointingHandCursor);
+    m_aiFixBtn->setToolTip("Исправить орфографию, раскладку и пунктуацию через StereoTalk ИИ");
+    m_aiFixBtn->setStyleSheet(miniBtnStyle);
+
     m_copyBtn = new QPushButton("Копировать", this);
     m_copyBtn->setCursor(Qt::PointingHandCursor);
     m_copyBtn->setStyleSheet(miniBtnStyle);
@@ -628,6 +667,8 @@ TranslatorPopupWidget::TranslatorPopupWidget(QWidget* parent)
     header->addWidget(m_titleLbl);
     header->addWidget(m_badgeLbl);
     header->addStretch();
+    header->addWidget(m_layoutBtn);
+    header->addWidget(m_aiFixBtn);
     header->addWidget(m_origBtn);
     header->addWidget(m_copyBtn);
     header->addWidget(m_pinBtn);
@@ -655,6 +696,41 @@ TranslatorPopupWidget::TranslatorPopupWidget(QWidget* parent)
         m_showingOriginal = showOrig;
         m_origBtn->setText(showOrig ? "Перевод" : "Оригинал");
         updateContentAndFitSize(showOrig ? m_sourceText : m_translatedText, true);
+    });
+    connect(m_layoutBtn, &QPushButton::clicked, this, [this]() {
+        if (m_sourceText.isEmpty()) return;
+        const QString switched = StereoSwitcherEngine::convertLayoutSmart(m_sourceText);
+        if (switched != m_sourceText) {
+            openFromPoint(m_originPos, switched, m_oppositeSide);
+        }
+    });
+    connect(m_aiFixBtn, &QPushButton::clicked, this, [this]() {
+        if (m_sourceText.isEmpty()) return;
+        const uint64_t req = ++(*m_requestId);
+        const QString textCopy = m_sourceText.left(6000);
+        m_badgeLbl->setText("✨ ИИ…");
+        m_statusLbl->setText("ИИ-корректор StereoTalk проверяет текст…");
+        std::shared_ptr<std::atomic_uint64_t> reqCounter = m_requestId;
+        QPointer<TranslatorPopupWidget> selfPtr = this;
+        std::thread([selfPtr, reqCounter, req, textCopy]() {
+            const QString sys =
+                "Ты корректор текста StereoTalk/Stereo Switcher. Исправь раскладку (если набрано в неверной раскладке RU/EN), "
+                "орфографию, опечатки и пунктуацию. Верни ТОЛЬКО исправленный текст без пояснений.";
+            bool usedLlm = false;
+            QString prov;
+            QString fixed = AiAssistant::ask(sys, textCopy, &usedLlm, &prov).trimmed();
+            if (fixed.isEmpty()) fixed = StereoSwitcherEngine::convertLayoutSmart(textCopy);
+            if (reqCounter->load() != req) return;
+            QMetaObject::invokeMethod(qApp, [selfPtr, reqCounter, req, fixed, usedLlm, prov]() {
+                if (!selfPtr || reqCounter->load() != req) return;
+                selfPtr->m_showingOriginal = false;
+                selfPtr->m_origBtn->blockSignals(true);
+                selfPtr->m_origBtn->setChecked(false);
+                selfPtr->m_origBtn->setText("Оригинал");
+                selfPtr->m_origBtn->blockSignals(false);
+                selfPtr->applyTranslationResult(fixed, usedLlm, prov.isEmpty() ? "StereoTalk ИИ" : prov);
+            }, Qt::QueuedConnection);
+        }).detach();
     });
     connect(m_copyBtn, &QPushButton::clicked, this, [this]() {
         QString txt = m_showingOriginal ? m_sourceText : m_translatedText;
@@ -974,6 +1050,12 @@ SelectionTranslator::SelectionTranslator(QObject* parent) : QObject(parent) {
     m_popup->applySettings(m_settings);
 
     connect(m_badge, &TranslatorBadgeWidget::clicked, this, &SelectionTranslator::onBadgeClicked);
+    connect(m_badge, &TranslatorBadgeWidget::switchLayoutClicked, this, [this]() {
+        if (m_switcher) m_switcher->convertSelectedTextInPlace();
+    });
+    connect(m_badge, &TranslatorBadgeWidget::aiFixClicked, this, [this]() {
+        if (m_switcher) m_switcher->aiFixSelectedTextAsync();
+    });
     connect(m_badge, &TranslatorBadgeWidget::disableRequested, this, [this]() { setEnabled(false); });
     connect(m_badge, &TranslatorBadgeWidget::openSettingsRequested, this, [this]() { openSettingsDialog(nullptr); });
 
@@ -1042,6 +1124,21 @@ void SelectionTranslator::translateClipboardNow() {
     } else {
         translateTextNow("Буфер обмена пуст или не содержит текста. Скопируйте или выделите любой текст и повторите.", QCursor::pos());
     }
+}
+
+void SelectionTranslator::attachSwitcher(StereoSwitcherEngine* switcher) {
+    m_switcher = switcher;
+    if (m_switcher) {
+        setSwitcherBridgeEnabled(m_switcher->settings().translatorBridgeEnabled);
+        connect(m_switcher, &StereoSwitcherEngine::settingsChanged, this, [this](const StereoSwitcherSettings& s) {
+            setSwitcherBridgeEnabled(s.translatorBridgeEnabled);
+        });
+    }
+}
+
+void SelectionTranslator::setSwitcherBridgeEnabled(bool enabled) {
+    m_switcherBridgeEnabled = enabled;
+    if (m_badge) m_badge->setShowSwitcherActions(enabled);
 }
 
 void SelectionTranslator::openSettingsDialog(QWidget* parentWindow) {
@@ -1155,6 +1252,33 @@ bool SelectionTranslator::isCursorIBeam() const {
     return ci.hCursor == kIBeam;
 }
 
+bool SelectionTranslator::isCursorOverTextTarget(const QPoint& globalPos) const {
+    // 1. Системный текстовый курсор I-beam — самый надёжный признак наведения на текст в браузерах, редакторах и документах
+    if (isCursorIBeam()) return true;
+
+    // 2. Проверяем окно под курсором (переводим логические Qt-координаты в физические Win32)
+    qreal dpr = 1.0;
+    if (QScreen* scr = QGuiApplication::screenAt(globalPos)) dpr = scr->devicePixelRatio();
+    POINT pt{ qRound(globalPos.x() * dpr), qRound(globalPos.y() * dpr) };
+    HWND hUnder = WindowFromPoint(pt);
+    if (!hUnder) return false;
+    HWND root = GetAncestor(hUnder, GA_ROOT);
+    if (isExcludedWindow(root) || isExcludedWindow(hUnder)) return false;
+
+    const QString cls = getWindowClassStr(hUnder).toLower();
+    // Явно не текст: рабочий стол, иконки папок, проводник, панель задач, кнопки
+    if (cls.contains("syslistview") || cls.contains("directuihwnd") ||
+        cls.contains("folderview") || cls.contains("shell_tray") ||
+        cls == "progman" || cls == "workerw" || cls == "button") {
+        return false;
+    }
+    // Явные текстовые поля Win32
+    if (cls == "edit" || cls.contains("richedit") || cls.contains("scintilla")) {
+        return true;
+    }
+    return false;
+}
+
 QString SelectionTranslator::tryReadLocalQtSelection() const {
     QWidget* fw = QApplication::focusWidget();
     if (!fw) return {};
@@ -1216,6 +1340,9 @@ void SelectionTranslator::pollTick() {
 
     if (leftDown && !m_prevLeftDown) {
         m_pressPos = cursor;
+        if (!isPointInsideOwnUi(cursor)) {
+            m_hasActiveSelection = false;
+        }
         if (m_popup && m_popup->isVisible() && !m_popup->isPinned() && !m_popup->wasJustOpened() && !isPointInsideOwnUi(cursor)) {
             m_popup->closeSmoothly();
         }
@@ -1224,17 +1351,26 @@ void SelectionTranslator::pollTick() {
         }
     }
 
-    // При нажатии ПКМ по выделенному тексту — показываем кругляшок переводчика строго в противоположную
-    // сторону от направления раскрытия контекстного меню!
+    // При нажатии ПКМ показываем панель (Переводчик / Копировать / Вырезать / Раскладка / ИИ)
+    // ТОЛЬКО если курсор реально на тексте (I-beam / текстовое поле) ИЛИ только что выделен текст!
     if (m_settings.enabled && rightDown && !m_prevRightDown && !isPointInsideOwnUi(cursor)) {
-        if (!m_pendingText.isEmpty() && m_releaseClock.elapsed() < 15000) {
+        HWND fgNow = GetForegroundWindow();
+        const bool overText = isCursorOverTextTarget(cursor);
+        const bool freshSel = m_hasActiveSelection && !m_pendingText.isEmpty() &&
+                              m_releaseClock.elapsed() < 8000 &&
+                              (m_selectionHwnd == nullptr || m_selectionHwnd == fgNow);
+        if (freshSel) {
             m_pendingPos = cursor;
             m_pendingOpposite = true;
             if (m_badge) m_badge->showAtCursor(cursor, true);
-        } else {
-            // Пробуем аккуратно подхватить текст из буфера обмена (если он не пустой)
+        } else if (overText && !isExcludedWindow(fgNow)) {
+            // Курсор на тексте (I-beam / поле ввода): показываем мини-панель, если есть текст в буфере или свежее выделение
             QString clipTxt;
-            if (readClipboardUnicode(clipTxt) && clipTxt.trimmed().size() >= 2 && hasAlphaChars(clipTxt)) {
+            if (!m_pendingText.isEmpty() && m_releaseClock.elapsed() < 12000) {
+                m_pendingPos = cursor;
+                m_pendingOpposite = true;
+                if (m_badge) m_badge->showAtCursor(cursor, true);
+            } else if (readClipboardUnicode(clipTxt) && clipTxt.trimmed().size() >= 2 && hasAlphaChars(clipTxt)) {
                 m_pendingText = clipTxt.trimmed();
                 m_pendingPos = cursor;
                 m_pendingOpposite = true;
@@ -1290,6 +1426,9 @@ void SelectionTranslator::handleSelectionGestureEnded(const QPoint& releasePos) 
             m_pendingText = localSel;
             m_pendingPos = releasePos;
             m_pendingOpposite = true;
+            m_hasActiveSelection = true;
+            m_selectionAnchorPos = releasePos;
+            m_selectionHwnd = fgHwnd;
             if (m_badge) m_badge->showAtCursor(releasePos, true);
         }
         return;
@@ -1343,6 +1482,9 @@ void SelectionTranslator::captureSelectedTextAsync(const QPoint& releasePos) {
                 selfPtr->m_pendingText = captured;
                 selfPtr->m_pendingPos = releasePos;
                 selfPtr->m_pendingOpposite = true;
+                selfPtr->m_hasActiveSelection = true;
+                selfPtr->m_selectionAnchorPos = releasePos;
+                selfPtr->m_selectionHwnd = GetForegroundWindow();
                 selfPtr->m_lastBadgeClock.restart();
                 if (selfPtr->m_badge) selfPtr->m_badge->showAtCursor(releasePos, true);
             }
