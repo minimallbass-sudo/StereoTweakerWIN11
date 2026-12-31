@@ -6,6 +6,7 @@
 #include <atomic>
 
 class QProcess;
+class QTimer;
 
 // Быстрый многодвижковый синтез речи для Stereo Agent:
 //  0 = Windows SAPI5 (нативный COM ISpVoice — мгновенный отклик <30 мс, без PowerShell!)
@@ -30,8 +31,17 @@ public:
     };
 
     static StereoTts& instance();
+    static bool isEnabled();
+    static void setEnabled(bool enabled);
     void speak(const QString& text);
+    void speakCurrentTime();
     void stop();
+    bool isSpeaking() const { return m_speaking.load(); }
+
+signals:
+    void speakingChanged(bool speaking);
+
+public:
 
     static QString storageDir();
     static QString piperDir();
@@ -83,12 +93,24 @@ public:
     static void prewarmMimvox();
 
 private:
-    explicit StereoTts(QObject* parent = nullptr) : QObject(parent) {}
+    enum PlaybackMode {
+        PlaybackNone = 0,
+        PlaybackSapi = 1,
+        PlaybackMciMp3 = 2,
+        PlaybackMciWav = 3
+    };
+    explicit StereoTts(QObject* parent = nullptr);
+    void setSpeakingState(bool speaking);
+    void pollPlaybackStatus();
+    void playWavTracked(const QString& wavPath);
     void speakSapi(const QString& text);
     void speakEdgeNeural(const QString& text);
     void speakPiper(const QString& text);
     void speakVoiceClone(const QString& text);
 
     QProcess* m_proc = nullptr;
+    QTimer* m_pollTimer = nullptr;
+    PlaybackMode m_playbackMode = PlaybackNone;
+    std::atomic_bool m_speaking{false};
     std::atomic_uint64_t m_speakGen{0};
 };

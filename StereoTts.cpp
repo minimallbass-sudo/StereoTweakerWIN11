@@ -13,6 +13,8 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QTimer>
+#include <QTime>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QPointer>
@@ -54,6 +56,7 @@ public:
             m_reqRate = rate;
             m_hasSpeak = true;
             m_wantStop = false;
+            m_speaking.store(true);
         }
         ensureStarted();
         m_cv.notify_one();
@@ -64,8 +67,13 @@ public:
             std::lock_guard<std::mutex> lk(m_mtx);
             m_hasSpeak = false;
             m_wantStop = true;
+            m_speaking.store(false);
         }
         if (m_started) m_cv.notify_one();
+    }
+
+    bool isSpeaking() const {
+        return m_speaking.load();
     }
 
 private:
@@ -188,6 +196,25 @@ private:
                     payload = text.toStdWString();
                 }
                 voice->Speak(payload.c_str(), flags, nullptr);
+                // Отслеживаем завершение речи, не блокируя stop()/новый speak()
+                while (true) {
+                    if (voice->WaitUntilDone(90) == S_OK) {
+                        std::lock_guard<std::mutex> lk(m_mtx);
+                        if (!m_hasSpeak) m_speaking.store(false);
+                        break;
+                    }
+                    bool interrupt = false;
+                    {
+                        std::lock_guard<std::mutex> lk(m_mtx);
+                        interrupt = m_wantStop || m_hasSpeak;
+                    }
+                    if (interrupt) {
+                        voice->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr);
+                        std::lock_guard<std::mutex> lk(m_mtx);
+                        if (!m_hasSpeak) m_speaking.store(false);
+                        break;
+                    }
+                }
             }
         }
     }
@@ -198,6 +225,7 @@ private:
     bool m_started = false;
     bool m_hasSpeak = false;
     bool m_wantStop = false;
+    std::atomic_bool m_speaking{false};
     QString m_reqText;
     QString m_reqVoice;
     int m_reqPreset = 0;
@@ -288,6 +316,74 @@ static bool quickCheckMimvoxAlive() {
 }
 
 } // namespace
+
+StereoTts::StereoTts(QObject* parent) : QObject(parent) {
+    m_pollTimer = new QTimer(this);
+    m_pollTimer->setInterval(140);
+    connect(m_pollTimer, &QTimer::timeout, this, &StereoTts::pollPlaybackStatus);
+}
+
+void StereoTts::setSpeakingState(bool speaking) {
+    const bool prev = m_speaking.exchange(speaking);
+    if (prev != speaking) {
+        QMetaObject::invokeMethod(this, [this, speaking]() {
+            emit speakingChanged(speaking);
+        }, Qt::QueuedConnection);
+    }
+    if (speaking) {
+        QMetaObject::invokeMethod(this, [this]() {
+            if (m_pollTimer && !m_pollTimer->isActive()) m_pollTimer->start();
+        }, Qt::QueuedConnection);
+    } else {
+        QMetaObject::invokeMethod(this, [this]() {
+            if (m_pollTimer && m_pollTimer->isActive()) m_pollTimer->stop();
+        }, Qt::QueuedConnection);
+    }
+}
+
+void StereoTts::pollPlaybackStatus() {
+    if (!m_speaking.load()) {
+        if (m_pollTimer) m_pollTimer->stop();
+        return;
+    }
+    if (m_playbackMode == PlaybackSapi) {
+        if (!NativeSapiWorker::instance().isSpeaking()) {
+            m_playbackMode = PlaybackNone;
+            setSpeakingState(false);
+        }
+    } else if (m_playbackMode == PlaybackMciMp3) {
+        wchar_t modeBuf[64] = {};
+        if (mciSendStringW(L"status stereotts_mp3 mode", modeBuf, 64, nullptr) != 0 ||
+            _wcsicmp(modeBuf, L"playing") != 0) {
+            mciSendStringW(L"close stereotts_mp3", nullptr, 0, nullptr);
+            m_playbackMode = PlaybackNone;
+            setSpeakingState(false);
+        }
+    } else if (m_playbackMode == PlaybackMciWav) {
+        wchar_t modeBuf[64] = {};
+        if (mciSendStringW(L"status stereotts_wav mode", modeBuf, 64, nullptr) != 0 ||
+            _wcsicmp(modeBuf, L"playing") != 0) {
+            mciSendStringW(L"close stereotts_wav", nullptr, 0, nullptr);
+            m_playbackMode = PlaybackNone;
+            setSpeakingState(false);
+        }
+    }
+}
+
+void StereoTts::playWavTracked(const QString& wavPath) {
+    mciSendStringW(L"close stereotts_wav", nullptr, 0, nullptr);
+    const std::wstring openCmd = L"open \"" + wavPath.toStdWString() + L"\" type waveaudio alias stereotts_wav";
+    if (mciSendStringW(openCmd.c_str(), nullptr, 0, nullptr) == 0 &&
+        mciSendStringW(L"play stereotts_wav", nullptr, 0, nullptr) == 0) {
+        m_playbackMode = PlaybackMciWav;
+        setSpeakingState(true);
+    } else {
+        const std::wstring w = wavPath.toStdWString();
+        PlaySoundW(w.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        m_playbackMode = PlaybackNone;
+        setSpeakingState(false);
+    }
+}
 
 StereoTts& StereoTts::instance() {
     static StereoTts s;
@@ -641,19 +737,78 @@ void StereoTts::prewarmMimvox() {
 
 void StereoTts::stop() {
     ++m_speakGen;
+    m_playbackMode = PlaybackNone;
     NativeSapiWorker::instance().stop();
     PlaySoundW(nullptr, nullptr, 0);
     mciSendStringW(L"close stereotts_mp3", nullptr, 0, nullptr);
+    mciSendStringW(L"close stereotts_wav", nullptr, 0, nullptr);
     if (m_proc) {
         m_proc->disconnect();
         m_proc->kill();
         m_proc->deleteLater();
         m_proc = nullptr;
     }
+    setSpeakingState(false);
+}
+
+bool StereoTts::isEnabled() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    return st.value("StereoAgent/TtsEnabled", QSettings().value("StereoTts/Enabled", true)).toBool();
+}
+
+void StereoTts::setEnabled(bool enabled) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("StereoAgent/TtsEnabled", enabled);
+    st.sync();
+    QSettings().setValue("StereoTts/Enabled", enabled);
+    if (!enabled) {
+        instance().stop();
+    }
+}
+
+void StereoTts::speakCurrentTime() {
+    const QTime now = QTime::currentTime();
+    const int h = now.hour();
+    const int m = now.minute();
+
+    auto hourWord = [](int v) -> QString {
+        int r100 = v % 100, r10 = v % 10;
+        if (r100 >= 11 && r100 <= 14) return "часов";
+        if (r10 == 1) return "час";
+        if (r10 >= 2 && r10 <= 4) return "часа";
+        return "часов";
+    };
+    auto minWord = [](int v) -> QString {
+        int r100 = v % 100, r10 = v % 10;
+        if (r100 >= 11 && r100 <= 14) return "минут";
+        if (r10 == 1) return "минута";
+        if (r10 >= 2 && r10 <= 4) return "минуты";
+        return "минут";
+    };
+
+    QString phrase;
+    if (m == 0) {
+        phrase = QString("Сейчас ровно %1 %2.").arg(h).arg(hourWord(h));
+    } else {
+        phrase = QString("Сейчас %1 %2 %3 %4.").arg(h).arg(hourWord(h)).arg(m).arg(minWord(m));
+    }
+
+    stop();
+    const int eng = activeEngine();
+    if (eng == EngineEdgeNeural && isEdgeTtsAvailable()) {
+        speakEdgeNeural(phrase);
+    } else if (eng == EnginePiper && isPiperAvailable()) {
+        speakPiper(phrase);
+    } else if (eng == EngineVoiceClone && !cloneServerUrl().isEmpty()) {
+        speakVoiceClone(phrase);
+    } else {
+        speakSapi(phrase);
+    }
 }
 
 void StereoTts::speak(const QString& text) {
     stop();
+    if (!isEnabled()) return;
     const QString clean = text.trimmed();
     if (clean.isEmpty()) return;
 
@@ -677,7 +832,9 @@ void StereoTts::speakSapi(const QString& text) {
     const int rate = QSettings().value("StereoTts/Rate", 0).toInt();
     const int preset = sapiPreset();
     const QString voiceName = sapiVoiceName();
+    m_playbackMode = PlaybackSapi;
     NativeSapiWorker::instance().speak(text, voiceName, preset, rate);
+    setSpeakingState(true);
 }
 
 void StereoTts::speakEdgeNeural(const QString& text) {
@@ -687,7 +844,7 @@ void StereoTts::speakEdgeNeural(const QString& text) {
     const QString rateArg = QString("%1%2%").arg(rate >= 0 ? "+" : "").arg(rate * 8);
     const uint64_t gen = m_speakGen.load();
 
-    // Прямой запуск edge-tts.exe без PowerShell + мгновенное воспроизведение через WinMM MCI
+    // Прямой запуск edge-tts.exe без PowerShell + быстрый таймаут 3.5 сек на случай медленной сети
     m_proc = new QProcess(this);
     connect(m_proc, &QProcess::finished, this, [this, text, mp3, gen](int code) {
         if (m_proc) { m_proc->deleteLater(); m_proc = nullptr; }
@@ -697,6 +854,8 @@ void StereoTts::speakEdgeNeural(const QString& text) {
             const std::wstring openCmd = L"open \"" + mp3.toStdWString() + L"\" type mpegvideo alias stereotts_mp3";
             if (mciSendStringW(openCmd.c_str(), nullptr, 0, nullptr) == 0) {
                 mciSendStringW(L"play stereotts_mp3", nullptr, 0, nullptr);
+                m_playbackMode = PlaybackMciMp3;
+                setSpeakingState(true);
                 return;
             }
         }
@@ -706,6 +865,17 @@ void StereoTts::speakEdgeNeural(const QString& text) {
     m_proc->setProgram(QStandardPaths::findExecutable("edge-tts"));
     m_proc->setArguments({"--voice", voice, "--rate=" + rateArg, "--text", text, "--write-media", mp3});
     m_proc->start();
+    QTimer::singleShot(3500, this, [this, text, gen]() {
+        if (m_speakGen.load() != gen || !m_proc) return;
+        if (m_proc->state() != QProcess::NotRunning) {
+            m_proc->disconnect();
+            m_proc->kill();
+            m_proc->deleteLater();
+            m_proc = nullptr;
+            AppLogger::log("StereoTts EdgeNeural >3.5s, мгновенный откат на SAPI5");
+            speakSapi(text);
+        }
+    });
 }
 
 void StereoTts::speakPiper(const QString& text) {
@@ -725,8 +895,7 @@ void StereoTts::speakPiper(const QString& text) {
         if (m_proc) { m_proc->deleteLater(); m_proc = nullptr; }
         if (m_speakGen.load() != gen) return;
         if (code == 0 && QFileInfo::exists(wav) && QFileInfo(wav).size() > 200) {
-            const std::wstring w = wav.toStdWString();
-            PlaySoundW(w.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+            playWavTracked(wav);
         } else {
             speakSapi(text);
         }
@@ -739,58 +908,46 @@ void StereoTts::speakPiper(const QString& text) {
 }
 
 void StereoTts::speakVoiceClone(const QString& text) {
-    // Прямой быстрый WinHTTP запрос в Mimvox + PlaySoundW (без PowerShell и долгих циклов ожидания!)
-    const MimvoxInfo mv = detectMimvox();
-    const bool guiRunning = isMimvoxGuiRunning();
+    // Полностью асинхронный быстрый запрос в Mimvox (без блокировок UI-потока и долгих циклов ожидания)
     const QString wav = QDir::toNativeSeparators(storageDir() + "/mimvox_last.wav");
     const QString url = cloneServerUrl();
-    QString voice = cloneVoiceName();
-    if ((voice.isEmpty() || voice == "My voice") && !mv.activeVoice.isEmpty()) {
-        voice = mv.activeVoice;
-    }
+    const QString savedVoice = cloneVoiceName();
     const QString model = mimvoxModel();
     const double speed = mimvoxSpeed();
     const double expr = mimvoxExpressiveness();
     const uint64_t gen = m_speakGen.load();
 
-    QString bearer;
-    if (!mv.tokenPath.isEmpty() && QFileInfo::exists(mv.tokenPath)) {
-        QFile tf(mv.tokenPath);
-        if (tf.open(QIODevice::ReadOnly)) bearer = QString::fromUtf8(tf.readAll()).trimmed();
-    }
-
-    QJsonObject payload;
-    payload["model"] = model;
-    payload["voice"] = voice;
-    payload["input"] = text;
-    payload["language"] = "ru";
-    payload["response_format"] = "wav";
-    payload["speed"] = speed;
-    payload["exaggeration"] = expr;
-    const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
-
     QPointer<StereoTts> selfPtr = this;
-    std::thread([selfPtr, text, url, body, bearer, wav, mv, guiRunning, gen]() {
+    std::thread([selfPtr, text, url, savedVoice, model, speed, expr, wav, gen]() {
+        const MimvoxInfo mv = detectMimvox();
+        QString voice = savedVoice;
+        if ((voice.isEmpty() || voice == "My voice") && !mv.activeVoice.isEmpty()) {
+            voice = mv.activeVoice;
+        }
+
+        QString bearer;
+        if (!mv.tokenPath.isEmpty() && QFileInfo::exists(mv.tokenPath)) {
+            QFile tf(mv.tokenPath);
+            if (tf.open(QIODevice::ReadOnly)) bearer = QString::fromUtf8(tf.readAll()).trimmed();
+        }
+
+        QJsonObject payload;
+        payload["model"] = model;
+        payload["voice"] = voice;
+        payload["input"] = text;
+        payload["language"] = "ru";
+        payload["response_format"] = "wav";
+        payload["speed"] = speed;
+        payload["exaggeration"] = expr;
+        const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+
         QByteArray audioData;
         int status = 0;
-        bool ok = httpPostBinaryWinHttp(url, body, bearer, audioData, status, 12000);
+        bool ok = httpPostBinaryWinHttp(url, body, bearer, audioData, status, 4500);
 
-        // Если сервер не запущен (status == 0) и GUI не открыт — пробуем быстро поднять mimvox-server и сделать 2 коротких повтора
-        if (!ok && status == 0 && !guiRunning && !mv.serverExePath.isEmpty() && QFileInfo::exists(mv.serverExePath)) {
+        // Если сервер ещё спит — запускаем его в фоне для следующего раза, а текущую фразу сразу озвучиваем через SAPI5 без задержки
+        if (!ok && status == 0 && !mv.serverExePath.isEmpty() && QFileInfo::exists(mv.serverExePath) && !isMimvoxGuiRunning()) {
             QProcess::startDetached(mv.serverExePath, {}, mv.installDir);
-            for (int attempt = 0; attempt < 3; ++attempt) {
-                Sleep(900);
-                if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
-                ok = httpPostBinaryWinHttp(url, body, bearer, audioData, status, 12000);
-                if (ok || (status != 0 && status != 503)) break;
-            }
-        } else if (!ok && status == 503) {
-            for (int attempt = 0; attempt < 3; ++attempt) {
-                Sleep(1000);
-                if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
-                ok = httpPostBinaryWinHttp(url, body, bearer, audioData, status, 12000);
-                if (ok || status != 503) break;
-            }
         }
 
         if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
@@ -799,13 +956,15 @@ void StereoTts::speakVoiceClone(const QString& text) {
             if (outF.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
                 outF.write(audioData);
                 outF.close();
-                const std::wstring w = wav.toStdWString();
-                PlaySoundW(w.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+                QMetaObject::invokeMethod(qApp, [selfPtr, wav, gen]() {
+                    if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
+                    selfPtr->playWavTracked(wav);
+                }, Qt::QueuedConnection);
                 return;
             }
         }
 
-        // Быстрый автоматический откат на мгновенный нативный SAPI5, чтобы пользователь не ждал
+        // Мгновенный откат на нативный SAPI5 (<30 мс)
         QMetaObject::invokeMethod(qApp, [selfPtr, text, status, gen]() {
             if (!selfPtr || selfPtr->m_speakGen.load() != gen) return;
             AppLogger::log(QString("StereoTts Mimvox недоступен (HTTP %1) — мгновенный откат на SAPI5").arg(status));

@@ -47,28 +47,7 @@
 #include "StartupManager.h"
 #include "AppUninstaller.h"
 #include "AppCatalogView.h"
-
-class Win11ToggleSwitch : public QAbstractButton {
-    Q_OBJECT
-    Q_PROPERTY(qreal knobPosition READ knobPosition WRITE setKnobPosition)
-
-public:
-    explicit Win11ToggleSwitch(QWidget* parent = nullptr);
-
-    qreal knobPosition() const { return m_knobPos; }
-    void setKnobPosition(qreal pos);
-    void setCheckedInstant(bool checked);
-
-protected:
-    void paintEvent(QPaintEvent* event) override;
-    void enterEvent(QEnterEvent* event) override;
-    void leaveEvent(QEvent* event) override;
-
-private:
-    qreal m_knobPos = 0.0;
-    bool m_hovered = false;
-    QPropertyAnimation* m_anim = nullptr;
-};
+#include "Win11UiKit.h"
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -194,6 +173,7 @@ private:
 
     // Вкладка "Настройки системы"
     QTreeWidget* m_sysCatTree = nullptr;
+    QCheckBox* m_sysOsCompatOnlyCheck = nullptr;
     QVBoxLayout* m_sysCardsLayout = nullptr;
     QLabel* m_sysFeedbackLabel = nullptr;
     QVector<SystemTweakItem> m_systemTweaks;
@@ -401,6 +381,7 @@ private:
     QComboBox* m_modsSortCombo = nullptr;
     QLineEdit* m_modsSearchEdit = nullptr;
     QCheckBox* m_onlyFavoritesCheck = nullptr;
+    QCheckBox* m_modsOsCompatOnlyCheck = nullptr;
     QTableWidget* m_modsTable = nullptr;
     class QSplitter* m_modsMainSplitter = nullptr;
     class QTabWidget* m_modsTabWidget = nullptr;

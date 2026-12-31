@@ -20,6 +20,7 @@
 #include <QSet>
 #include <QHash>
 #include <QFileInfo>
+#include <QDir>
 #include <QDateTime>
 #include <QMutex>
 #include <QRegularExpression>
@@ -1564,6 +1565,19 @@ void StereoSwitcherEngine::playSoundEvent(SwitcherSoundEvent ev) {
         const std::wstring wpath = customPath.trimmed().toStdWString();
         PlaySoundW(wpath.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
         return;
+    }
+
+    if (m_settings.soundPreset == 0) {
+        QString wavName = "switcher_swap.wav";
+        if (ev == SwitcherSoundEvent::SpellFix || ev == SwitcherSoundEvent::AiFix || ev == SwitcherSoundEvent::DoubleCtrlTranslate) wavName = "agent_select.wav";
+        else if (ev == SwitcherSoundEvent::Undo) wavName = "agent_minimize.wav";
+        QString p = QCoreApplication::applicationDirPath() + "/assets/sounds/" + wavName;
+        if (!QFileInfo::exists(p)) p = QDir::currentPath() + "/assets/sounds/" + wavName;
+        if (QFileInfo::exists(p)) {
+            const std::wstring wpath = QDir::toNativeSeparators(p).toStdWString();
+            PlaySoundW(wpath.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+            return;
+        }
     }
 
     if (m_settings.soundPreset == 3) {

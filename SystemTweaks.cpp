@@ -229,6 +229,7 @@ QVector<SystemTweakItem> SystemTweaks::loadAllTweaks() {
         "При отключении освобождается ОЗУ и пропадает навязчивая лента новостей (обходит блокировку UCPD через политику Dsh).",
         widgetsOn
     });
+    list.last().osSupport = "win11";
 
     // 4.1 Панель задач (дополнительные настройки)
     bool tbLeft = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"TaskbarAl", 1) == 0);
@@ -240,6 +241,7 @@ QVector<SystemTweakItem> SystemTweaks::loadAllTweaks() {
         "При отключении значки вернутся в центр панели задач Windows 11.",
         tbLeft
     });
+    list.last().osSupport = "win11";
 
     bool tbSeconds = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"ShowSecondsInSystemClock", 0) == 1);
     list.append({
@@ -260,6 +262,7 @@ QVector<SystemTweakItem> SystemTweaks::loadAllTweaks() {
         "При отключении пункт скроется из контекстного меню панели задач.",
         tbEndTask
     });
+    list.last().osSupport = "win11";
 
     bool tbSearch = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Search", L"SearchboxTaskbarMode", 1) != 0);
     list.append({
@@ -311,6 +314,7 @@ QVector<SystemTweakItem> SystemTweaks::loadAllTweaks() {
         "При отключении вернутся увеличенные сенсорные отступы Windows 11.",
         expCompact
     });
+    list.last().osSupport = "win11";
 
     bool snapAssist = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"SnapAssist", 1) == 1);
     list.append({
@@ -511,6 +515,96 @@ QVector<SystemTweakItem> SystemTweaks::loadAllTweaks() {
         "При отключении вернётся стандартное компактное меню Windows 11 (требуется перезапуск Проводника).",
         isClassic
     });
+    list.last().osSupport = "win11";
+
+    // 6.1 Специфичные настройки Windows 10
+    bool w10News = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Feeds", L"ShellFeedsTaskbarViewMode", 0) != 2);
+    list.append({
+        "win10_news_interests", "Виджеты",
+        "Новости и интересы на панели задач (Windows 10)",
+        "Отображает погоду и всплывающую ленту MSN в правой части панели задач Windows 10.",
+        "Быстрый доступ к прогнозу погоды и новостям.",
+        "При отключении освобождается место в трее и снижается фоновая нагрузка на ОЗУ.",
+        w10News
+    });
+    list.last().osSupport = "win10";
+
+    bool w10Cortana = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"ShowCortanaButton", 1) == 1);
+    list.append({
+        "win10_cortana_button", "Панель задач",
+        "Кнопка Cortana на панели задач (Windows 10)",
+        "Показывает иконку голосового помощника Cortana рядом с полем поиска.",
+        "Быстрый запуск Cortana одним кликом.",
+        "При отключении освобождается место на панели задач (полезно в регионах без поддержки Cortana).",
+        w10Cortana
+    });
+    list.last().osSupport = "win10";
+
+    bool w10People = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\People", L"PeopleBand", 0) == 1);
+    list.append({
+        "win10_people_bar", "Панель задач",
+        "Панель «Люди» (People) в трее (Windows 10)",
+        "Отображает иконку контактов в системном трее Windows 10.",
+        "Быстрый доступ к закреплённым контактам и почте.",
+        "При отключении убирает лишнюю иконку из панели задач.",
+        w10People
+    });
+    list.last().osSupport = "win10";
+
+    bool w10MeetNow = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", L"HideSCAMeetNow", 0) == 0);
+    list.append({
+        "win10_meet_now", "Панель задач",
+        "Кнопка «Собрание» (Meet Now) в трее (Windows 10)",
+        "Отображает значок видеозвонков Skype Meet Now в системном трее.",
+        "Быстрый старт онлайн-встречи без установки приложений.",
+        "При отключении скрывает иконку камеры из области уведомлений.",
+        w10MeetNow
+    });
+    list.last().osSupport = "win10";
+
+    bool w10Timeline = (readDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\System", L"EnableActivityFeed", 1) != 0);
+    list.append({
+        "win10_timeline", "Конфиденциальность",
+        "Журнал действий (Timeline) в Win + Tab (Windows 10)",
+        "Сохраняет историю открытых файлов и программ для показа временной шкалы в представлении задач.",
+        "Позволяет вернуться к документам, с которыми вы работали несколько дней назад.",
+        "При отключении повышает приватность и ускоряет открытие Win + Tab.",
+        w10Timeline
+    });
+    list.last().osSupport = "win10";
+
+    bool w10ActionCenter = (readDword(HKEY_CURRENT_USER, "Software\\Policies\\Microsoft\\Windows\\Explorer", L"DisableNotificationCenter", 0) == 0);
+    list.append({
+        "win10_action_center", "Оформление",
+        "Центр уведомлений (Action Center) (Windows 10)",
+        "Отображает значок уведомлений и быстрых переключателей в правом углу панели задач.",
+        "Быстрый доступ к уведомлениям, Wi-Fi, ночному свету и яркости.",
+        "При отключении полностью скрывает значок и боковую панель уведомлений (требуется перезапуск Проводника).",
+        w10ActionCenter
+    });
+    list.last().osSupport = "win10";
+
+    bool w10ClassicVol = (readDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\MTCUVC", L"EnableMtcUvc", 1) == 0);
+    list.append({
+        "win10_classic_volume", "Оформление",
+        "Классический регулятор громкости (Windows 10)",
+        "Возвращает компактный вертикальный микшер громкости в стиле Windows 7/8 вместо горизонтального Win 10.",
+        "Открывается быстрее и занимает меньше места на экране.",
+        "При отключении вернётся стандартный ползунок громкости Windows 10.",
+        w10ClassicVol
+    });
+    list.last().osSupport = "win10";
+
+    bool w10SearchHl = (readDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings", L"IsDynamicSearchBoxEnabled", 1) != 0);
+    list.append({
+        "win10_search_highlights", "Реклама",
+        "Подсветка поиска (Search Highlights) (Windows 10)",
+        "Показывает картинки праздников, тренды и промо-подсказки внутри строки поиска Windows 10.",
+        "Визуальные иллюстрации и события дня в поиске.",
+        "При отключении строка поиска становится чистой, строгой и без лишних баннеров.",
+        w10SearchHl
+    });
+    list.last().osSupport = "win10";
 
     // 6. Конфиденциальность и реклама
     bool telemetryOn = (readDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", L"AllowTelemetry", 1) != 0);
@@ -835,6 +929,34 @@ bool SystemTweaks::setTweakEnabled(SystemTweakItem& item, bool enabled, QString*
             LONG res = RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}");
             ok = (res == ERROR_SUCCESS || res == ERROR_FILE_NOT_FOUND);
         }
+    } else if (item.id == "win10_news_interests") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Feeds",
+                        L"ShellFeedsTaskbarViewMode", enabled ? 0 : 2, errorOut);
+    } else if (item.id == "win10_cortana_button") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"ShowCortanaButton", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "win10_people_bar") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\People",
+                        L"PeopleBand", enabled ? 1 : 0, errorOut);
+    } else if (item.id == "win10_meet_now") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+                        L"HideSCAMeetNow", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "win10_timeline") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+                        L"EnableActivityFeed", enabled ? 1 : 0, errorOut);
+        writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+                   L"PublishUserActivities", enabled ? 1 : 0);
+        writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+                   L"UploadUserActivities", enabled ? 1 : 0);
+    } else if (item.id == "win10_action_center") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Policies\\Microsoft\\Windows\\Explorer",
+                        L"DisableNotificationCenter", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "win10_classic_volume") {
+        ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\MTCUVC",
+                        L"EnableMtcUvc", enabled ? 0 : 1, errorOut);
+    } else if (item.id == "win10_search_highlights") {
+        ok = writeDword(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+                        L"IsDynamicSearchBoxEnabled", enabled ? 1 : 0, errorOut);
     } else if (item.id == "privacy_telemetry") {
         ok = writeDword(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection",
                         L"AllowTelemetry", enabled ? 1 : 0, errorOut);

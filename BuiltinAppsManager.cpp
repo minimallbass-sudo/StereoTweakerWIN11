@@ -95,42 +95,73 @@ namespace {
 
 QVector<BuiltinAppEntry> BuiltinAppsManager::loadApps() {
     QVector<BuiltinAppEntry> apps;
+    const bool isWin10 = WinVersionInfo::current().isWin10();
+    const QString osLabel = isWin10 ? "Windows 10" : "Windows 11";
 
     // Ключевые системные и часто запрашиваемые
-    apps.append({"ms_store", "Microsoft Store (Магазин Windows)", "Официальный магазин приложений Windows 11 (удаление / восстановление через winget или wsreset -i)", "Система / ИИ", "*Microsoft.WindowsStore*", "9WZDNCRFJBMP", "", BuiltinAppKind::AppxStoreApp, false});
+    apps.append({"ms_store", "Microsoft Store (Магазин Windows)", "Официальный магазин приложений " + osLabel + " (удаление / восстановление через winget или wsreset -i)", "Система / ИИ", "*Microsoft.WindowsStore*", "9WZDNCRFJBMP", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"onedrive", "Microsoft OneDrive", "Облачная синхронизация файлов OneDrive (полное удаление / установка)", "Интернет", "", "Microsoft.OneDrive", "", BuiltinAppKind::OneDriveApp, false});
-    apps.append({"edge", "Microsoft Edge", "Встроенный браузер Windows 11 (удаление / установка через winget)", "Интернет", "", "Microsoft.Edge", "", BuiltinAppKind::EdgeBrowser, false});
-    apps.append({"copilot", "Windows Copilot", "Встроенный ИИ-помощник Copilot (отключение политикой + удаление пакета)", "Система / ИИ", "*Microsoft.Copilot*", "9NHT9RB2F4HD", "", BuiltinAppKind::CopilotApp, false});
-    apps.append({"recall_ai", "Microsoft Recall / Windows AI", "Пакеты локальных ИИ-компонентов и Recall (если установлены)", "Система / ИИ", "*MicrosoftWindows.Client.AIX*", "", "", BuiltinAppKind::AppxStoreApp, false});
+    apps.append({"edge", "Microsoft Edge", "Встроенный браузер " + osLabel + " (удаление / установка через winget)", "Интернет", "", "Microsoft.Edge", "", BuiltinAppKind::EdgeBrowser, false});
+    if (!isWin10) {
+        apps.append({"copilot", "Windows Copilot", "Встроенный ИИ-помощник Copilot (отключение политикой + удаление пакета)", "Система / ИИ", "*Microsoft.Copilot*", "9NHT9RB2F4HD", "", BuiltinAppKind::CopilotApp, false});
+        apps.append({"recall_ai", "Microsoft Recall / Windows AI", "Пакеты локальных ИИ-компонентов и Recall (если установлены)", "Система / ИИ", "*MicrosoftWindows.Client.AIX*", "", "", BuiltinAppKind::AppxStoreApp, false});
+    } else {
+        apps.append({"cortana_w10", "Cortana (Windows 10)", "Голосовой помощник Cortana для Windows 10 (полное удаление пакета)", "Система / ИИ", "*Microsoft.549981C3F5F10*", "9NFFX4SZZ23L", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"mixed_reality_w10", "Портал смешанной реальности (Mixed Reality)", "Встроенное VR/AR-приложение Windows 10", "Система / ИИ", "*Microsoft.MixedReality.Portal*", "9NG1H8B3ZC7M", "", BuiltinAppKind::AppxStoreApp, false});
+    }
 
     // Игры / Xbox
     apps.append({"xbox_app", "Xbox", "Приложение Xbox и Game Pass", "Игры / Xbox", "*Microsoft.GamingApp*", "9MV0B5HZVK9Z", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"xbox_gamebar", "Xbox Game Bar", "Игровой оверлей (Win + G) для записи и FPS", "Игры / Xbox", "*Microsoft.XboxGamingOverlay*", "9NZKPSTSNW4P", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"xbox_identity", "Xbox Identity Provider", "Авторизация Xbox Live для игр из Store", "Игры / Xbox", "*Microsoft.XboxIdentityProvider*", "9WZDNCRD1HKW", "", BuiltinAppKind::AppxStoreApp, false});
+    if (isWin10) {
+        apps.append({"xbox_companion_w10", "Компаньон консоли Xbox (Win 10)", "Классическое приложение Xbox Console Companion в Windows 10", "Игры / Xbox", "*Microsoft.XboxApp*", "9WZDNCRFJBD8", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"solitaire_w10", "Microsoft Solitaire Collection", "Предустановленный сборник пасьянсов Windows 10", "Игры / Xbox", "*Microsoft.MicrosoftSolitaireCollection*", "9WZDNCRFHWD2", "", BuiltinAppKind::AppxStoreApp, false});
+    }
 
     // Мультимедиа
     apps.append({"photos", "Фотографии Windows", "Стандартный просмотрщик фото и видео", "Мультимедиа", "*Microsoft.Windows.Photos*", "9WZDNCRFJBH4", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"paint", "Paint (новый)", "Графический редактор Windows 11", "Мультимедиа", "*Microsoft.Paint*", "9PCFS5B6T72H", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"snipping_tool", "Ножницы и запись экрана", "Скриншоты и запись экрана", "Мультимедиа", "*Microsoft.ScreenSketch*", "9MZ95KL8MR0L", "", BuiltinAppKind::AppxStoreApp, false});
+    if (!isWin10) {
+        apps.append({"paint", "Paint (новый)", "Графический редактор Windows 11", "Мультимедиа", "*Microsoft.Paint*", "9PCFS5B6T72H", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"clipchamp", "Microsoft Clipchamp", "Встроенный облачный видеоредактор", "Мультимедиа", "*Clipchamp*", "9P1J8S7CCW2L", "", BuiltinAppKind::AppxStoreApp, false});
+    } else {
+        apps.append({"paint3d_w10", "Paint 3D (Windows 10)", "Встроенный 3D-редактор Paint 3D", "Мультимедиа", "*Microsoft.MSPaint*", "9NBLGGH5FV99", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"viewer3d_w10", "Средство просмотра 3D (3D Viewer)", "Просмотр 3D-моделей Windows 10", "Мультимедиа", "*Microsoft.Microsoft3DViewer*", "9NBLGGH42THS", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"print3d_w10", "Print 3D (Windows 10)", "Подготовка моделей к 3D-печати", "Мультимедиа", "*Microsoft.Print3D*", "", "", BuiltinAppKind::AppxStoreApp, false});
+    }
+    apps.append({"snipping_tool", isWin10 ? "Набросок на фрагменте экрана" : "Ножницы и запись экрана", "Скриншоты и разметка экрана", "Мультимедиа", "*Microsoft.ScreenSketch*", "9MZ95KL8MR0L", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"camera", "Камера Windows", "Работа с веб-камерой", "Мультимедиа", "*Microsoft.WindowsCamera*", "9WZDNCRFJBBG", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"movies_tv", "Кино и ТВ", "Видеоплеер Windows 11", "Мультимедиа", "*ZuneVideo*", "9WZDNCRFJ3P2", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"media_player_new", "Медиаплеер (новый)", "Современный аудио/видео плеер Win 11", "Мультимедиа", "*Microsoft.ZuneMusic*", "9WZDNCRFJ3PT", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"clipchamp", "Microsoft Clipchamp", "Встроенный облачный видеоредактор", "Мультимедиа", "*Clipchamp*", "9P1J8S7CCW2L", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"soundrecorder", "Звукозапись (Sound Recorder)", "Диктофон Windows 11", "Мультимедиа", "*WindowsSoundRecorder*", "9WZDNCRFHWKN", "", BuiltinAppKind::AppxStoreApp, false});
+    apps.append({"movies_tv", "Кино и ТВ", "Видеоплеер " + osLabel, "Мультимедиа", "*ZuneVideo*", "9WZDNCRFJ3P2", "", BuiltinAppKind::AppxStoreApp, false});
+    apps.append({"media_player_new", isWin10 ? "Музыка Groove (Windows 10)" : "Медиаплеер (новый)", isWin10 ? "Стандартный аудиоплеер Groove Music" : "Современный аудио/видео плеер Win 11", "Мультимедиа", "*Microsoft.ZuneMusic*", "9WZDNCRFJ3PT", "", BuiltinAppKind::AppxStoreApp, false});
+    apps.append({"soundrecorder", "Звукозапись (Sound Recorder)", "Диктофон " + osLabel, "Мультимедиа", "*WindowsSoundRecorder*", "9WZDNCRFHWKN", "", BuiltinAppKind::AppxStoreApp, false});
 
     // Утилиты и офис
-    apps.append({"notepad", "Блокнот (Notepad)", "Новый Блокнот с вкладками Windows 11", "Утилиты", "*Microsoft.WindowsNotepad*", "9MSMLRH6LZF3", "", BuiltinAppKind::AppxStoreApp, false});
+    if (!isWin10) {
+        apps.append({"notepad", "Блокнот (Notepad)", "Новый Блокнот с вкладками Windows 11", "Утилиты", "*Microsoft.WindowsNotepad*", "9MSMLRH6LZF3", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"devhome", "Dev Home", "Панель разработчика Microsoft", "Утилиты", "*Microsoft.Windows.DevHome*", "9N8MHTPHNGVV", "", BuiltinAppKind::AppxStoreApp, false});
+    } else {
+        apps.append({"onenote_w10", "OneNote для Windows 10", "Встроенный блокнот заметок Microsoft OneNote", "Утилиты", "*Microsoft.Office.OneNote*", "", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"office_hub_w10", "Microsoft Office Hub (Get Office)", "Предустановленный хаб Microsoft 365 / Office", "Утилиты", "*Microsoft.MicrosoftOfficeHub*", "9WZDNCRD29V9", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"wallet_w10", "Microsoft Wallet (Кошелёк)", "Встроенный платёжный сервис Windows 10", "Утилиты", "*Microsoft.Wallet*", "", "", BuiltinAppKind::AppxStoreApp, false});
+    }
     apps.append({"terminal", "Терминал Windows", "Современная консоль PowerShell/CMD", "Утилиты", "*Microsoft.WindowsTerminal*", "Microsoft.WindowsTerminal", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"calculator", "Калькулятор Windows", "Стандартный калькулятор", "Утилиты", "*Microsoft.WindowsCalculator*", "9WZDNCRFHVN5", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"clock", "Часы (Alarms & Clock)", "Будильник, таймер и фокус-сессии", "Утилиты", "*Microsoft.WindowsAlarms*", "9WZDNCRFJ3PR", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"sticky_notes", "Записки (Sticky Notes)", "Стикеры на рабочем столе", "Утилиты", "*Microsoft.MicrosoftStickyNotes*", "9NBLGGH4QGHW", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"devhome", "Dev Home", "Панель разработчика Microsoft", "Утилиты", "*Microsoft.Windows.DevHome*", "9N8MHTPHNGVV", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"power_automate", "Power Automate Desktop", "Автоматизация рутинных действий", "Утилиты", "*Microsoft.PowerAutomateDesktop*", "9NFTCH6J7FHV", "", BuiltinAppKind::AppxStoreApp, false});
 
     // Интернет, связь и лишнее
-    apps.append({"mail_calendar", "Outlook / Почта и Календарь", "Встроенный почтовый клиент Windows 11", "Интернет", "*OutlookForWindows*", "9NRX6320RG2B", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"teams", "Microsoft Teams", "Корпоративный чат и звонки", "Интернет", "*MSTeams*", "XP8BT8DW290MPQ", "", BuiltinAppKind::AppxStoreApp, false});
-    apps.append({"phone_link", "Связь с телефоном", "Синхронизация уведомлений и SMS со смартфоном", "Интернет", "*Microsoft.YourPhone*", "9NMPJ99VJBWV", "", BuiltinAppKind::AppxStoreApp, false});
+    if (isWin10) {
+        apps.append({"mail_w10", "Почта и Календарь (Windows 10)", "Классическое UWP-приложение «Почта и Календарь»", "Интернет", "*microsoft.windowscommunicationsapps*", "9WZDNCRFHVQM", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"people_w10", "Люди (Microsoft People)", "Контакты и панель «Люди» в Windows 10", "Интернет", "*Microsoft.People*", "9NBLGGH10PG8", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"skype_w10", "Skype (встроенный)", "Предустановленный Skype из Microsoft Store", "Интернет", "*Microsoft.SkypeApp*", "9WZDNCRFJ364", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"messaging_w10", "Сообщения (Microsoft Messaging)", "Встроенный клиент SMS/сообщений Windows 10", "Интернет", "*Microsoft.Messaging*", "9WZDNCRFJBQ6", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"oneconnect_w10", "Мобильные планы (OneConnect)", "Подключение мобильного интернета Windows 10", "Интернет", "*Microsoft.OneConnect*", "", "", BuiltinAppKind::AppxStoreApp, false});
+    } else {
+        apps.append({"mail_calendar", "Outlook / Почта и Календарь", "Встроенный почтовый клиент Windows 11", "Интернет", "*OutlookForWindows*", "9NRX6320RG2B", "", BuiltinAppKind::AppxStoreApp, false});
+        apps.append({"teams", "Microsoft Teams", "Корпоративный чат и звонки", "Интернет", "*MSTeams*", "XP8BT8DW290MPQ", "", BuiltinAppKind::AppxStoreApp, false});
+    }
+    apps.append({"phone_link", isWin10 ? "Ваш телефон (Your Phone)" : "Связь с телефоном", "Синхронизация уведомлений и SMS со смартфоном", "Интернет", "*Microsoft.YourPhone*", "9NMPJ99VJBWV", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"maps", "Карты Windows", "Стандартное приложение карт", "Интернет", "*WindowsMaps*", "9WZDNCRFHVJL", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"weather", "Погода (MSN)", "Погода и новости", "Интернет", "*BingWeather*", "9WZDNCRFHV9K", "", BuiltinAppKind::AppxStoreApp, false});
     apps.append({"news", "Новости (Microsoft Start)", "Лента новостей Microsoft", "Интернет", "*BingNews*", "9WZDNCRFHVFW", "", BuiltinAppKind::AppxStoreApp, false});
@@ -141,8 +172,11 @@ QVector<BuiltinAppEntry> BuiltinAppsManager::loadApps() {
 
     // Дополнительные компоненты Windows
     apps.append({"mediaplayer", "Windows Media Player (старый)", "Классический компонент проигрывателя", "Компоненты Windows", "", "", "WindowsMediaPlayer", BuiltinAppKind::OptionalFeature, false});
-    if (WinVersionInfo::current().hasWordPadFeature()) {
-        apps.append({"wordpad", "WordPad", "Встроенный текстовый редактор (только для Win 11 21H2–23H2)", "Компоненты Windows", "", "", "Microsoft-Windows-WordPad-FoD", BuiltinAppKind::OptionalFeature, false});
+    if (isWin10) {
+        apps.append({"ie11_w10", "Internet Explorer 11 (Windows 10)", "Устаревший встроенный браузер IE11 (компонент Windows 10)", "Компоненты Windows", "", "", "Internet-Explorer-Optional-amd64", BuiltinAppKind::OptionalFeature, false});
+    }
+    if (WinVersionInfo::current().hasWordPadFeature() || isWin10) {
+        apps.append({"wordpad", "WordPad", "Встроенный текстовый редактор (Windows 10 и Win 11 21H2–23H2)", "Компоненты Windows", "", "", "Microsoft-Windows-WordPad-FoD", BuiltinAppKind::OptionalFeature, false});
     }
 
     // Проверка фактического состояния одним PowerShell-запросом

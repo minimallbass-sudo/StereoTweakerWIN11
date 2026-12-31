@@ -1029,9 +1029,8 @@ QWidget* StereoTalkWidget::createMediaPage() {
     pickRow->addWidget(runBtn);
     vl->addLayout(pickRow);
 
-    m_mediaTransEnChk = new QCheckBox("Также перевести расшифровку на английский", page);
-    m_mediaTransEnChk->setStyleSheet("color: #E8F0FF; font-size: 12px;");
-    vl->addWidget(m_mediaTransEnChk);
+    vl->addWidget(Win11Ui::makeToggleRow(page, "Также перевести расшифровку на английский",
+        "Создаёт параллельный английский перевод сразу после расшифровки аудио/видео", false, &m_mediaTransEnChk));
 
     m_mediaProgBar = new QProgressBar(page);
     m_mediaProgBar->setRange(0, 100);
@@ -1126,16 +1125,13 @@ QWidget* StereoTalkWidget::createSettingsPage() {
     m_hotkeyCombo->addItem("Caps Lock", "capslock");
     vl->addWidget(makeSettingRow("Сочетание клавиш", "Зажмите (или нажмите в режиме переключателя) для голосовой диктовки.", m_hotkeyCombo, inner));
 
-    m_holdModeChk = new QCheckBox("Удерживать", inner);
-    m_holdModeChk->setStyleSheet("color: #FFF;");
+    m_holdModeChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Режим удержания", "Включено: диктуете пока зажата клавиша. Выключено: первое нажатие старт, второе — стоп.", m_holdModeChk, inner));
 
-    m_escCancelChk = new QCheckBox("Вкл", inner);
-    m_escCancelChk->setStyleSheet("color: #FFF;");
+    m_escCancelChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Escape отменяет запись", "Быстро отменяет текущую диктовку без вставки текста.", m_escCancelChk, inner));
 
-    m_soundCueChk = new QCheckBox("Вкл", inner);
-    m_soundCueChk->setStyleSheet("color: #FFF;");
+    m_soundCueChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Звуковой сигнал старта", "Короткий мягкий отклик Windows при начале записи.", m_soundCueChk, inner));
 
     // --- МИКРОФОН И ПРОВЕРКА ---
@@ -1165,16 +1161,14 @@ QWidget* StereoTalkWidget::createSettingsPage() {
 
     // --- ОБРАБОТКА ТЕКСТА И ВСТАВКА ---
     vl->addWidget(makeSectionLabel("ОБРАБОТКА ТЕКСТА И ВСТАВКА", inner));
-    m_remHesitationsChk = new QCheckBox("Вкл", inner);
-    m_remHesitationsChk->setStyleSheet("color: #FFF;");
+    m_remHesitationsChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Убирать заминки речи", "Автоматически удаляет «э», «ээ», «мм», «эм», «эх», «ах», «гм», «хм» и лишние паузы.", m_remHesitationsChk, inner));
 
-    m_remParasitesChk = new QCheckBox("Вкл", inner);
-    m_remParasitesChk->setStyleSheet("color: #FFF;");
+    m_remParasitesChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Убирать слова-паразиты", "Очищает речь от «ну», «как бы», «типа», «короче», «в общем», «так сказать», «на самом деле».", m_remParasitesChk, inner));
 
     m_insertModeCombo = new QComboBox(inner);
-    m_insertModeCombo->setStyleSheet(kInputStyle);
+    m_insertModeCombo->setStyleSheet(Win11Ui::comboStyle());
     m_insertModeCombo->addItem("Через буфер обмена (Ctrl + V)", "clipboard_paste");
     m_insertModeCombo->addItem("Только копировать в буфер", "clipboard_only");
     m_insertModeCombo->addItem("Посимвольный ввод (Unicode)", "type_unicode");
@@ -1182,16 +1176,13 @@ QWidget* StereoTalkWidget::createSettingsPage() {
 
     // --- ПЕРЕВОД НА АНГЛИЙСКИЙ + ТЕСТОВАЯ СТРОКА ---
     vl->addWidget(makeSectionLabel("ПЕРЕВОД НА АНГЛИЙСКИЙ (В СВЯЗКЕ С ПЕРЕВОДЧИКОМ)", inner));
-    m_enableTrEnChk = new QCheckBox("Вкл", inner);
-    m_enableTrEnChk->setStyleSheet("color: #FFF;");
+    m_enableTrEnChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Включить перевод на английский", "Позволяет говорить «Переведи на английский …» и использует общий движок переводчика.", m_enableTrEnChk, inner));
 
-    m_alwaysTrEnChk = new QCheckBox("Вкл", inner);
-    m_alwaysTrEnChk->setStyleSheet("color: #FFF;");
+    m_alwaysTrEnChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Всегда переводить на английский", "Каждая надиктованная фраза будет автоматически переводиться на английский язык.", m_alwaysTrEnChk, inner));
 
-    m_showTrPopupChk = new QCheckBox("Вкл", inner);
-    m_showTrPopupChk->setStyleSheet("color: #FFF;");
+    m_showTrPopupChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Показывать в окне переводчика", "При переводе голосом также открывать плавающее полупрозрачное окно переводчика.", m_showTrPopupChk, inner));
 
     // Тестовая строка
@@ -1258,20 +1249,20 @@ QWidget* StereoTalkWidget::createSettingsPage() {
 
     // --- СИСТЕМА И ДАННЫЕ ---
     vl->addWidget(makeSectionLabel("СИСТЕМА И ДАННЫЕ", inner));
-    m_autostartChk = new QCheckBox("Вкл", inner); m_autostartChk->setStyleSheet("color: #FFF;");
-    vl->addWidget(makeSettingRow("Запускать вместе с Windows", "Программа автоматически стартует и ждёт в системном трее.", m_autostartChk, inner));
+    m_autostartChk = new Win11ToggleSwitch(inner);
+    vl->addWidget(makeSettingRow("Запускать вместе с Windows", "Программа автоматически стартует при входе в систему.", m_autostartChk, inner));
 
-    m_startMinChk = new QCheckBox("Вкл", inner); m_startMinChk->setStyleSheet("color: #FFF;");
-    vl->addWidget(makeSettingRow("Запускать свёрнутой", "Окно не будет мешать при старте системы.", m_startMinChk, inner));
+    m_startMinChk = new Win11ToggleSwitch(inner);
+    vl->addWidget(makeSettingRow("Запускать свёрнутой при автозапуске", "Окно не будет мешать при старте системы.", m_startMinChk, inner));
 
-    m_minToTrayChk = new QCheckBox("Вкл", inner); m_minToTrayChk->setStyleSheet("color: #FFF;");
+    m_minToTrayChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Сворачивать в трей при закрытии", "Крестик скрывает окно, а диктовка и переводчик продолжают работать.", m_minToTrayChk, inner));
 
-    m_saveHistChk = new QCheckBox("Вкл", inner); m_saveHistChk->setStyleSheet("color: #FFF;");
+    m_saveHistChk = new Win11ToggleSwitch(inner);
     vl->addWidget(makeSettingRow("Сохранять историю", "Тексты хранятся локально только на этом компьютере.", m_saveHistChk, inner));
 
     m_retentionCombo = new QComboBox(inner);
-    m_retentionCombo->setStyleSheet(kInputStyle);
+    m_retentionCombo->setStyleSheet(Win11Ui::comboStyle());
     m_retentionCombo->addItem("7 дней", 7);
     m_retentionCombo->addItem("30 дней", 30);
     m_retentionCombo->addItem("90 дней", 90);
@@ -1293,20 +1284,20 @@ QWidget* StereoTalkWidget::createSettingsPage() {
         connect(w, sig, this, &StereoTalkWidget::pushSettingsFromUi);
     };
     bindPush(m_hotkeyCombo, QOverload<int>::of(&QComboBox::currentIndexChanged));
-    bindPush(m_holdModeChk, &QCheckBox::toggled);
-    bindPush(m_escCancelChk, &QCheckBox::toggled);
-    bindPush(m_soundCueChk, &QCheckBox::toggled);
+    bindPush(m_holdModeChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_escCancelChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_soundCueChk, &Win11ToggleSwitch::toggled);
     bindPush(m_micCombo, QOverload<int>::of(&QComboBox::currentIndexChanged));
-    bindPush(m_remHesitationsChk, &QCheckBox::toggled);
-    bindPush(m_remParasitesChk, &QCheckBox::toggled);
+    bindPush(m_remHesitationsChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_remParasitesChk, &Win11ToggleSwitch::toggled);
     bindPush(m_insertModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged));
-    bindPush(m_enableTrEnChk, &QCheckBox::toggled);
-    bindPush(m_alwaysTrEnChk, &QCheckBox::toggled);
-    bindPush(m_showTrPopupChk, &QCheckBox::toggled);
-    bindPush(m_autostartChk, &QCheckBox::toggled);
-    bindPush(m_startMinChk, &QCheckBox::toggled);
-    bindPush(m_minToTrayChk, &QCheckBox::toggled);
-    bindPush(m_saveHistChk, &QCheckBox::toggled);
+    bindPush(m_enableTrEnChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_alwaysTrEnChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_showTrPopupChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_autostartChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_startMinChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_minToTrayChk, &Win11ToggleSwitch::toggled);
+    bindPush(m_saveHistChk, &Win11ToggleSwitch::toggled);
     bindPush(m_retentionCombo, QOverload<int>::of(&QComboBox::currentIndexChanged));
 
     connect(m_micTestBtn, &QPushButton::toggled, this, [this](bool on) {

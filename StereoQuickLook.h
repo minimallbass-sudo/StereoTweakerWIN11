@@ -18,6 +18,7 @@ class QMovie;
 class QPropertyAnimation;
 class QTextBrowser;
 class QHBoxLayout;
+class QTreeWidget;
 
 struct StereoQuickLookSettings {
     bool enabled = true;
@@ -60,9 +61,13 @@ public:
     QImage currentRenderedImage() const;
     QSize naturalImageSize() const;
 
+signals:
+    void openRequested();
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
 
@@ -94,7 +99,8 @@ enum class QuickLookIcon {
     Play,
     LinkPath,
     OpenExternal,
-    Folder
+    Folder,
+    Trash
 };
 
 // Плавающая нижняя панель инструментов (кнопки плавно раздвигаются в пилюли с подписями при наведении)
@@ -159,6 +165,7 @@ private:
     void stepSiblingImage(int delta);
     void openInWin11PhotosEdit();
     void recognizeImageWithAi();
+    void deleteSelectedFolderItems();
 
     QString m_filePath;
     QPoint m_lastAnchorPos;
@@ -202,9 +209,12 @@ private:
     // 2: Текст / Код / Архивы
     QPlainTextEdit* m_textEdit = nullptr;
 
-    // 3: Прочие файлы / Папки
+    // 3: Прочие файлы
     QLabel* m_otherIconLbl = nullptr;
     QLabel* m_otherInfoLbl = nullptr;
+
+    // 4: Папки (список с весом файлов и асинхронным весом подпапок)
+    QTreeWidget* m_folderTree = nullptr;
 
     QLabel* m_statusLbl = nullptr;
     qint64 m_openedAtMs = 0;

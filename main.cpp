@@ -8,6 +8,7 @@
 #include <QIcon>
 #include <QFileInfo>
 #include "MainWindow.h"
+#include "StereoAiWidget.h"
 #include "AppLogger.h"
 #include "NativeModEngine.h"
 #include "StereoTalkEngine.h"
@@ -227,10 +228,11 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("StereoTweaker");
     app.setOrganizationName("StereoTipLab");
-    app.setApplicationVersion("1.2.36");
+    app.setApplicationVersion("1.3.44");
     AppLogger::init();
     app.setFont(QFont("Segoe UI Variable", 10));
     app.setQuitOnLastWindowClosed(false);
+    Win11Ui::installGlobalSmoothScroll(&app);
 
     const QString appDir = QCoreApplication::applicationDirPath();
     if (QFileInfo::exists(appDir + "/assets/app.ico")) {
@@ -246,12 +248,16 @@ int main(int argc, char* argv[]) {
     NativeModEngine::applySavedModsOnStartup();
 
     MainWindow window;
-    const bool argMin = app.arguments().contains("--minimized");
-    const bool appMin = QSettings("StereoTipLab", "StereoTweaker").value("App/StartMinimized", false).toBool();
-    const bool startMin = argMin || appMin || StereoTalkEngine::loadSettings().startMinimized;
-    if (!startMin || !QSystemTrayIcon::isSystemTrayAvailable()) {
+    const bool isWinAutostart = app.arguments().contains("--autostart");
+    const bool minimizeOnAutostart = QSettings("StereoTipLab", "StereoTweaker")
+        .value("App/StartMinimizedOnAutostart", false).toBool();
+    const bool startMin = (isWinAutostart && minimizeOnAutostart && QSystemTrayIcon::isSystemTrayAvailable());
+    if (!startMin) {
         window.show();
     }
+
+    // Плавающий помощник Stereo Agent запускается сразу при старте программы
+    StereoAiWidget::instance().showWidget();
 
     return app.exec();
 }

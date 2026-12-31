@@ -16,8 +16,10 @@
 #include <QColorDialog>
 #include <QAbstractNativeEventFilter>
 #include "StereoAiWidget.h"
+#include "StereoChatStore.h"
 #include "StereoQuickLook.h"
 #include "HermesAgentBridge.h"
+#include "AntigravityBridge.h"
 #include "StereoOptimaizerEngine.h"
 #include "SystemRestoreManager.h"
 #include "CleanupOrbWidget.h"
@@ -312,12 +314,44 @@ void Win11ToggleSwitch::paintEvent(QPaintEvent*) {
 }
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle("StereoTweaker Win11 — Windows 11");
+    setWindowTitle("StereoTweaker Win2027");
     setMinimumSize(1100, 740);
     resize(1260, 840);
     setAttribute(Qt::WA_TranslucentBackground);
     setupUi();
     Win11Backdrop::applyToWidget(this, Win11Backdrop::Material::Mica, true);
+
+    // Мягкие стеклянные звуки во всей программе (кнопки и переключатели)
+    class AppGlassSoundFilter : public QObject {
+    public:
+        explicit AppGlassSoundFilter(QWidget* ownerWin) : QObject(ownerWin), m_win(ownerWin) {}
+    protected:
+        bool eventFilter(QObject* obj, QEvent* ev) override {
+            if (ev->type() == QEvent::MouseButtonRelease) {
+                auto* w = qobject_cast<QWidget*>(obj);
+                if (w && w->window() == m_win && w->isEnabled()) {
+                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                    if (now - m_lastMs >= 65) {
+                        if (auto* cb = qobject_cast<QCheckBox*>(w)) {
+                            m_lastMs = now;
+                            const bool willBeOn = !cb->isChecked();
+                            StereoAiWidget::playGlassSoundByKey(willBeOn ? "app_toggle_on" : "app_toggle_off", true);
+                        } else if (auto* pb = qobject_cast<QPushButton*>(w)) {
+                            if (!pb->text().contains("▶")) {
+                                m_lastMs = now;
+                                StereoAiWidget::playGlassSoundByKey("app_button", true);
+                            }
+                        }
+                    }
+                }
+            }
+            return QObject::eventFilter(obj, ev);
+        }
+    private:
+        QWidget* m_win = nullptr;
+        qint64 m_lastMs = 0;
+    };
+    qApp->installEventFilter(new AppGlassSoundFilter(this));
 }
 
 void MainWindow::setupUi() {
@@ -395,7 +429,7 @@ void MainWindow::setupUi() {
     brandTextCol->setSpacing(0);
     m_brandTitleLbl = new QLabel("StereoTweaker", m_sidebar);
     m_brandTitleLbl->setStyleSheet("color: #FFFFFF; font-size: 13.5px; font-weight: 700; border: none; background: transparent;");
-    m_brandSubLbl = new QLabel("Windows 11", m_sidebar);
+    m_brandSubLbl = new QLabel("Win2027", m_sidebar);
     m_brandSubLbl->setStyleSheet("color: rgba(96,205,255,0.85); font-size: 10.5px; font-weight: 500; border: none; background: transparent;");
     brandTextCol->addWidget(m_brandTitleLbl);
     brandTextCol->addWidget(m_brandSubLbl);
@@ -566,7 +600,7 @@ void MainWindow::setupUi() {
     );
     connect(sendLogsSideBtn, &QPushButton::clicked, this, [this]() {
         QDialog dlg(this);
-        dlg.setWindowTitle("Журнал логов StereoTweaker Win11");
+        dlg.setWindowTitle("Журнал логов StereoTweaker Win2027");
         dlg.resize(760, 500);
         dlg.setStyleSheet("QDialog{background:#0E1524;color:#E6F2FF;}QLabel{color:#CFE9FF;}");
         auto* vl = new QVBoxLayout(&dlg);
@@ -676,22 +710,22 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.2.36", m_sidebar);
+    auto* versionLbl = new QLabel("v1.3.44", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
-    versionLbl->setToolTip("Версия StereoTweaker Win11 (StereoTipLab)");
+    versionLbl->setToolTip("Версия StereoTweaker Win2027 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
     sideLayout->addWidget(versionLbl);
 
     auto* checkAppUpdateBtn = new QPushButton("Проверить обновления", m_sidebar);
     checkAppUpdateBtn->setCursor(Qt::PointingHandCursor);
-    checkAppUpdateBtn->setToolTip("Проверить свежую версию StereoTweaker Win11 на GitHub");
+    checkAppUpdateBtn->setToolTip("Проверить свежую версию StereoTweaker Win2027 на GitHub");
     checkAppUpdateBtn->setStyleSheet(
         "QPushButton{background:rgba(255,255,255,0.05);color:#9FD8FF;border:1px solid rgba(96,205,255,0.22);border-radius:7px;padding:4px 8px;font-size:10.5px;font-weight:600;}"
         "QPushButton:hover{background:rgba(96,205,255,0.16);color:#FFFFFF;}");
     connect(checkAppUpdateBtn, &QPushButton::clicked, this, [this]() {
         const QString repo = QSettings().value("Updates/GithubRepo", "minimallbass-sudo/StereoTweakerWIN11").toString().trimmed();
         if (repo.isEmpty()) {
-            QMessageBox::information(this, "Обновления StereoTweaker Win11",
+            QMessageBox::information(this, "Обновления StereoTweaker Win2027",
                 "Текущая версия: v" + QCoreApplication::applicationVersion() +
                 "\n\nРепозиторий GitHub ещё не привязан. После публикации укажите его в настройках (Updates/GithubRepo), и кнопка будет автоматически проверять свежие релизы.");
             return;
@@ -755,7 +789,7 @@ void MainWindow::setupUi() {
     if (!SystemTweaks::isRunningAsAdmin()) {
         m_headerAdminBtn = new QPushButton("🛡 Права админа (1 клик)", headerBar);
         m_headerAdminBtn->setCursor(Qt::PointingHandCursor);
-        m_headerAdminBtn->setToolTip("Перезапустить StereoTweaker Win11 от имени администратора в один клик");
+        m_headerAdminBtn->setToolTip("Перезапустить StereoTweaker Win2027 от имени администратора в один клик");
         m_headerAdminBtn->setStyleSheet(
             "QPushButton { color: #001F2A; background-color: #FCE100; border: none; border-radius: 7px; padding: 3px 10px; font-size: 11px; font-weight: 700; }"
             "QPushButton:hover { background-color: #FFF066; }"
@@ -1195,6 +1229,7 @@ void MainWindow::switchTab(int index) {
     if (!m_stack || index < 0 || index >= m_stack->count()) return;
     if (m_stack->currentIndex() == index) return;
 
+    StereoAiWidget::playGlassSoundByKey("app_tab", true);
     m_stack->setCurrentIndex(index);
     if (m_tabLoadingOverlay) {
         if (m_loadingTabIndex == index) {
@@ -1211,8 +1246,9 @@ void MainWindow::switchTab(int index) {
             next->setGraphicsEffect(eff);
         }
         auto* fade = new QPropertyAnimation(eff, "opacity", next);
-        fade->setDuration(180);
-        fade->setStartValue(0.35);
+        fade->setDuration(210);
+        fade->setStartValue(0.72);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
         fade->setEndValue(1.0);
         fade->setEasingCurve(QEasingCurve::OutCubic);
         fade->start(QAbstractAnimation::DeleteWhenStopped);
@@ -1228,12 +1264,20 @@ QWidget* MainWindow::createSystemSettingsTab() {
     root->setSpacing(10);
 
     auto* headerRow = new QHBoxLayout();
-    auto* titleLbl = new QLabel("Настройки системы Windows 11", page);
+    const WinOsDetails curOsSys = WinVersionInfo::current();
+    auto* titleLbl = new QLabel(QString("Настройки системы %1").arg(curOsSys.isWin11() ? "Windows 11" : "Windows 10"), page);
     titleLbl->setStyleSheet("color: #FFFFFF; font-size: 20px; font-weight: 600;");
+
+    m_sysOsCompatOnlyCheck = new QCheckBox(
+        QString("Только для %1").arg(curOsSys.isWin11() ? "Win 11" : "Win 10"), page);
+    m_sysOsCompatOnlyCheck->setChecked(true);
+    m_sysOsCompatOnlyCheck->setToolTip("Скрывать параметры, предназначенные только для другой версии Windows (Win 10 / Win 11).");
+    m_sysOsCompatOnlyCheck->setStyleSheet("color: #60CDFF; font-size: 12px; font-weight: 600; margin-right: 10px;");
 
     auto* restartBtn = new PillExpandButton(makeFluentGlyphIcon("\uE777", QColor("#E2E8F0")), "Перезапустить Проводник", QColor("#94A3B8"), page);
     restartBtn->setCompactHeight(34);
     headerRow->addWidget(titleLbl, 1);
+    headerRow->addWidget(m_sysOsCompatOnlyCheck);
     headerRow->addWidget(restartBtn);
     root->addLayout(headerRow);
 
@@ -1289,6 +1333,10 @@ QWidget* MainWindow::createSystemSettingsTab() {
         QString txt = cur->text(0);
         reloadSystemTweaksList(txt == "Все категории" ? QString() : txt);
     });
+    connect(m_sysOsCompatOnlyCheck, &QCheckBox::toggled, this, [this](bool) {
+        QString txt = m_sysCatTree && m_sysCatTree->currentItem() ? m_sysCatTree->currentItem()->text(0) : QString();
+        reloadSystemTweaksList(txt == "Все категории" ? QString() : txt);
+    });
 
     reloadSystemTweaksList();
     return page;
@@ -1297,6 +1345,8 @@ QWidget* MainWindow::createSystemSettingsTab() {
 void MainWindow::reloadSystemTweaksList(const QString& categoryFilter) {
     if (!m_sysCardsLayout) return;
     m_systemTweaks = SystemTweaks::loadAllTweaks();
+    const WinOsDetails curOs = WinVersionInfo::current();
+    const bool filterCompat = m_sysOsCompatOnlyCheck && m_sysOsCompatOnlyCheck->isChecked();
 
     QLayoutItem* item;
     while ((item = m_sysCardsLayout->takeAt(0)) != nullptr) {
@@ -1304,15 +1354,24 @@ void MainWindow::reloadSystemTweaksList(const QString& categoryFilter) {
         delete item;
     }
 
+    int hiddenByOs = 0;
     for (int i = 0; i < m_systemTweaks.size(); ++i) {
         const auto& t = m_systemTweaks[i];
         if (!categoryFilter.isEmpty() && t.category != categoryFilter) continue;
 
+        const bool isOtherOs = (t.osSupport == "win11" && !curOs.isWin11()) ||
+                               (t.osSupport == "win10" && !curOs.isWin10());
+        if (filterCompat && isOtherOs) {
+            ++hiddenByOs;
+            continue;
+        }
+
         auto* card = new QFrame(this);
         card->setStyleSheet(
-            "QFrame { background-color: rgba(255,255,255,0.055); "
-            "border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; }"
-            "QFrame:hover { border-color: rgba(96,205,255,0.28); }"
+            isOtherOs
+                ? "QFrame { background-color: rgba(255,196,60,0.045); border: 1px solid rgba(255,196,60,0.22); border-radius: 8px; }"
+                : "QFrame { background-color: rgba(255,255,255,0.055); border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; }"
+                  "QFrame:hover { border-color: rgba(96,205,255,0.28); }"
         );
         auto* cardCol = new QVBoxLayout(card);
         cardCol->setContentsMargins(12, 6, 12, 6);
@@ -1326,10 +1385,27 @@ void MainWindow::reloadSystemTweaksList(const QString& categoryFilter) {
         expandBtn->setCheckable(true);
         expandBtn->setCursor(Qt::PointingHandCursor);
         expandBtn->setStyleSheet(
-            "QPushButton { text-align: left; color: #FFFFFF; font-size: 13px; font-weight: 600; "
-            "border: none; background: transparent; padding: 4px 2px; }"
-            "QPushButton:hover { color: #7AD6FF; }"
+            QString("QPushButton { text-align: left; color: %1; font-size: 13px; font-weight: 600; "
+                    "border: none; background: transparent; padding: 4px 2px; }"
+                    "QPushButton:hover { color: #7AD6FF; }")
+                .arg(isOtherOs ? "rgba(255,255,255,0.62)" : "#FFFFFF")
         );
+
+        QLabel* osBadge = nullptr;
+        if (t.osSupport == "win11" || t.osSupport == "win10") {
+            const bool is11 = (t.osSupport == "win11");
+            osBadge = new QLabel(is11 ? (isOtherOs ? "⚠ Только Win 11" : "Win 11")
+                                      : (isOtherOs ? "⚠ Только Win 10" : "Win 10"), card);
+            const QString cHex = isOtherOs ? "#FBBF24" : (is11 ? "#A78BFA" : "#2DD4BF");
+            const QString cBg  = isOtherOs ? "rgba(251,191,36,0.14)" : (is11 ? "rgba(167,139,250,0.16)" : "rgba(45,212,191,0.16)");
+            osBadge->setStyleSheet(
+                QString("color: %1; font-size: 10.5px; font-weight: 600; background: %2; "
+                        "border: 1px solid %1; border-radius: 10px; padding: 2px 7px;").arg(cHex, cBg)
+            );
+            osBadge->setToolTip(isOtherOs
+                ? QString("Этот параметр предназначен для %1 и может не работать в вашей текущей ОС.").arg(is11 ? "Windows 11" : "Windows 10")
+                : QString("Специальный параметр для %1.").arg(is11 ? "Windows 11" : "Windows 10"));
+        }
 
         auto* catBadge = new QLabel(t.category, card);
         catBadge->setStyleSheet(
@@ -1379,8 +1455,19 @@ void MainWindow::reloadSystemTweaksList(const QString& categoryFilter) {
             anim->start(QAbstractAnimation::DeleteWhenStopped);
         });
 
-        connect(toggle, &QAbstractButton::toggled, this, [this, i, toggle](bool checked) {
+        connect(toggle, &QAbstractButton::toggled, this, [this, i, toggle, isOtherOs](bool checked) {
             if (i < 0 || i >= m_systemTweaks.size()) return;
+            if (isOtherOs) {
+                const QString targetOs = (m_systemTweaks[i].osSupport == "win11") ? "Windows 11" : "Windows 10";
+                auto ans = QMessageBox::warning(this, "Несовместимый параметр",
+                    QString("Параметр «%1» предназначен для %2.\nНа вашей текущей версии Windows он может не дать эффекта.\n\nВсё равно применить?")
+                        .arg(m_systemTweaks[i].title, targetOs),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+                if (ans != QMessageBox::Yes) {
+                    toggle->setCheckedInstant(!checked);
+                    return;
+                }
+            }
             if (!promptRestoreBeforeCriticalChange(QString("Изменение системного параметра «%1»").arg(m_systemTweaks[i].title))) {
                 toggle->setCheckedInstant(!checked);
                 return;
@@ -1397,6 +1484,7 @@ void MainWindow::reloadSystemTweaksList(const QString& categoryFilter) {
         });
 
         row->addWidget(expandBtn, 1);
+        if (osBadge) row->addWidget(osBadge);
         row->addWidget(catBadge);
         cardCol->addLayout(row);
         cardCol->addWidget(detailsWrap);
@@ -3598,7 +3686,7 @@ QWidget* MainWindow::createStartupTab() {
     connect(startupTrayTick, &QTimer::timeout, this, [this, startupTrayTick]() {
         if (!m_startupRestoreTimer || !m_startupRestoreTimer->isActive()) {
             startupTrayTick->stop();
-            if (m_translatorTray) m_translatorTray->setToolTip("StereoTweaker Win11");
+            if (m_translatorTray) m_translatorTray->setToolTip("StereoTweaker Win2027");
             return;
         }
         int minsLeft = qMax(1, m_startupRestoreTimer->remainingTime() / 60000);
@@ -3617,7 +3705,7 @@ QWidget* MainWindow::createStartupTab() {
             m_startupFeedbackLabel->setText("⏰ Таймер истёк: " + sum);
         }
         if (m_translatorTray) {
-            m_translatorTray->setToolTip("StereoTweaker Win11");
+            m_translatorTray->setToolTip("StereoTweaker Win2027");
             m_translatorTray->showMessage("StereoTweaker — Автозапуск", "⏰ Таймер истёк: " + sum, QSystemTrayIcon::Information, 5000);
         }
     });
@@ -3712,7 +3800,7 @@ QWidget* MainWindow::createStartupTab() {
     // Иконка профилей автозапуска в системном трее
     if (QSystemTrayIcon::isSystemTrayAvailable() && !m_startupTray) {
         m_startupTray = new QSystemTrayIcon(StereoTalkEngine::createCrispStartupIcon(), this);
-        m_startupTray->setToolTip("StereoTweaker Win11 — Профили автозапуска и разгрузка ОЗУ");
+        m_startupTray->setToolTip("StereoTweaker Win2027 — Профили автозапуска и разгрузка ОЗУ");
         auto* sMenu = new QMenu(this);
         sMenu->setStyleSheet("QMenu { background-color: #1B212E; color: #FFFFFF; border: 1px solid rgba(108,203,95,0.40); border-radius: 8px; padding: 4px; } QMenu::item { padding: 6px 14px; border-radius: 5px; } QMenu::item:selected { background-color: rgba(108,203,95,0.22); }");
         for (const auto& pr : StartupManager::loadProfiles()) {
@@ -6236,6 +6324,17 @@ QWidget* MainWindow::createModsTab() {
     m_onlyFavoritesCheck = new QCheckBox("Избранные ★", page);
     m_onlyFavoritesCheck->setStyleSheet("color: #FCE100; font-size: 12px; font-weight: 600;");
 
+    const WinOsDetails curOsMods = WinVersionInfo::current();
+    m_modsOsCompatOnlyCheck = new QCheckBox(
+        QString("Только для %1").arg(curOsMods.isWin11() ? "Win 11" : "Win 10"), page);
+    m_modsOsCompatOnlyCheck->setChecked(true);
+    m_modsOsCompatOnlyCheck->setToolTip("Скрывать моды Windhawk, предназначенные только для другой версии Windows (работает в обеих вкладках).");
+    m_modsOsCompatOnlyCheck->setStyleSheet("color: #2DD4BF; font-size: 12px; font-weight: 600;");
+    connect(m_modsOsCompatOnlyCheck, &QCheckBox::toggled, this, [this](bool) {
+        reloadModsTable();
+        populateCatalogTable();
+    });
+
     auto* resetFiltersBtn = new QPushButton("Сбросить", page);
     resetFiltersBtn->setCursor(Qt::PointingHandCursor);
     resetFiltersBtn->setToolTip("Сбросить все фильтры, поиск и сортировку");
@@ -6267,6 +6366,7 @@ QWidget* MainWindow::createModsTab() {
     filterRow->addWidget(m_modsSortCombo);
     filterRow->addWidget(m_modsSearchEdit, 1);
     filterRow->addWidget(m_onlyFavoritesCheck);
+    filterRow->addWidget(m_modsOsCompatOnlyCheck);
     filterRow->addWidget(conflictsBtn);
     filterRow->addWidget(resetFiltersBtn);
     layout->addLayout(filterRow);
@@ -7241,6 +7341,8 @@ void MainWindow::reloadModsTable() {
     m_mods = WindhawkBridge::loadMods();
 
     bool onlyFav = m_onlyFavoritesCheck && m_onlyFavoritesCheck->isChecked();
+    const bool onlyOsCompat = m_modsOsCompatOnlyCheck && m_modsOsCompatOnlyCheck->isChecked();
+    const WinOsDetails curOs = WinVersionInfo::current();
     QString selectedCat = m_modsCategoryCombo ? m_modsCategoryCombo->currentText() : QString("Все категории");
     int stateFilter = m_modsStateFilterCombo ? m_modsStateFilterCombo->currentIndex() : 0;
     int sortMode = m_modsSortCombo ? m_modsSortCombo->currentIndex() : 0;
@@ -7254,6 +7356,10 @@ void MainWindow::reloadModsTable() {
             if (!m.isInstalled) continue;
             if (!ignoreCategory) ++totalInstalled;
             if (onlyFav && !m.isFavorite) continue;
+            if (onlyOsCompat) {
+                if (m.osCompat == "win11" && !curOs.isWin11()) continue;
+                if (m.osCompat == "win10" && !curOs.isWin10()) continue;
+            }
             const QString ovCat = WindhawkBridge::modCategoryOverride(m.id);
             const QString effCat = ovCat.isEmpty() ? m.category : ovCat;
             if (!ignoreCategory && !selectedCat.isEmpty() && selectedCat != "Все категории" && effCat != selectedCat) continue;
@@ -7338,7 +7444,12 @@ void MainWindow::reloadModsTable() {
         chkFav->setData(Qt::UserRole + 1, m.isFavorite ? 1 : 0);
         chkFav->setForeground(m.isFavorite ? QColor("#FCE100") : QColor(255, 255, 255, 130));
 
-        auto* titleItem = new NumericSortItem(modCategoryFluentIcon(m.category), m.title);
+        QString modDisplayTitle = m.title;
+        if (m.osCompat == "win11") modDisplayTitle += "  [Win 11]";
+        else if (m.osCompat == "win10") modDisplayTitle += "  [Win 10]";
+        auto* titleItem = new NumericSortItem(modCategoryFluentIcon(m.category), modDisplayTitle);
+        if (m.osCompat == "win11" && !curOs.isWin11()) titleItem->setForeground(QColor("#FBBF24"));
+        else if (m.osCompat == "win10" && !curOs.isWin10()) titleItem->setForeground(QColor("#FBBF24"));
         auto* catItem = new NumericSortItem(m.category);
         catItem->setForeground(QColor("#9BD8FF"));
         catItem->setToolTip("Нажмите ЛКМ или ПКМ, чтобы отправить мод в другую категорию");
@@ -7451,6 +7562,8 @@ void MainWindow::loadWindhawkCatalogAsync(bool forceRefresh) {
 void MainWindow::populateCatalogTable() {
     if (!m_catalogTable) return;
     const int filterMode = m_catalogFilterCombo ? m_catalogFilterCombo->currentIndex() : 0;
+    const bool onlyOsCompat = m_modsOsCompatOnlyCheck && m_modsOsCompatOnlyCheck->isChecked();
+    const WinOsDetails curOs = WinVersionInfo::current();
     const QString selectedCat = m_modsCategoryCombo ? m_modsCategoryCombo->currentText() : QString("Все категории");
     const QString query = m_modsSearchEdit ? m_modsSearchEdit->text().trimmed() : QString();
 
@@ -7466,6 +7579,10 @@ void MainWindow::populateCatalogTable() {
             }
             if (filterMode == 0 && m.installed && !(includeInstalledOnSearch && !query.isEmpty())) continue;
             if (filterMode == 2 && !m.hasUpdate) continue;
+            if (onlyOsCompat) {
+                if (m.osCompat == "win11" && !curOs.isWin11()) continue;
+                if (m.osCompat == "win10" && !curOs.isWin10()) continue;
+            }
             const QString ovCat = WindhawkBridge::modCategoryOverride(m.id);
             const QString effCat = ovCat.isEmpty() ? m.category : ovCat;
             if (!ignoreCategory && !selectedCat.isEmpty() && selectedCat != "Все категории" && effCat != selectedCat) continue;
@@ -7504,8 +7621,13 @@ void MainWindow::populateCatalogTable() {
         int row = m_catalogTable->rowCount();
         m_catalogTable->insertRow(row);
 
-        auto* nameItem = new QTableWidgetItem(m.name);
+        QString catNameTxt = m.name;
+        if (m.osCompat == "win11") catNameTxt += "  [Win 11]";
+        else if (m.osCompat == "win10") catNameTxt += "  [Win 10]";
+        auto* nameItem = new QTableWidgetItem(catNameTxt);
         nameItem->setData(Qt::UserRole, idx);
+        if (m.osCompat == "win11" && !curOs.isWin11()) nameItem->setForeground(QColor("#FBBF24"));
+        else if (m.osCompat == "win10" && !curOs.isWin10()) nameItem->setForeground(QColor("#FBBF24"));
         nameItem->setToolTip(m.id + "\n" + m.description);
 
         const QString ovCatRow = WindhawkBridge::modCategoryOverride(m.id);
@@ -8904,8 +9026,8 @@ QWidget* MainWindow::createAiTab() {
     sideL->addWidget(brandSub);
 
     auto* pages = new QStackedWidget(shell);
-    const QStringList navNames{"Обзор", "История", "Команды", "Скиллы", "Модели", "Настройки", "Как пользоваться"};
-    const QStringList navGlyphs{"\uE80F", "\uE81C", "\uE756", "\uE945", "\uE950", "\uE713", "\uE897"};
+    const QStringList navNames{"Чат", "История", "Команды", "Скиллы", "Модели", "Настройки", "Как пользоваться"};
+    const QStringList navGlyphs{"\uE8BD", "\uE81C", "\uE756", "\uE945", "\uE950", "\uE713", "\uE897"};
     auto* grp = new QButtonGroup(side);
     for (int i = 0; i < navNames.size(); ++i) {
         auto* b = new QPushButton(navNames[i], side);
@@ -8936,64 +9058,123 @@ QWidget* MainWindow::createAiTab() {
         "QLabel{border:none;background:transparent;}"
         "QCheckBox{border:none;background:transparent;color:#E6F2FF;font-size:12.5px;}");
 
-    // ─── 0: ОБЗОР ───
+    // ─── 0: ЧАТ (список чатов, папки, цвета, поиск, пароли + переписка) ───
     auto* overviewPage = new QWidget(pages);
-    auto* layout = new QVBoxLayout(overviewPage);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
+    auto* chatRootH = new QHBoxLayout(overviewPage);
+    chatRootH->setContentsMargins(0, 0, 0, 0);
+    chatRootH->setSpacing(10);
 
-    auto* statusCard = new QFrame(overviewPage);
+    // Левая колонка: папки и список чатов
+    auto* chatSideFrame = new QFrame(overviewPage);
+    chatSideFrame->setFixedWidth(258);
+    chatSideFrame->setStyleSheet("QFrame{background:rgba(255,255,255,0.035);border:1px solid rgba(96,205,255,0.16);border-radius:12px;}QLabel{border:none;background:transparent;}");
+    auto* csL = new QVBoxLayout(chatSideFrame);
+    csL->setContentsMargins(8, 8, 8, 8);
+    csL->setSpacing(6);
+
+    auto* csBtnRow = new QHBoxLayout();
+    csBtnRow->setSpacing(5);
+    auto* newChatBtn = new QPushButton("+ Чат", chatSideFrame);
+    newChatBtn->setCursor(Qt::PointingHandCursor);
+    newChatBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:7px;padding:5px 10px;font-size:11.5px;font-weight:700;}QPushButton:hover{background:#82DAFF;}");
+    auto* newFolderBtn = new QPushButton("+ Папка", chatSideFrame);
+    newFolderBtn->setCursor(Qt::PointingHandCursor);
+    newFolderBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#CFE9FF;border:1px solid rgba(96,205,255,0.35);border-radius:7px;padding:5px 8px;font-size:11.5px;font-weight:600;}QPushButton:hover{background:rgba(96,205,255,0.28);}");
+    auto* lockAllBtn = new QPushButton("🔒", chatSideFrame);
+    lockAllBtn->setFixedWidth(30);
+    lockAllBtn->setToolTip("Заблокировать все защищённые паролем чаты и папки");
+    lockAllBtn->setCursor(Qt::PointingHandCursor);
+    lockAllBtn->setStyleSheet("QPushButton{background:rgba(251,191,36,0.15);color:#FBBF24;border:1px solid rgba(251,191,36,0.35);border-radius:7px;padding:5px;}QPushButton:hover{background:rgba(251,191,36,0.28);}");
+    csBtnRow->addWidget(newChatBtn, 1);
+    csBtnRow->addWidget(newFolderBtn, 1);
+    csBtnRow->addWidget(lockAllBtn);
+    csL->addLayout(csBtnRow);
+
+    auto* chatSearchEdit = new QLineEdit(chatSideFrame);
+    chatSearchEdit->setPlaceholderText("Поиск чатов и слов…");
+    chatSearchEdit->setClearButtonEnabled(true);
+    chatSearchEdit->setStyleSheet("QLineEdit{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(96,205,255,0.22);border-radius:7px;padding:5px 8px;font-size:11.5px;}");
+    csL->addWidget(chatSearchEdit);
+
+    auto* chatColorFilter = new QComboBox(chatSideFrame);
+    chatColorFilter->addItem("Все цвета", "__all__");
+    const QVector<QPair<QString, QString>> chatColors = {
+        {"Синий", "#60CDFF"}, {"Изумрудный", "#34D399"}, {"Фиолетовый", "#A78BFA"},
+        {"Янтарный", "#FBBF24"}, {"Розовый", "#F472B6"}, {"Красный", "#F87171"}
+    };
+    for (const auto& cc : chatColors) chatColorFilter->addItem("● " + cc.first, cc.second);
+    chatColorFilter->setStyleSheet("QComboBox{background:rgba(255,255,255,0.06);color:#E6F2FF;border:1px solid rgba(255,255,255,0.14);border-radius:7px;padding:4px 8px;font-size:11px;}");
+    csL->addWidget(chatColorFilter);
+
+    auto* chatTree = new QTreeWidget(chatSideFrame);
+    chatTree->setHeaderHidden(true);
+    chatTree->setIndentation(14);
+    chatTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    chatTree->setStyleSheet(
+        "QTreeWidget{background:transparent;color:#EAF4FF;border:none;font-size:12px;}"
+        "QTreeWidget::item{padding:5px 4px;border-radius:6px;}"
+        "QTreeWidget::item:hover{background:rgba(96,205,255,0.10);}"
+        "QTreeWidget::item:selected{background:rgba(96,205,255,0.22);color:#FFFFFF;font-weight:600;}");
+    csL->addWidget(chatTree, 1);
+    chatRootH->addWidget(chatSideFrame);
+
+    // Правая колонка: сам чат и быстрые инструменты
+    auto* chatRightCol = new QWidget(overviewPage);
+    auto* layout = new QVBoxLayout(chatRightCol);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+    chatRootH->addWidget(chatRightCol, 1);
+
+    auto* statusCard = new QFrame(chatRightCol);
     statusCard->setStyleSheet(cardStyle);
     auto* sl = new QHBoxLayout(statusCard);
-    sl->setContentsMargins(14, 10, 14, 10);
-    m_aiStatusLbl = new QLabel("ИИ-бэкенд: проверка...", statusCard);
-    m_aiStatusLbl->setStyleSheet("color:#60CDFF;font-size:13px;font-weight:600;");
-    auto* detectBtn = new QPushButton("Проверить серверы", statusCard);
-    detectBtn->setIcon(makeFluentGlyphIcon("\uE72C", QColor("#FFFFFF")));
-    detectBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:8px;padding:6px 12px;font-size:12px;}");
-    auto* testWidgetBtn = new QPushButton("Тест виджета и звука", statusCard);
-    testWidgetBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#60CDFF;border:1px solid rgba(96,205,255,0.4);border-radius:8px;padding:6px 12px;font-size:12px;font-weight:600;}");
-    sl->addWidget(m_aiStatusLbl, 1);
+    sl->setContentsMargins(12, 8, 12, 8);
+    auto* activeChatLbl = new QLabel("💬 Новый чат", statusCard);
+    activeChatLbl->setStyleSheet("color:#FFFFFF;font-size:13.5px;font-weight:700;");
+    m_aiStatusLbl = new QLabel("ИИ: проверка...", statusCard);
+    m_aiStatusLbl->setStyleSheet("color:#60CDFF;font-size:11.5px;font-weight:600;");
+    auto* detectBtn = new QPushButton("↻", statusCard);
+    detectBtn->setFixedSize(28, 28);
+    detectBtn->setToolTip("Проверить подключение к ИИ");
+    detectBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:7px;font-size:13px;}");
+    auto* testWidgetBtn = new QPushButton("Тест виджета", statusCard);
+    testWidgetBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.35);border-radius:7px;padding:4px 10px;font-size:11.5px;font-weight:600;}");
+    sl->addWidget(activeChatLbl, 1);
+    sl->addWidget(m_aiStatusLbl);
     sl->addWidget(detectBtn);
     sl->addWidget(testWidgetBtn);
     layout->addWidget(statusCard);
 
     auto* actionsRow = new QHBoxLayout();
-    auto* analyzeBtn = new QPushButton("Анализ системы", overviewPage);
+    auto* analyzeBtn = new QPushButton("Анализ системы", chatRightCol);
     analyzeBtn->setIcon(makeFluentGlyphIcon("\uE9D9", QColor("#001F2A")));
-    analyzeBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:8px;padding:7px 14px;font-size:12.5px;font-weight:700;}");
-    auto* explainProcBtn = new QPushButton("Объяснить процесс...", overviewPage);
-    explainProcBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.09);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:8px;padding:7px 12px;font-size:12px;}");
-    auto* translateBtn = new QPushButton("Перевести (EN → RU)", overviewPage);
-    translateBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.14);color:#9FD8FF;border:1px solid rgba(96,205,255,0.35);border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;}");
-    auto* voiceAiBtn = new QPushButton("Живое общение", overviewPage);
+    analyzeBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;}");
+    auto* explainProcBtn = new QPushButton("Объяснить процесс…", chatRightCol);
+    explainProcBtn->setStyleSheet("QPushButton{background:rgba(255,255,255,0.09);color:#FFFFFF;border:1px solid rgba(255,255,255,0.16);border-radius:8px;padding:6px 10px;font-size:11.5px;}");
+    auto* translateBtn = new QPushButton("Перевести", chatRightCol);
+    translateBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.14);color:#9FD8FF;border:1px solid rgba(96,205,255,0.35);border-radius:8px;padding:6px 10px;font-size:11.5px;font-weight:600;}");
+    auto* voiceAiBtn = new QPushButton("Голос", chatRightCol);
     voiceAiBtn->setIcon(makeFluentGlyphIcon("\uE720", QColor("#001F2A")));
     voiceAiBtn->setCursor(Qt::PointingHandCursor);
     voiceAiBtn->setToolTip("Нажмите и говорите — Stereo Agent ответит текстом и голосом");
     voiceAiBtn->setStyleSheet(
-        "QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #38BDF8,stop:1 #60CDFF);color:#001F2A;border:none;border-radius:8px;padding:7px 14px;font-size:12.5px;font-weight:700;}"
+        "QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #38BDF8,stop:1 #60CDFF);color:#001F2A;border:none;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;}"
         "QPushButton:hover{background:#82DAFF;}");
+    m_aiGlobalTrCheck = new QCheckBox("Переводчик выделения", chatRightCol);
+    m_aiGlobalTrCheck->setChecked(m_selTranslator ? m_selTranslator->isEnabled() : SelectionTranslator::loadEnabledSetting());
+    m_aiGlobalTrCheck->setStyleSheet("color:#CFE9FF;font-size:11.5px;");
+    auto* trTestBtn = new QPushButton("Тест", chatRightCol);
+    trTestBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.14);color:#CFE9FF;border:1px solid rgba(96,205,255,0.3);border-radius:6px;padding:4px 8px;font-size:11px;}");
     actionsRow->addWidget(analyzeBtn);
     actionsRow->addWidget(explainProcBtn);
     actionsRow->addWidget(translateBtn);
     actionsRow->addWidget(voiceAiBtn);
     actionsRow->addStretch();
+    actionsRow->addWidget(m_aiGlobalTrCheck);
+    actionsRow->addWidget(trTestBtn);
     layout->addLayout(actionsRow);
 
-    auto* trCard = new QFrame(overviewPage);
-    trCard->setStyleSheet(cardStyle);
-    auto* trcl = new QHBoxLayout(trCard);
-    trcl->setContentsMargins(12, 7, 12, 7);
-    m_aiGlobalTrCheck = new QCheckBox("Переводчик при выделении текста (поверх всех окон)", trCard);
-    m_aiGlobalTrCheck->setChecked(m_selTranslator ? m_selTranslator->isEnabled() : SelectionTranslator::loadEnabledSetting());
-    auto* trTestBtn = new QPushButton("Тест окна", trCard);
-    trTestBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#CFE9FF;border:1px solid rgba(96,205,255,0.35);border-radius:6px;padding:4px 10px;font-size:11px;}");
-    trcl->addWidget(m_aiGlobalTrCheck);
-    trcl->addStretch();
-    trcl->addWidget(trTestBtn);
-    layout->addWidget(trCard);
-
-    m_aiProgressBar = new QProgressBar(overviewPage);
+    m_aiProgressBar = new QProgressBar(chatRightCol);
     m_aiProgressBar->setRange(0, 0);
     m_aiProgressBar->setFixedHeight(4);
     m_aiProgressBar->setTextVisible(false);
@@ -9001,36 +9182,324 @@ QWidget* MainWindow::createAiTab() {
     m_aiProgressBar->setStyleSheet("QProgressBar{background:rgba(255,255,255,0.08);border-radius:2px;}QProgressBar::chunk{background:#60CDFF;border-radius:2px;}");
     layout->addWidget(m_aiProgressBar);
 
-    m_aiOutputEdit = new QTextEdit(overviewPage);
+    m_aiOutputEdit = new QTextEdit(chatRightCol);
     m_aiOutputEdit->setReadOnly(true);
     m_aiOutputEdit->setPlaceholderText(
-        "Здесь появится ответ Stereo Agent, анализ системы или перевод.\n\n"
-        "• ПКМ по плавающему шару — быстрые капсулы с программами и командами\n"
-        "• При музыке через ~2.5 сек выезжает 3D-кнопка паузы/плей\n"
-        "• Выделите любой текст — можно перевести поверх всех окон");
+        "Выберите чат слева или напишите первый вопрос — чат создастся и сохранится автоматически.\n\n"
+        "• ПКМ по чату или папке — переименовать, выбрать цвет, перенести в папку или защитить паролем.");
     m_aiOutputEdit->setStyleSheet("QTextEdit{background:rgba(255,255,255,0.04);color:#FFFFFF;border:1px solid rgba(96,205,255,0.16);border-radius:12px;padding:12px;font-size:13px;}");
     layout->addWidget(m_aiOutputEdit, 1);
 
     auto* askRow = new QHBoxLayout();
-    m_aiPromptEdit = new QLineEdit(overviewPage);
-    m_aiPromptEdit->setPlaceholderText("Спросите Stereo Agent о Windows 11, службах, ошибках или введите команду...");
+    m_aiPromptEdit = new QLineEdit(chatRightCol);
+    m_aiPromptEdit->setPlaceholderText("Напишите сообщение в чат Stereo Agent...");
     m_aiPromptEdit->setStyleSheet("QLineEdit{background:rgba(255,255,255,0.07);color:#FFFFFF;border:1px solid rgba(96,205,255,0.28);border-radius:10px;padding:9px 12px;font-size:12.5px;}");
-    auto* sendBtn = new QPushButton("Спросить", overviewPage);
+    auto* sendBtn = new QPushButton("Отправить", chatRightCol);
     sendBtn->setIcon(makeFluentGlyphIcon("\uE724", QColor("#001F2A")));
     sendBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:10px;padding:9px 18px;font-size:12.5px;font-weight:700;}");
     askRow->addWidget(m_aiPromptEdit, 1);
     askRow->addWidget(sendBtn);
     layout->addLayout(askRow);
 
-    // ─── 1: ИСТОРИЯ ───
+    auto activeChatIdPtr = std::make_shared<QString>();
+    auto makeColorDotIcon = [](const QString& hex, bool locked) -> QIcon {
+        QPixmap pm(14, 14);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(QColor(hex.isEmpty() ? "#60CDFF" : hex));
+        p.setPen(QPen(QColor(255, 255, 255, 110), 1));
+        p.drawEllipse(2, 2, 10, 10);
+        if (locked) {
+            p.setBrush(QColor("#FBBF24"));
+            p.setPen(Qt::NoPen);
+            p.drawRect(5, 6, 4, 4);
+        }
+        return QIcon(pm);
+    };
+
+    auto renderActiveChat = [this, activeChatIdPtr, activeChatLbl]() {
+        auto& store = StereoChatStore::instance();
+        const ChatSession* s = store.findSession(*activeChatIdPtr);
+        if (!s) {
+            activeChatLbl->setText("💬 Новый чат");
+            if (m_aiOutputEdit) m_aiOutputEdit->clear();
+            return;
+        }
+        const bool locked = store.isSessionLocked(s->id);
+        const bool prot = store.isSessionProtected(s->id);
+        activeChatLbl->setText((prot ? (locked ? "🔒 " : "🔓 ") : "💬 ") + s->title);
+        if (locked) {
+            if (m_aiOutputEdit) {
+                m_aiOutputEdit->setHtml("<div style='padding:24px;text-align:center;color:#FBBF24;'>"
+                                        "<h3>🔒 Чат защищён паролем</h3>"
+                                        "<p style='color:#9BB3CE;'>Нажмите на этот чат в списке слева, чтобы ввести пароль и расшифровать переписку.</p></div>");
+            }
+            return;
+        }
+        QString html;
+        for (const auto& m : s->messages) {
+            const QString ts = QDateTime::fromMSecsSinceEpoch(m.timestampMs).toString("dd.MM HH:mm");
+            const bool isUser = (m.role == "user");
+            html += QString("<div style='margin-bottom:10px;padding:10px 12px;background:%1;border-radius:10px;'>"
+                            "<div style='color:%2;font-size:11px;font-weight:700;'>%3 <span style='color:#7E97B8;font-weight:400;'>· %4%5</span></div>"
+                            "<div style='color:#EAF4FF;margin-top:4px;white-space:pre-wrap;'>%6</div></div>")
+                        .arg(isUser ? "rgba(96,205,255,0.12)" : "rgba(255,255,255,0.055)",
+                             isUser ? "#60CDFF" : "#7CE070",
+                             isUser ? "Вы" : "Stereo Agent",
+                             ts,
+                             m.provider.isEmpty() ? QString() : (" · " + m.provider.toHtmlEscaped()),
+                             m.text.toHtmlEscaped().replace("\n", "<br>"));
+        }
+        if (m_aiOutputEdit) {
+            m_aiOutputEdit->setHtml(html.isEmpty()
+                ? "<p style='color:#8A9BB5;'>Чат пуст. Напишите первый вопрос ниже.</p>"
+                : html);
+            QTextCursor tc = m_aiOutputEdit->textCursor();
+            tc.movePosition(QTextCursor::End);
+            m_aiOutputEdit->setTextCursor(tc);
+        }
+    };
+
+    auto rebuildChatTree = [chatTree, chatSearchEdit, chatColorFilter, activeChatIdPtr, makeColorDotIcon]() {
+        auto& store = StereoChatStore::instance();
+        const QString q = chatSearchEdit->text().trimmed();
+        const QString cFilter = chatColorFilter->currentData().toString();
+        chatTree->blockSignals(true);
+        chatTree->clear();
+
+        auto sessionMatches = [&](const ChatSession& s) -> bool {
+            const QString col = store.effectiveSessionColor(s);
+            if (cFilter != "__all__" && col.compare(cFilter, Qt::CaseInsensitive) != 0) return false;
+            if (q.isEmpty()) return true;
+            if (store.isSessionLocked(s.id)) return false; // скрыты из поиска до разблокировки
+            if (s.title.contains(q, Qt::CaseInsensitive)) return true;
+            for (const auto& m : s.messages) {
+                if (m.text.contains(q, Qt::CaseInsensitive)) return true;
+            }
+            return false;
+        };
+
+        QHash<QString, QTreeWidgetItem*> folderItems;
+        for (const auto& f : store.folders()) {
+            const bool fLocked = store.isFolderLocked(f.id);
+            auto* fi = new QTreeWidgetItem(chatTree);
+            fi->setText(0, QString("📁 %1%2").arg(f.name, f.hasPassword() ? (fLocked ? " 🔒" : " 🔓") : ""));
+            fi->setIcon(0, makeColorDotIcon(f.colorHex, fLocked));
+            fi->setData(0, Qt::UserRole, "folder");
+            fi->setData(0, Qt::UserRole + 1, f.id);
+            fi->setExpanded(true);
+            folderItems.insert(f.id, fi);
+        }
+
+        QTreeWidgetItem* toSelect = nullptr;
+        for (const auto& s : store.sessions()) {
+            if (!sessionMatches(s)) continue;
+            QTreeWidgetItem* parentIt = folderItems.value(s.folderId, nullptr);
+            auto* si = parentIt ? new QTreeWidgetItem(parentIt) : new QTreeWidgetItem(chatTree);
+            const bool locked = store.isSessionLocked(s.id);
+            const bool prot = store.isSessionProtected(s.id);
+            si->setText(0, (prot ? (locked ? "🔒 " : "🔓 ") : "") + s.title);
+            si->setIcon(0, makeColorDotIcon(store.effectiveSessionColor(s), locked));
+            si->setData(0, Qt::UserRole, "chat");
+            si->setData(0, Qt::UserRole + 1, s.id);
+            if (s.id == *activeChatIdPtr) toSelect = si;
+        }
+        if (toSelect) chatTree->setCurrentItem(toSelect);
+        chatTree->blockSignals(false);
+    };
+
+    if (!StereoChatStore::instance().sessions().isEmpty()) {
+        *activeChatIdPtr = StereoChatStore::instance().sessions().first().id;
+    }
+    rebuildChatTree();
+    renderActiveChat();
+
+    connect(newChatBtn, &QPushButton::clicked, this, [activeChatIdPtr, rebuildChatTree, renderActiveChat, chatTree]() {
+        QString folderId;
+        if (auto* cur = chatTree->currentItem()) {
+            if (cur->data(0, Qt::UserRole).toString() == "folder") folderId = cur->data(0, Qt::UserRole + 1).toString();
+            else if (auto* p = cur->parent()) folderId = p->data(0, Qt::UserRole + 1).toString();
+        }
+        *activeChatIdPtr = StereoChatStore::instance().createSession(QString(), folderId);
+        rebuildChatTree();
+        renderActiveChat();
+        emit StereoAiWidget::instance().chatsChanged();
+    });
+    connect(newFolderBtn, &QPushButton::clicked, this, [this, rebuildChatTree]() {
+        bool ok = false;
+        QString name = QInputDialog::getText(this, "Новая папка чатов", "Название папки:", QLineEdit::Normal, "", &ok);
+        if (ok && !name.trimmed().isEmpty()) {
+            StereoChatStore::instance().createFolder(name.trimmed());
+            rebuildChatTree();
+            emit StereoAiWidget::instance().chatsChanged();
+        }
+    });
+    connect(lockAllBtn, &QPushButton::clicked, this, [rebuildChatTree, renderActiveChat]() {
+        StereoChatStore::instance().lockAll();
+        rebuildChatTree();
+        renderActiveChat();
+    });
+    connect(chatSearchEdit, &QLineEdit::textChanged, this, [rebuildChatTree](const QString&) { rebuildChatTree(); });
+    connect(chatColorFilter, qOverload<int>(&QComboBox::currentIndexChanged), this, [rebuildChatTree](int) { rebuildChatTree(); });
+    connect(&StereoAiWidget::instance(), &StereoAiWidget::chatsChanged, this, [rebuildChatTree, renderActiveChat]() {
+        rebuildChatTree();
+        renderActiveChat();
+    });
+
+    connect(chatTree, &QTreeWidget::itemClicked, this, [this, activeChatIdPtr, rebuildChatTree, renderActiveChat](QTreeWidgetItem* item, int) {
+        if (!item) return;
+        const QString kind = item->data(0, Qt::UserRole).toString();
+        const QString id = item->data(0, Qt::UserRole + 1).toString();
+        auto& store = StereoChatStore::instance();
+        if (kind == "folder") {
+            if (store.isFolderLocked(id)) {
+                bool ok = false;
+                QString pw = QInputDialog::getText(this, "Папка защищена паролем", "Введите пароль для разблокировки папки:", QLineEdit::Password, "", &ok);
+                if (ok) {
+                    if (!store.unlockFolder(id, pw)) QMessageBox::warning(this, "Пароль", "Неверный пароль.");
+                    else { rebuildChatTree(); renderActiveChat(); }
+                }
+            }
+            return;
+        }
+        if (kind == "chat") {
+            if (store.isSessionLocked(id)) {
+                bool ok = false;
+                QString pw = QInputDialog::getText(this, "Чат защищён паролем", "Введите пароль для расшифровки чата:", QLineEdit::Password, "", &ok);
+                if (!ok) return;
+                if (!store.unlockSession(id, pw)) {
+                    QMessageBox::warning(this, "Пароль", "Неверный пароль.");
+                    return;
+                }
+                rebuildChatTree();
+            }
+            *activeChatIdPtr = id;
+            renderActiveChat();
+        }
+    });
+
+    connect(chatTree, &QTreeWidget::customContextMenuRequested, this, [this, chatTree, chatColors, activeChatIdPtr, rebuildChatTree, renderActiveChat](const QPoint& pos) {
+        QTreeWidgetItem* item = chatTree->itemAt(pos);
+        if (!item) return;
+        const QString kind = item->data(0, Qt::UserRole).toString();
+        const QString id = item->data(0, Qt::UserRole + 1).toString();
+        auto& store = StereoChatStore::instance();
+        QMenu menu(this);
+        if (kind == "folder") {
+            const ChatFolder* f = store.findFolder(id);
+            if (!f) return;
+            menu.addAction("✎ Переименовать папку", [this, id, f, rebuildChatTree]() {
+                bool ok = false;
+                QString n = QInputDialog::getText(this, "Переименовать папку", "Новое название:", QLineEdit::Normal, f->name, &ok);
+                if (ok && !n.trimmed().isEmpty()) { StereoChatStore::instance().renameFolder(id, n); rebuildChatTree(); }
+            });
+            QMenu* colM = menu.addMenu("🎨 Цвет папки");
+            for (const auto& cc : chatColors) {
+                colM->addAction("● " + cc.first, [id, cc, rebuildChatTree]() {
+                    StereoChatStore::instance().setFolderColor(id, cc.second);
+                    rebuildChatTree();
+                });
+            }
+            if (!store.isFolderLocked(id)) {
+                menu.addAction(f->hasPassword() ? "🔓 Снять пароль с папки" : "🔒 Установить пароль на папку", [this, id, f, rebuildChatTree, renderActiveChat]() {
+                    if (f->hasPassword()) {
+                        StereoChatStore::instance().setFolderPassword(id, QString());
+                    } else {
+                        bool ok = false;
+                        QString pw = QInputDialog::getText(this, "Пароль на папку", "Введите пароль (все чаты внутри зашифруются):", QLineEdit::Password, "", &ok);
+                        if (ok && !pw.isEmpty()) StereoChatStore::instance().setFolderPassword(id, pw);
+                    }
+                    rebuildChatTree(); renderActiveChat();
+                });
+                if (f->hasPassword()) {
+                    menu.addAction("🔒 Заблокировать папку сейчас", [id, rebuildChatTree, renderActiveChat]() {
+                        StereoChatStore::instance().lockFolder(id); rebuildChatTree(); renderActiveChat();
+                    });
+                }
+            }
+            menu.addSeparator();
+            if (store.isFolderLocked(id)) {
+                QAction* lockInfo = menu.addAction("🔒 Папка заблокирована — удаление недоступно");
+                lockInfo->setEnabled(false);
+            } else {
+                menu.addAction("🗑 Удалить папку (чаты перенесутся в корень)", [id, rebuildChatTree]() {
+                    StereoChatStore::instance().deleteFolder(id, false); rebuildChatTree();
+                });
+            }
+        } else if (kind == "chat") {
+            const ChatSession* s = store.findSession(id);
+            if (!s) return;
+            menu.addAction("✎ Переименовать чат", [this, id, s, rebuildChatTree, renderActiveChat]() {
+                bool ok = false;
+                QString n = QInputDialog::getText(this, "Переименовать чат", "Новое название:", QLineEdit::Normal, s->title, &ok);
+                if (ok && !n.trimmed().isEmpty()) { StereoChatStore::instance().renameSession(id, n); rebuildChatTree(); renderActiveChat(); }
+            });
+            QMenu* mvM = menu.addMenu("📁 Переместить в папку");
+            mvM->addAction("(Без папки / корень)", [id, rebuildChatTree]() {
+                StereoChatStore::instance().moveSessionToFolder(id, QString()); rebuildChatTree();
+            });
+            for (const auto& f : store.folders()) {
+                mvM->addAction("📁 " + f.name, [id, f, rebuildChatTree]() {
+                    StereoChatStore::instance().moveSessionToFolder(id, f.id); rebuildChatTree();
+                });
+            }
+            QMenu* colM = menu.addMenu("🎨 Цвет чата");
+            for (const auto& cc : chatColors) {
+                colM->addAction("● " + cc.first, [id, cc, rebuildChatTree]() {
+                    StereoChatStore::instance().setSessionColor(id, cc.second); rebuildChatTree();
+                });
+            }
+            if (!store.isSessionLocked(id)) {
+                menu.addAction(s->hasOwnPassword() ? "🔓 Снять пароль с чата" : "🔒 Установить пароль на чат", [this, id, s, rebuildChatTree, renderActiveChat]() {
+                    if (s->hasOwnPassword()) {
+                        StereoChatStore::instance().setSessionPassword(id, QString());
+                    } else {
+                        bool ok = false;
+                        QString pw = QInputDialog::getText(this, "Пароль на чат", "Введите пароль для шифрования чата:", QLineEdit::Password, "", &ok);
+                        if (ok && !pw.isEmpty()) StereoChatStore::instance().setSessionPassword(id, pw);
+                    }
+                    rebuildChatTree(); renderActiveChat();
+                });
+                if (store.isSessionProtected(id)) {
+                    menu.addAction("🔒 Заблокировать сейчас", [id, rebuildChatTree, renderActiveChat]() {
+                        StereoChatStore::instance().lockSession(id); rebuildChatTree(); renderActiveChat();
+                    });
+                }
+            }
+            menu.addSeparator();
+            if (store.isSessionLocked(id)) {
+                QAction* lockInfo = menu.addAction("🔒 Чат заблокирован — удаление недоступно");
+                lockInfo->setEnabled(false);
+            } else {
+                menu.addAction("🗑 Удалить чат", [id, activeChatIdPtr, rebuildChatTree, renderActiveChat]() {
+                    StereoChatStore::instance().deleteSession(id);
+                    if (*activeChatIdPtr == id) {
+                        *activeChatIdPtr = StereoChatStore::instance().sessions().isEmpty() ? QString() : StereoChatStore::instance().sessions().first().id;
+                    }
+                    rebuildChatTree(); renderActiveChat();
+                    emit StereoAiWidget::instance().chatsChanged();
+                });
+            }
+        }
+        menu.exec(chatTree->viewport()->mapToGlobal(pos));
+    });
+
+    // ─── 1: ИСТОРИЯ (фильтры по папкам, цветам и ключевым словам) ───
     auto* historyPage = new QWidget(pages);
     auto* histL = new QVBoxLayout(historyPage);
     histL->setContentsMargins(0, 0, 0, 0);
     histL->setSpacing(10);
     auto* histTop = new QHBoxLayout();
     auto* histSearch = new QLineEdit(historyPage);
-    histSearch->setPlaceholderText("Поиск по истории вопросов и ответов...");
+    histSearch->setPlaceholderText("Поиск по чатам и ключевым словам…");
     histSearch->setStyleSheet("QLineEdit{background:rgba(255,255,255,0.07);color:#FFFFFF;border:1px solid rgba(96,205,255,0.22);border-radius:10px;padding:7px 12px;}");
+    auto* histFolderCombo = new QComboBox(historyPage);
+    histFolderCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.07);color:#E6F2FF;border:1px solid rgba(96,205,255,0.22);border-radius:8px;padding:6px 10px;font-size:12px;}");
+    auto* histColorCombo = new QComboBox(historyPage);
+    histColorCombo->addItem("Все цвета", "__all__");
+    for (const auto& cc : chatColors) histColorCombo->addItem("● " + cc.first, cc.second);
+    histColorCombo->setStyleSheet(histFolderCombo->styleSheet());
     auto* histCopy = new QPushButton("Копировать", historyPage);
     auto* histRefresh = new QPushButton("Обновить", historyPage);
     auto* histClear = new QPushButton("Очистить", historyPage);
@@ -9038,47 +9507,84 @@ QWidget* MainWindow::createAiTab() {
         b->setStyleSheet("QPushButton{background:rgba(96,205,255,0.14);color:#CFE9FF;border:1px solid rgba(96,205,255,0.3);border-radius:8px;padding:7px 12px;font-size:12px;}");
     }
     histTop->addWidget(histSearch, 1);
+    histTop->addWidget(histFolderCombo);
+    histTop->addWidget(histColorCombo);
     histTop->addWidget(histCopy);
     histTop->addWidget(histRefresh);
     histTop->addWidget(histClear);
     histL->addLayout(histTop);
     auto* histView = new QTextBrowser(historyPage);
-    histView->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    histView->setOpenLinks(false);
+    histView->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard | Qt::LinksAccessibleByMouse);
     histView->setStyleSheet("QTextBrowser{background:rgba(255,255,255,0.04);color:#FFFFFF;border:1px solid rgba(96,205,255,0.16);border-radius:12px;padding:12px;font-size:13px;}");
     connect(histCopy, &QPushButton::clicked, this, [histView]() {
         const QString sel = histView->textCursor().selectedText();
         QApplication::clipboard()->setText(sel.isEmpty() ? histView->toPlainText() : sel);
     });
+    connect(histView, &QTextBrowser::anchorClicked, this, [pages, grp, activeChatIdPtr, rebuildChatTree, renderActiveChat](const QUrl& url) {
+        if (url.scheme() == "chat") {
+            *activeChatIdPtr = url.host();
+            rebuildChatTree();
+            renderActiveChat();
+            if (auto* b0 = grp->button(0)) b0->setChecked(true);
+            pages->setCurrentIndex(0);
+        }
+    });
     histL->addWidget(histView, 1);
 
-    auto reloadHistory = [histView, histSearch]() {
-        const QString f = histSearch->text().trimmed().toLower();
-        const QJsonArray arr = StereoAiWidget::loadHistory();
+    auto reloadHistory = [histView, histSearch, histFolderCombo, histColorCombo]() {
+        const QString prevF = histFolderCombo->currentData().toString();
+        histFolderCombo->blockSignals(true);
+        histFolderCombo->clear();
+        histFolderCombo->addItem("Все папки", "__all__");
+        histFolderCombo->addItem("Без папки", "__root__");
+        for (const auto& f : StereoChatStore::instance().folders()) {
+            histFolderCombo->addItem("📁 " + f.name, f.id);
+        }
+        int idxF = histFolderCombo->findData(prevF);
+        histFolderCombo->setCurrentIndex(idxF >= 0 ? idxF : 0);
+        histFolderCombo->blockSignals(false);
+
+        const QString f = histSearch->text().trimmed();
+        const QString fldF = histFolderCombo->currentData().toString();
+        const QString colF = histColorCombo->currentData().toString();
+        const auto hits = StereoChatStore::instance().searchMessages(f, fldF, colF);
         QString html;
         int shown = 0;
-        for (const auto& v : arr) {
-            const QJsonObject o = v.toObject();
-            const QString q = o["question"].toString();
-            const QString a = o["answer"].toString();
-            const QString w = o["window"].toString();
-            const QString t = o["time"].toString();
-            if (!f.isEmpty() && !q.toLower().contains(f) && !a.toLower().contains(f) && !w.toLower().contains(f)) continue;
-            html += QString("<div style='margin-bottom:12px;padding:10px;background:rgba(96,205,255,0.07);border-radius:8px;'>"
-                            "<div style='color:#7E97B8;font-size:11px;'>%1%2</div>"
-                            "<div style='color:#60CDFF;margin-top:4px;'><b>Вы:</b> %3</div>"
-                            "<div style='color:#E6F2FF;margin-top:4px;'><b>Stereo Agent:</b> %4</div></div>")
-                        .arg(t.toHtmlEscaped(),
-                             w.isEmpty() ? QString() : (" · Окно: " + w.left(60).toHtmlEscaped()),
-                             q.toHtmlEscaped(),
-                             a.toHtmlEscaped().replace("\n", "<br>"));
+        for (const auto& h : hits) {
+            const QString ts = QDateTime::fromMSecsSinceEpoch(h.timestampMs).toString("dd.MM.yyyy HH:mm");
+            html += QString("<div style='margin-bottom:10px;padding:10px;background:rgba(96,205,255,0.06);border-left:3px solid %1;border-radius:8px;'>"
+                            "<div style='color:#7E97B8;font-size:11px;'>%2 · <a href='chat://%3' style='color:#60CDFF;font-weight:700;text-decoration:none;'>%4 ↗</a></div>"
+                            "<div style='color:#E6F2FF;margin-top:4px;'>%5</div></div>")
+                        .arg(h.colorHex, ts, h.sessionId, h.sessionTitle.toHtmlEscaped(), h.snippet.toHtmlEscaped());
             ++shown;
         }
-        histView->setHtml(shown ? html : "<p style='color:#8A9BB5;'>История пока пуста.</p>");
+        // Дополнительно показываем старую ленту, если фильтры не сужены
+        if (fldF == "__all__" && colF == "__all__") {
+            const QJsonArray arr = StereoAiWidget::loadHistory();
+            for (const auto& v : arr) {
+                const QJsonObject o = v.toObject();
+                const QString q = o["question"].toString();
+                const QString a = o["answer"].toString();
+                const QString t = o["time"].toString();
+                if (!f.isEmpty() && !q.contains(f, Qt::CaseInsensitive) && !a.contains(f, Qt::CaseInsensitive)) continue;
+                html += QString("<div style='margin-bottom:10px;padding:10px;background:rgba(255,255,255,0.04);border-radius:8px;'>"
+                                "<div style='color:#7E97B8;font-size:11px;'>%1 · Быстрый запрос</div>"
+                                "<div style='color:#60CDFF;margin-top:3px;'><b>Вы:</b> %2</div>"
+                                "<div style='color:#E6F2FF;margin-top:3px;'><b>Stereo Agent:</b> %3</div></div>")
+                            .arg(t.toHtmlEscaped(), q.toHtmlEscaped(), a.toHtmlEscaped().replace("\n", "<br>"));
+                ++shown;
+            }
+        }
+        histView->setHtml(shown ? html : "<p style='color:#8A9BB5;'>Ничего не найдено (заблокированные паролем чаты скрыты из поиска).</p>");
     };
     connect(histRefresh, &QPushButton::clicked, this, reloadHistory);
     connect(histSearch, &QLineEdit::textChanged, this, reloadHistory);
+    connect(histFolderCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [reloadHistory](int){ reloadHistory(); });
+    connect(histColorCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [reloadHistory](int){ reloadHistory(); });
     connect(histClear, &QPushButton::clicked, this, [reloadHistory]{ StereoAiWidget::clearHistory(); reloadHistory(); });
     connect(&StereoAiWidget::instance(), &StereoAiWidget::historyChanged, this, reloadHistory);
+    connect(&StereoAiWidget::instance(), &StereoAiWidget::chatsChanged, this, reloadHistory);
     reloadHistory();
 
     // ─── 2: КОМАНДЫ ───
@@ -9343,17 +9849,17 @@ QWidget* MainWindow::createAiTab() {
         QString signupUrl;
     };
     const QVector<CloudApiPreset> apiPresets = {
-        {"Встроенный бесплатный онлайн (без ключа и без VPN)", "", "", "https://vsegpt.ru/"},
-        {"VseGPT — РФ / рубли / партнёрка [без VPN]", "https://api.vsegpt.ru/v1/chat/completions", "openai/gpt-4o-mini", "https://vsegpt.ru/"},
-        {"AI/ML API — партнёрский 30% lifetime [без VPN]", "https://api.aimlapi.com/v1/chat/completions", "gpt-4o-mini", "https://aimlapi.com/app/keys"},
-        {"GPTunneL — РФ / рубли / партнёрка [без VPN]", "https://gptunnel.ru/v1/chat/completions", "gpt-4o-mini", "https://gptunnel.ru/"},
-        {"Novita AI — партнёрский 10% [без VPN]", "https://api.novita.ai/v3/openai/chat/completions", "meta-llama/llama-3.1-8b-instruct", "https://novita.ai/"},
-        {"DeepSeek API [без VPN]", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", "https://platform.deepseek.com/"},
-        {"OpenRouter — бесплатно :free [нужен VPN в РФ]", "https://openrouter.ai/api/v1/chat/completions", "openrouter/free", "https://openrouter.ai/keys"},
-        {"Groq — бесплатно, сверхбыстрый [нужен VPN в РФ]", "https://api.groq.com/openai/v1/chat/completions", "llama-3.1-8b-instant", "https://console.groq.com/keys"},
-        {"Google Gemini — бесплатный тариф [нужен VPN в РФ]", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash", "https://aistudio.google.com/apikey"},
-        {"OpenAI API [нужен VPN в РФ]", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "https://platform.openai.com/api-keys"},
-        {"Свой OpenAI-совместимый API", "", "", ""}
+        {"Встроенный бесплатный онлайн (без ключа и без VPN)", "", "", ""},
+        {"ProxyAPI (РФ / рубли / без VPN)", "https://api.proxyapi.ru/openai/v1/chat/completions", "gpt-4o-mini", "https://proxyapi.ru/"},
+        {"BotHub (РФ / рубли / без VPN)", "https://bothub.chat/api/v2/openai/v1/chat/completions", "gpt-4o-mini", "https://bothub.chat/"},
+        {"APIMaster (РФ / рубли / без VPN)", "https://api.apimaster.ai/v1/chat/completions", "gpt-4o-mini", "https://apimaster.ai/"},
+        {"VseGPT (РФ / рубли / без VPN)", "https://api.vsegpt.ru/v1/chat/completions", "openai/gpt-4o-mini", "https://vsegpt.ru/"},
+        {"GPTunneL (РФ / рубли / без VPN)", "https://gptunnel.ru/v1/chat/completions", "gpt-4o-mini", "https://gptunnel.ru/"},
+        {"DeepSeek API (без VPN)", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", "https://platform.deepseek.com/"},
+        {"OpenRouter (есть :free модели)", "https://openrouter.ai/api/v1/chat/completions", "openrouter/free", "https://openrouter.ai/keys"},
+        {"Google Gemini (OpenAI-совместимый)", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash", "https://aistudio.google.com/apikey"},
+        {"OpenAI API", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "https://platform.openai.com/api-keys"},
+        {"Свой OpenAI-совместимый API (любой URL)", "", "", ""}
     };
 
     auto* presetRow = new QHBoxLayout();
@@ -9372,12 +9878,11 @@ QWidget* MainWindow::createAiTab() {
         }
     }
     cloudPresetCombo->setCurrentIndex(matchedPreset);
-    auto* cloudRefBtn = new QPushButton("Получить API-ключ / Тарифы ↗", cloudBox);
-    cloudRefBtn->setStyleSheet("QPushButton{background:rgba(255,196,65,0.16);color:#FFD666;border:1px solid rgba(255,196,65,0.42);border-radius:7px;padding:5px 12px;font-weight:600;font-size:11.5px;}");
-    auto* cloudTestBtn = new QPushButton("Проверить API", cloudBox);
+    auto* cloudRefBtn = new QPushButton("Сайт", cloudBox);
+    cloudRefBtn->setVisible(false); // минималистичный режим без партнёрских кнопок
+    auto* cloudTestBtn = new QPushButton("Проверить", cloudBox);
     cloudTestBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:7px;padding:5px 12px;font-weight:600;font-size:11.5px;}");
     presetRow->addWidget(cloudPresetCombo, 1);
-    presetRow->addWidget(cloudRefBtn);
     presetRow->addWidget(cloudTestBtn);
     cbL->addLayout(presetRow);
 
@@ -9590,7 +10095,7 @@ QWidget* MainWindow::createAiTab() {
     auto* hmTop = new QHBoxLayout();
     auto* hmTitle = new QLabel(
         "<b style='font-size:14.5px;color:#FFFFFF;'>⚡ Автономный агент Hermes (Nous Research, MIT)</b><br>"
-        "<span style='color:#9BB2CE;font-size:11.5px;'>Устанавливается по требованию в %LOCALAPPDATA%\\hermes, автоматически подхватывает текущий API/Ollama/LM Studio и всегда запускается <b>без прав администратора</b>.</span>",
+        "<span style='color:#9BB2CE;font-size:11.5px;'>Устанавливается в %LOCALAPPDATA%\\hermes и автоматически синхронизирует ключи (.env + config.yaml) с выбранной выше моделью.</span>",
         hermesCard);
     hmTitle->setWordWrap(true);
     const HermesStatus hmInit = HermesAgentBridge::detect();
@@ -9602,42 +10107,110 @@ QWidget* MainWindow::createAiTab() {
     hmTop->addWidget(hmPill, 0, Qt::AlignTop);
     hmL->addLayout(hmTop);
 
+    // Понятный переключатель активного движка: Обычный ИИ vs Hermes vs Antigravity
+    auto* enginePickRow = new QHBoxLayout();
+    auto* enginePickLbl = new QLabel("Кто отвечает в чате сейчас:", hermesCard);
+    enginePickLbl->setStyleSheet("color:#FFFFFF;font-size:12.5px;font-weight:700;");
+    auto* enginePickCombo = new QComboBox(hermesCard);
+    enginePickCombo->addItem("🧠 Обычный ИИ (быстрый чат через выбранный выше API / Локальную модель)");
+    enginePickCombo->addItem("⚡ Агент Hermes (выполнение задач, команд и скиллов через ту же модель)");
+    enginePickCombo->addItem("🚀 Antigravity (умный агент через agy CLI, автооткат на API)");
+    enginePickCombo->setCurrentIndex(AntigravityBridge::activeChatEngine());
+    enginePickCombo->setStyleSheet("QComboBox{background:rgba(96,205,255,0.14);color:#FFFFFF;border:1px solid rgba(96,205,255,0.45);border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;}");
+    enginePickRow->addWidget(enginePickLbl);
+    enginePickRow->addWidget(enginePickCombo, 1);
+    hmL->addLayout(enginePickRow);
+
     auto* hmModeRow = new QHBoxLayout();
     auto* hmModeLbl = new QLabel("Режим безопасности:", hermesCard);
     hmModeLbl->setStyleSheet("color:#CFE2FA;font-size:12px;font-weight:600;");
     auto* hmModeCombo = new QComboBox(hermesCard);
     hmModeCombo->addItem("🛡 Безопасный (чат, поиск, анализ окна и скиллы — по умолчанию)");
-    hmModeCombo->addItem("⚡ Автономный агент (терминал и файлы, с подтверждением, без прав админа)");
+    hmModeCombo->addItem("⚡ Автономный агент (терминал, файлы и команды на ПК)");
     hmModeCombo->setCurrentIndex(HermesAgentBridge::safetyMode() == HermesSafetyMode::Autonomous ? 1 : 0);
     hmModeCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(139,92,246,0.4);border-radius:8px;padding:5px 10px;font-size:12px;}");
     hmModeRow->addWidget(hmModeLbl);
     hmModeRow->addWidget(hmModeCombo, 1);
     hmL->addLayout(hmModeRow);
 
+    // Тумблер Windows 11: Запуск Hermes с правами администратора (опционально)
+    auto* hmAdminRow = new QHBoxLayout();
+    auto* hmAdminLbl = new QLabel(
+        "<b style='color:#F3F3F3;font-size:12px;'>🛡 Запускать Hermes с правами администратора</b><br>"
+        "<span style='color:#9BB2CE;font-size:11px;'>Позволяет Hermes выполнять системные команды и ускоряет запуск (без понижения прав через explorer.exe).</span>",
+        hermesCard);
+    hmAdminLbl->setWordWrap(true);
+    auto* hmAdminToggle = new Win11ToggleSwitch(hermesCard);
+    hmAdminToggle->setCheckedInstant(HermesAgentBridge::runAsAdmin());
+    hmAdminRow->addWidget(hmAdminLbl, 1);
+    hmAdminRow->addWidget(hmAdminToggle);
+    hmL->addLayout(hmAdminRow);
+
     auto* hmBtnRow = new QHBoxLayout();
     auto* hmInstallBtn = new QPushButton(hmInit.installed ? "↻ Обновить / Переустановить Hermes" : "⬇ Установить Hermes в 1 клик", hermesCard);
     hmInstallBtn->setCursor(Qt::PointingHandCursor);
     hmInstallBtn->setStyleSheet("QPushButton{background:#7C3AED;color:#FFFFFF;border:none;border-radius:9px;padding:7px 14px;font-weight:700;font-size:12px;}QPushButton:hover{background:#8B5CF6;}QPushButton:disabled{background:#3F3A56;color:#9CA3AF;}");
-    auto* hmSyncBtn = new QPushButton("🔄 Синхронизировать конфиг", hermesCard);
+    auto* hmTestBtn = new QPushButton("🔍 Проверить Hermes", hermesCard);
+    hmTestBtn->setCursor(Qt::PointingHandCursor);
+    hmTestBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.45);border-radius:9px;padding:7px 12px;font-weight:600;font-size:12px;}QPushButton:hover{background:rgba(108,203,95,0.32);}");
+    auto* hmSyncBtn = new QPushButton("🔄 Синхронизировать .env", hermesCard);
     hmSyncBtn->setCursor(Qt::PointingHandCursor);
     hmSyncBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#DFF4FF;border:1px solid rgba(96,205,255,0.4);border-radius:9px;padding:7px 12px;font-weight:600;font-size:12px;}QPushButton:hover{background:rgba(96,205,255,0.28);}");
-    auto* hmSkillsBtn = new QPushButton("🧩 Установить скиллы StereoTweaker", hermesCard);
+    auto* hmSkillsBtn = new QPushButton("🧩 Скиллы StereoTweaker", hermesCard);
     hmSkillsBtn->setCursor(Qt::PointingHandCursor);
     hmSkillsBtn->setStyleSheet(hmSyncBtn->styleSheet());
     hmBtnRow->addWidget(hmInstallBtn);
+    hmBtnRow->addWidget(hmTestBtn);
     hmBtnRow->addWidget(hmSyncBtn);
     hmBtnRow->addWidget(hmSkillsBtn);
     hmBtnRow->addStretch();
     hmL->addLayout(hmBtnRow);
 
     auto* hmNote = new QLabel(
-        "💡 Для локальных моделей с tool calling рекомендуется 6–8 ГБ VRAM / 16 ГБ ОЗУ (4B–8B), либо любой облачный API из блока выше. "
-        "Переключить чат на Hermes можно кнопкой «⚡ Hermes» прямо в окне плавающего виджета.",
+        "💡 Hermes использует модель и API-ключ из блока «Провайдер API» выше (или локальный Ollama / LM Studio). "
+        "Переключать режим «Чат / Hermes» можно как здесь, так и кнопкой «⚡ Hermes» в шапке плавающего агента.",
         hermesCard);
     hmNote->setWordWrap(true);
     hmNote->setStyleSheet("color:#8BA3C0;font-size:11px;");
     hmL->addWidget(hmNote);
 
+    connect(enginePickCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [hmNote](int idx){
+        AntigravityBridge::setActiveChatEngine(idx);
+        if (idx == AntigravityBridge::EngineAntigravity) {
+            QString d;
+            AntigravityBridge::testConnection(&d);
+            hmNote->setText("🚀 Активен умный агент Antigravity (agy CLI). " + d);
+        } else if (idx == AntigravityBridge::EngineHermes) {
+            QString d;
+            HermesAgentBridge::syncConfigFromStereoAgent(&d);
+            hmNote->setText("⚡ Активен режим агента Hermes. " + d);
+        } else {
+            hmNote->setText("🧠 Активен быстрый чат напрямую через выбранный API / локальную модель.");
+        }
+    });
+    connect(hmAdminToggle, &QAbstractButton::toggled, this, [this, hmAdminToggle, hmNote](bool on){
+        if (on) {
+            auto ans = QMessageBox::warning(this, "Права администратора для Hermes",
+                "Внимание: при включении этой опции Hermes Agent сможет выполнять команды с правами администратора Windows.\n\n"
+                "Включайте только если доверяете выбранной модели и хотите разрешить системные действия. Продолжить?",
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (ans != QMessageBox::Yes) {
+                hmAdminToggle->setCheckedInstant(false);
+                return;
+            }
+        }
+        HermesAgentBridge::setRunAsAdmin(on);
+        QString details;
+        HermesAgentBridge::syncConfigFromStereoAgent(&details);
+        hmNote->setText((on ? "🛡 Права администратора для Hermes ВКЛЮЧЕНЫ. " : "✓ Права администратора для Hermes отключены. ") + details);
+    });
+    connect(hmTestBtn, &QPushButton::clicked, this, [this, hmNote](){
+        QString details;
+        bool ok = HermesAgentBridge::testConnection(&details);
+        hmNote->setText(details);
+        if (ok) QMessageBox::information(this, "Проверка Hermes", details);
+        else QMessageBox::warning(this, "Проверка Hermes", details);
+    });
     connect(hmModeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [hmNote](int idx){
         HermesAgentBridge::setSafetyMode(idx == 1 ? HermesSafetyMode::Autonomous : HermesSafetyMode::Safe);
         QString details;
@@ -10077,35 +10650,39 @@ QWidget* MainWindow::createAiTab() {
     modL->addWidget(mvWelcome);
 
     auto* dlCard = new QFrame(modelsPage);
-    dlCard->setStyleSheet("QFrame{background:#101722;border:1px solid rgba(96,205,255,0.22);border-radius:14px;}QLabel{border:none;background:transparent;}QCheckBox{border:none;background:transparent;color:#EAF4FF;font-size:12.5px;font-weight:600;}");
+    dlCard->setObjectName("Win11SectionCard");
+    dlCard->setStyleSheet(Win11Ui::sectionCardStyle());
     auto* dlL = new QVBoxLayout(dlCard);
-    dlL->setContentsMargins(16, 12, 16, 12);
-    dlL->setSpacing(6);
+    dlL->setContentsMargins(16, 14, 16, 14);
+    dlL->setSpacing(8);
     auto* dlH = new QLabel("Движок и модели — выберите компоненты для установки", dlCard);
-    dlH->setStyleSheet("color:#FFFFFF;font-size:13px;font-weight:700;");
+    dlH->setStyleSheet("color:#FFFFFF;font-size:14px;font-weight:600;");
     dlL->addWidget(dlH);
 
-    auto* chkEngine = new QCheckBox("Speech Engine (обязательно) — StereoTalk / Whisper для голосового ввода и базовые голоса SAPI", dlCard);
-    chkEngine->setChecked(true);
+    Win11ToggleSwitch* chkEngine = nullptr;
+    Win11ToggleSwitch* chkQwen = nullptr;
+    Win11ToggleSwitch* chkPhi3 = nullptr;
+    Win11ToggleSwitch* chkLlamaSrv = nullptr;
+    Win11ToggleSwitch* chkPiper = nullptr;
+    Win11ToggleSwitch* chkMimvox = nullptr;
+
+    dlL->addWidget(Win11Ui::makeToggleRow(dlCard, "Speech Engine (обязательно)",
+        "StereoTalk / Whisper для голосового ввода и базовые голоса SAPI", true, &chkEngine));
     chkEngine->setEnabled(false);
-    auto* chkQwen = new QCheckBox("Qwen2.5 1.5B Instruct (GGUF, ~1.1 ГБ) — быстрая локальная русская нейросеть (чат, ответы по окнам, от 8 ГБ ОЗУ)", dlCard);
-    chkQwen->setChecked(true);
-    auto* chkPhi3 = new QCheckBox("Microsoft Phi-3 Mini 4K (GGUF, ~2.3 ГБ) — продвинутая локальная модель для сложных вопросов и кода", dlCard);
-    auto* chkLlamaSrv = new QCheckBox("Портативный llama-server (llama.cpp) — локальный движок для запуска .gguf моделей без Ollama (откроет релизы)", dlCard);
-    auto* chkPiper = new QCheckBox("Piper TTS — русский офлайн-голос (~65 МБ, реалистичная озвучка без интернета и без видеокарты)", dlCard);
-    auto* chkMimvox = new QCheckBox(
+    dlL->addWidget(Win11Ui::makeToggleRow(dlCard, "Qwen2.5 1.5B Instruct (GGUF, ~1.1 ГБ)",
+        "Быстрая локальная русская нейросеть (чат, ответы по окнам, от 8 ГБ ОЗУ)", true, &chkQwen));
+    dlL->addWidget(Win11Ui::makeToggleRow(dlCard, "Microsoft Phi-3 Mini 4K (GGUF, ~2.3 ГБ)",
+        "Продвинутая локальная модель для сложных вопросов и кода", false, &chkPhi3));
+    dlL->addWidget(Win11Ui::makeToggleRow(dlCard, "Портативный llama-server (llama.cpp)",
+        "Локальный движок для запуска .gguf моделей без Ollama (откроет релизы)", false, &chkLlamaSrv));
+    dlL->addWidget(Win11Ui::makeToggleRow(dlCard, "Piper TTS — русский офлайн-голос (~65 МБ)",
+        "Реалистичная озвучка без интернета и без видеокарты", false, &chkPiper));
+    dlL->addWidget(Win11Ui::makeToggleRow(dlCard, "Mimvox (OmniVoice / VoxCPM)",
         mvDetected.installed
-            ? ("Mimvox (клонирование своего голоса) — уже установлен в " + mvDetected.installDir + " ✓")
-            : "Mimvox (OmniVoice / VoxCPM) — бесплатный движок для клонирования и озвучки вашим собственным голосом",
-        dlCard);
-    chkMimvox->setChecked(!mvDetected.installed);
+            ? ("Уже установлен в " + mvDetected.installDir + " ✓")
+            : "Бесплатный движок для клонирования и озвучки вашим собственным голосом",
+        !mvDetected.installed, &chkMimvox));
     chkMimvox->setEnabled(!mvDetected.installed);
-    dlL->addWidget(chkEngine);
-    dlL->addWidget(chkQwen);
-    dlL->addWidget(chkPhi3);
-    dlL->addWidget(chkLlamaSrv);
-    dlL->addWidget(chkPiper);
-    dlL->addWidget(chkMimvox);
 
     auto* dlRow = new QHBoxLayout();
     auto* dlStartBtn = new QPushButton("Установить выбранное", dlCard);
@@ -10218,60 +10795,204 @@ QWidget* MainWindow::createAiTab() {
         }).detach();
     });
 
+    // ─── Карточка умного агента 🚀 Antigravity (agy CLI) ───
+    auto* agyCard = new QFrame(modelsPage);
+    agyCard->setStyleSheet("QFrame{background:#101726;border:1px solid rgba(45,212,191,0.34);border-radius:14px;}QLabel{border:none;background:transparent;}");
+    auto* agyL = new QVBoxLayout(agyCard);
+    agyL->setContentsMargins(16, 12, 16, 12);
+    agyL->setSpacing(8);
+    const AntigravityStatus agyInit = AntigravityBridge::detect();
+    auto* agyTop = new QHBoxLayout();
+    auto* agyTitle = new QLabel(
+        "<b style='font-size:14px;color:#FFFFFF;'>🚀 Умный агент Antigravity (agy CLI)</b><br>"
+        "<span style='color:#9BB2CE;font-size:11.5px;'>Подключает вашего установленного агента Antigravity прямо в Stereo Agent (с автооткатом на API, если agy не установлен).</span>",
+        agyCard);
+    agyTitle->setWordWrap(true);
+    auto* agyPill = new QLabel(agyInit.summaryRu, agyCard);
+    agyPill->setStyleSheet(agyInit.installed
+        ? "background:rgba(45,212,191,0.16);color:#5EEAD4;border:1px solid rgba(45,212,191,0.45);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:700;"
+        : "background:rgba(255,255,255,0.08);color:#9BB2CE;border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:4px 12px;font-size:11px;font-weight:600;");
+    agyTop->addWidget(agyTitle, 1);
+    agyTop->addWidget(agyPill, 0, Qt::AlignTop);
+    agyL->addLayout(agyTop);
+
+    auto* agyCfgRow = new QHBoxLayout();
+    agyCfgRow->addWidget(new QLabel("Модель (опц.):", agyCard));
+    auto* agyModelEdit = new QLineEdit(AntigravityBridge::selectedModel(), agyCard);
+    agyModelEdit->setPlaceholderText("По умолчанию (как в Antigravity)");
+    agyModelEdit->setStyleSheet("QLineEdit{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(45,212,191,0.35);border-radius:7px;padding:5px 9px;font-size:12px;}");
+    agyCfgRow->addWidget(agyModelEdit, 1);
+    agyCfgRow->addWidget(new QLabel("Усилие:", agyCard));
+    auto* agyEffortCombo = new QComboBox(agyCard);
+    agyEffortCombo->addItems({"low", "medium", "high"});
+    agyEffortCombo->setCurrentText(AntigravityBridge::effortLevel());
+    agyEffortCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.06);color:#FFFFFF;border:1px solid rgba(45,212,191,0.35);border-radius:7px;padding:5px 9px;font-size:12px;}");
+    agyCfgRow->addWidget(agyEffortCombo);
+    auto* agyTestBtn = new QPushButton("🔍 Проверить Antigravity", agyCard);
+    agyTestBtn->setCursor(Qt::PointingHandCursor);
+    agyTestBtn->setStyleSheet("QPushButton{background:rgba(45,212,191,0.18);color:#5EEAD4;border:1px solid rgba(45,212,191,0.45);border-radius:8px;padding:6px 12px;font-weight:600;font-size:12px;}QPushButton:hover{background:rgba(45,212,191,0.32);}");
+    agyCfgRow->addWidget(agyTestBtn);
+    agyL->addLayout(agyCfgRow);
+
+    auto* agySbRow = new QHBoxLayout();
+    auto* agySbLbl = new QLabel("<b style='color:#F3F3F3;font-size:12px;'>Песочница (--sandbox)</b> <span style='color:#9BB2CE;font-size:11px;'>— ограничить доступ к терминалу</span>", agyCard);
+    auto* agySbToggle = new Win11ToggleSwitch(agyCard);
+    agySbToggle->setCheckedInstant(AntigravityBridge::sandboxMode());
+    agySbRow->addWidget(agySbLbl, 1);
+    agySbRow->addWidget(agySbToggle);
+    agyL->addLayout(agySbRow);
+
+    connect(agyModelEdit, &QLineEdit::editingFinished, this, [agyModelEdit]{ AntigravityBridge::setSelectedModel(agyModelEdit->text()); });
+    connect(agyEffortCombo, &QComboBox::currentTextChanged, this, [](const QString& t){ AntigravityBridge::setEffortLevel(t); });
+    connect(agySbToggle, &QAbstractButton::toggled, this, [](bool on){ AntigravityBridge::setSandboxMode(on); });
+    connect(agyTestBtn, &QPushButton::clicked, this, [this]{
+        QString details;
+        bool ok = AntigravityBridge::testConnection(&details);
+        if (ok) QMessageBox::information(this, "Antigravity CLI", details);
+        else QMessageBox::warning(this, "Antigravity CLI", details);
+    });
+    modL->addWidget(agyCard);
+
     modL->addStretch();
 
     // ─── 5: НАСТРОЙКИ ───
     auto* settingsPage = new QWidget(pages);
     auto* sLayout = new QVBoxLayout(settingsPage);
-    sLayout->setContentsMargins(0, 0, 0, 0);
+    sLayout->setContentsMargins(0, 0, 8, 8);
     sLayout->setSpacing(10);
 
     StereoAgentSettings cfg = StereoAiWidget::loadSettings();
 
+    // Вспомогательный конструктор строк в стиле «Параметры Windows 11» (иконка + подпись + Win11ToggleSwitch)
+    auto makeWin11SettingRow = [](QWidget* parent, const QString& title, const QString& subtitle, bool initial,
+                                  Win11ToggleSwitch** outToggle, QWidget* extraRight = nullptr) -> QFrame* {
+        auto* rowFrame = new QFrame(parent);
+        rowFrame->setStyleSheet(
+            "QFrame { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; }"
+            "QFrame:hover { background: rgba(255,255,255,0.065); border-color: rgba(96,205,255,0.22); }"
+            "QLabel { background: transparent; border: none; }"
+        );
+        auto* hl = new QHBoxLayout(rowFrame);
+        hl->setContentsMargins(12, 8, 12, 8);
+        hl->setSpacing(10);
+        auto* txtLbl = new QLabel(
+            subtitle.isEmpty()
+                ? QString("<b style='color:#F3F3F3;font-size:12.5px;'>%1</b>").arg(title)
+                : QString("<b style='color:#F3F3F3;font-size:12.5px;'>%1</b><br><span style='color:rgba(255,255,255,0.58);font-size:11px;'>%2</span>").arg(title, subtitle),
+            rowFrame);
+        txtLbl->setWordWrap(true);
+        hl->addWidget(txtLbl, 1);
+        if (extraRight) hl->addWidget(extraRight);
+        auto* sw = new Win11ToggleSwitch(rowFrame);
+        sw->setCheckedInstant(initial);
+        hl->addWidget(sw);
+        if (outToggle) *outToggle = sw;
+        return rowFrame;
+    };
+
+    // ─── Карточка 1: Пуск Stereo Start (одиночный клик по 4 квадратикам) ───
+    auto* startCard = new QFrame(settingsPage);
+    startCard->setStyleSheet("QFrame{background:rgba(255,255,255,0.045);border:1px solid rgba(96,205,255,0.26);border-radius:12px;}QLabel{background:transparent;border:none;}");
+    auto* stl = new QVBoxLayout(startCard);
+    stl->setContentsMargins(16, 12, 16, 12);
+    stl->setSpacing(8);
+    auto* sth = new QLabel("⊞  ПУСК STEREO START (ОДИНОЧНЫЙ КЛИК ПО 4 КВАДРАТИКАМ)", startCard);
+    sth->setStyleSheet("color:#60CDFF;font-size:11.5px;font-weight:700;letter-spacing:0.8px;");
+    stl->addWidget(sth);
+
+    Win11ToggleSwitch* startEnableSw = nullptr;
+    stl->addWidget(makeWin11SettingRow(startCard,
+        "Включить Stereo Start / действие по одиночному клику",
+        "При одиночном нажатии на 4 квадратика плавно открывается встроенный Пуск, системный Пуск или чат.",
+        cfg.singleClickAction != 0, &startEnableSw));
+
+    auto* singleClickRow = new QHBoxLayout();
+    singleClickRow->addWidget(new QLabel("Режим одиночного клика:", startCard));
+    auto* singleClickCombo = new QComboBox(startCard);
+    singleClickCombo->addItems({
+        "Отключено (только перетягивание / двойной клик)",
+        "Список установленных программ (Часто запускаемые + Недавние + Все)",
+        "Стандартное меню «Пуск» Windows",
+        "Меню «Пуск» из мода Windhawk",
+        "Быстрый чат Stereo Agent"
+    });
+    singleClickCombo->setCurrentIndex(qBound(0, cfg.singleClickAction, 4));
+    auto* testStartBtn = new QPushButton("▶ Тест Пуска", startCard);
+    testStartBtn->setCursor(Qt::PointingHandCursor);
+    testStartBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:8px;padding:5px 12px;font-weight:700;font-size:11.5px;}QPushButton:hover{background:#82DAFF;}");
+    connect(testStartBtn, &QPushButton::clicked, this, [](){ StereoAiWidget::instance().testStartMenu(); });
+    singleClickRow->addWidget(singleClickCombo, 1);
+    singleClickRow->addWidget(testStartBtn);
+    stl->addLayout(singleClickRow);
+    connect(startEnableSw, &QAbstractButton::toggled, this, [singleClickCombo](bool on){
+        if (on && singleClickCombo->currentIndex() == 0) singleClickCombo->setCurrentIndex(1);
+        else if (!on && singleClickCombo->currentIndex() != 0) singleClickCombo->setCurrentIndex(0);
+    });
+    connect(singleClickCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [startEnableSw](int idx){
+        startEnableSw->setCheckedInstant(idx != 0);
+    });
+    sLayout->addWidget(startCard);
+
+    // ─── Карточка 2: Управление, трей, поведение и время (стиль Windows 11) ───
     auto* ctrlCard = new QFrame(settingsPage);
     ctrlCard->setStyleSheet(cardStyle);
     auto* cl = new QVBoxLayout(ctrlCard);
     cl->setContentsMargins(16, 12, 16, 12);
-    cl->setSpacing(7);
-    auto* ch = new QLabel("УПРАВЛЕНИЕ, ТРЕЙ И ПОВЕДЕНИЕ STEREO AGENT", ctrlCard);
-    ch->setStyleSheet("color:#60CDFF;font-size:11px;font-weight:700;letter-spacing:1px;");
+    cl->setSpacing(6);
+    auto* ch = new QLabel("УПРАВЛЕНИЕ, ТРЕЙ, ВРЕМЯ И ПОВЕДЕНИЕ STEREO AGENT", ctrlCard);
+    ch->setStyleSheet("color:#60CDFF;font-size:11.5px;font-weight:700;letter-spacing:0.8px;");
     cl->addWidget(ch);
 
-    auto* widgetChk = new QCheckBox("Показывать плавающий виджет поверх всех окон", ctrlCard);
-    widgetChk->setChecked(StereoAiWidget::instance().isVisible());
-    auto* trayChk = new QCheckBox("Показывать иконку Stereo Agent в системном трее", ctrlCard);
-    trayChk->setChecked(cfg.showTrayIcon);
-    auto* dropExpandChk = new QCheckBox("Мгновенно раскрывать чат и анализировать окно после перетаскивания", ctrlCard);
-    dropExpandChk->setChecked(cfg.autoExpandOnDrop);
-    auto* mediaChk = new QCheckBox("Выезжающая 3D-кнопка Пауза / Плей при воспроизведении музыки (~2.5 сек)", ctrlCard);
-    mediaChk->setChecked(cfg.mediaButtonEnabled);
-    auto* autoHideRow = new QHBoxLayout();
-    auto* autoHideChk = new QCheckBox("Автоскрывать виджет в покое", ctrlCard);
-    autoHideChk->setChecked(cfg.autoHideEnabled);
+    Win11ToggleSwitch* widgetChk = nullptr;
+    Win11ToggleSwitch* trayChk = nullptr;
+    Win11ToggleSwitch* dropExpandChk = nullptr;
+    Win11ToggleSwitch* mediaChk = nullptr;
+    Win11ToggleSwitch* autoHideChk = nullptr;
+    Win11ToggleSwitch* hotCornerChk = nullptr;
+    Win11ToggleSwitch* chimeChk = nullptr;
+    Win11ToggleSwitch* hourlyVoiceChk = nullptr;
+    Win11ToggleSwitch* hotkeyChk = nullptr;
+    Win11ToggleSwitch* escChk = nullptr;
+    Win11ToggleSwitch* soundChk = nullptr;
+
     auto* autoHideSpin = new QSpinBox(ctrlCard);
     autoHideSpin->setRange(5, 300);
     autoHideSpin->setValue(cfg.autoHideSeconds);
     autoHideSpin->setSuffix(" сек");
-    auto* hotCornerChk = new QCheckBox("Появляться при удержании в углу экрана", ctrlCard);
-    hotCornerChk->setChecked(cfg.hotCornerEnabled);
+
     auto* hotCornerHoldSpin = new QSpinBox(ctrlCard);
     hotCornerHoldSpin->setRange(200, 3000);
     hotCornerHoldSpin->setSingleStep(100);
     hotCornerHoldSpin->setValue(cfg.hotCornerHoldMs);
     hotCornerHoldSpin->setPrefix("Удержание ");
     hotCornerHoldSpin->setSuffix(" мс");
-    autoHideRow->addWidget(autoHideChk);
-    autoHideRow->addWidget(autoHideSpin);
-    autoHideRow->addSpacing(10);
-    autoHideRow->addWidget(hotCornerChk);
-    autoHideRow->addWidget(hotCornerHoldSpin);
-    autoHideRow->addStretch();
-    auto* hotkeyChk = new QCheckBox("Включить глобальную горячую клавишу вызова", ctrlCard);
-    hotkeyChk->setChecked(cfg.globalHotkey);
-    auto* escChk = new QCheckBox("Клавиша Escape сворачивает или скрывает виджет", ctrlCard);
-    escChk->setChecked(cfg.escCloses);
-    auto* soundChk = new QCheckBox("Звуковой сигнал старта и сворачивания", ctrlCard);
-    soundChk->setChecked(cfg.soundCue);
+
+    auto* chimeTestBtn = new QPushButton("🕒 Тест 3D", ctrlCard);
+    chimeTestBtn->setCursor(Qt::PointingHandCursor);
+    chimeTestBtn->setStyleSheet("QPushButton{background:rgba(255,210,80,0.16);color:#FFD966;border:1px solid rgba(255,210,80,0.42);border-radius:7px;padding:4px 10px;font-weight:600;}");
+    connect(chimeTestBtn, &QPushButton::clicked, this, [](){
+        StereoAiWidget::instance().triggerOrbitalBanner(QTime::currentTime().toString("HH:mm"), 6200);
+    });
+
+    auto* voiceTimeTestBtn = new QPushButton("🔊 Озвучить время", ctrlCard);
+    voiceTimeTestBtn->setCursor(Qt::PointingHandCursor);
+    voiceTimeTestBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.42);border-radius:7px;padding:4px 10px;font-weight:600;}");
+    connect(voiceTimeTestBtn, &QPushButton::clicked, this, [](){
+        StereoAiWidget::instance().triggerOrbitalBanner(QTime::currentTime().toString("HH:mm"), 4500);
+        StereoTts::instance().speakCurrentTime();
+    });
+
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Плавающий виджет поверх всех окон", "Отображать 4 объёмных 3D-квадратика Stereo Agent на экране.", StereoAiWidget::instance().isVisible(), &widgetChk));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Иконка Stereo Agent в системном трее", "Быстрый доступ к чату, таймерам и настройкам из трея.", cfg.showTrayIcon, &trayChk));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Раскрывать чат после перетаскивания на окно", "Автоматически захватывать контекст окна под помощником.", cfg.autoExpandOnDrop, &dropExpandChk));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Встроенный Windows 11 плеер при музыке", "Раскрывать объёмный медиа-плеер внутри 4 квадратиков при воспроизведении.", cfg.mediaButtonEnabled, &mediaChk));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Автоскрывать виджет к краю экрана в покое", "Прятать помощник за край экрана и подсвечивать полоску возврата.", cfg.autoHideEnabled, &autoHideChk, autoHideSpin));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Появляться при удержании курсора в углу экрана", "Вызывать скрытого помощника наведением в любой угол экрана.", cfg.hotCornerEnabled, &hotCornerChk, hotCornerHoldSpin));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "3D-время каждый час (Universal)", "Показывать крупную объёмную анимацию времени в начале каждого часа.", cfg.hourlyChimeEnabled, &chimeChk, chimeTestBtn));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Озвучивать время каждый час голосом", "Произносить текущее время голосом в начале каждого часа.", cfg.hourlyVoiceTimeEnabled, &hourlyVoiceChk, voiceTimeTestBtn));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Глобальная горячая клавиша вызова", "Открывать или сворачивать помощник из любой программы.", cfg.globalHotkey, &hotkeyChk));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Клавиша Escape сворачивает виджет", "Быстрое сворачивание чата, Stereo Start и плеера по Esc.", cfg.escCloses, &escChk));
+    cl->addWidget(makeWin11SettingRow(ctrlCard, "Мягкие звуки Liquid Glass", "Воспроизводить стеклянные системные сигналы агента.", cfg.soundCue, &soundChk));
 
     auto* hkRow = new QHBoxLayout();
     hkRow->addWidget(new QLabel("Сочетание клавиш:", ctrlCard));
@@ -10283,85 +11004,18 @@ QWidget* MainWindow::createAiTab() {
     });
     hkCombo->setCurrentIndex(qBound(0, cfg.hotkeyPreset, 8));
     hkRow->addWidget(hkCombo);
-    hkRow->addSpacing(14);
-    hkRow->addWidget(new QLabel("Звуковой сигнал:", ctrlCard));
+    hkRow->addSpacing(10);
+    hkRow->addWidget(new QLabel("Сигнал:", ctrlCard));
     auto* cueCombo = new QComboBox(ctrlCard);
     cueCombo->addItems({"Двойной колокольчик", "Мягкий импульс", "Высокий пинг"});
     cueCombo->setCurrentIndex(cfg.cueStyle);
     hkRow->addWidget(cueCombo);
-    auto* testBeepBtn = new QPushButton("Тест звука", ctrlCard);
+    auto* testBeepBtn = new QPushButton("Тест", ctrlCard);
     testBeepBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.38);border-radius:8px;padding:4px 10px;}");
-    auto* customSoundsBtn = new QPushButton("Свои звуки (8 событий)…", ctrlCard);
-    customSoundsBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.4);border-radius:8px;padding:4px 10px;font-weight:600;}");
+    auto* customSoundsBtn = new QPushButton("🔊 Все звуки (20 событий)…", ctrlCard);
+    customSoundsBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.40);border-radius:8px;padding:4px 12px;font-weight:600;}QPushButton:hover{background:#60CDFF;color:#000000;}");
     connect(customSoundsBtn, &QPushButton::clicked, this, [this](){
-        QDialog dlg(this);
-        dlg.setWindowTitle("Свои звуки событий Stereo Agent");
-        dlg.resize(620, 440);
-        dlg.setStyleSheet("QDialog{background:#0E1524;color:#E6F2FF;}QLabel{color:#CFE9FF;}");
-        auto* vl = new QVBoxLayout(&dlg);
-        vl->setContentsMargins(16, 14, 16, 14);
-        vl->setSpacing(8);
-        auto* tip = new QLabel("Выберите свои файлы (.wav / .mp3) для любого действия Stereo Agent. Без файла играет встроенный сигнал.", &dlg);
-        tip->setWordWrap(true);
-        tip->setStyleSheet("color:#8BA3C0;font-size:11.5px;");
-        vl->addWidget(tip);
-
-        const QVector<AgentSoundEvent> events = {
-            AgentSoundEvent::Click,
-            AgentSoundEvent::Thinking,
-            AgentSoundEvent::Reply,
-            AgentSoundEvent::Select,
-            AgentSoundEvent::Minimize,
-            AgentSoundEvent::Disable,
-            AgentSoundEvent::Send,
-            AgentSoundEvent::VoiceInput
-        };
-        for (AgentSoundEvent ev : events) {
-            auto* rFrame = new QFrame(&dlg);
-            rFrame->setStyleSheet("QFrame{background:rgba(255,255,255,0.04);border:1px solid rgba(96,205,255,0.16);border-radius:8px;}QLabel{border:none;background:transparent;}");
-            auto* rl = new QHBoxLayout(rFrame);
-            rl->setContentsMargins(10, 6, 10, 6);
-            auto* lbl = new QLabel(StereoAiWidget::soundEventLabel(ev), rFrame);
-            lbl->setMinimumWidth(190);
-            lbl->setStyleSheet("color:#EAF4FF;font-weight:600;");
-            const QString cur = StereoAiWidget::customSoundPath(ev);
-            auto* pathLbl = new QLabel(cur.isEmpty() ? "Встроенный звук" : QFileInfo(cur).fileName(), rFrame);
-            pathLbl->setStyleSheet("color:#8FA8C8;font-size:11px;");
-            auto* pickB = new QPushButton("Выбрать…", rFrame);
-            auto* playB = new QPushButton("▶", rFrame);
-            auto* clrB = new QPushButton("Сброс", rFrame);
-            pickB->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.35);border-radius:6px;padding:4px 10px;}");
-            playB->setFixedWidth(34);
-            playB->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.4);border-radius:6px;padding:4px;}");
-            clrB->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFE9FF;border:1px solid rgba(255,255,255,0.18);border-radius:6px;padding:4px 9px;}");
-            rl->addWidget(lbl);
-            rl->addWidget(pathLbl, 1);
-            rl->addWidget(pickB);
-            rl->addWidget(playB);
-            rl->addWidget(clrB);
-            vl->addWidget(rFrame);
-
-            connect(pickB, &QPushButton::clicked, &dlg, [this, ev, pathLbl](){
-                QString fp = QFileDialog::getOpenFileName(this, "Выберите звук для «" + StereoAiWidget::soundEventLabel(ev) + "»",
-                                                          QString(), "Audio (*.wav *.mp3 *.wma)");
-                if (!fp.isEmpty()) {
-                    StereoAiWidget::setCustomSoundPath(ev, fp);
-                    pathLbl->setText(QFileInfo(fp).fileName());
-                    StereoAiWidget::instance().playEventSound(ev);
-                }
-            });
-            connect(playB, &QPushButton::clicked, &dlg, [ev](){ StereoAiWidget::instance().playEventSound(ev); });
-            connect(clrB, &QPushButton::clicked, &dlg, [ev, pathLbl](){
-                StereoAiWidget::setCustomSoundPath(ev, QString());
-                pathLbl->setText("Встроенный звук");
-            });
-        }
-        auto* okBtn = new QPushButton("Готово", &dlg);
-        okBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:8px;padding:7px 20px;font-weight:700;}");
-        connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-        vl->addStretch();
-        vl->addWidget(okBtn, 0, Qt::AlignRight);
-        dlg.exec();
+        StereoAiWidget::openAllSoundsDialog(this);
     });
     hkRow->addWidget(testBeepBtn);
     hkRow->addWidget(customSoundsBtn);
@@ -10394,20 +11048,10 @@ QWidget* MainWindow::createAiTab() {
     }
     sizeRow->addWidget(micCombo, 1);
 
-    cl->addWidget(widgetChk);
-    cl->addWidget(trayChk);
-    cl->addWidget(dropExpandChk);
-    cl->addWidget(mediaChk);
     auto* extrasRow = new QHBoxLayout();
-    auto* chimeChk = new QCheckBox("3D-время каждый час (Universal)", ctrlCard);
-    chimeChk->setChecked(cfg.hourlyChimeEnabled);
-    auto* chimeTestBtn = new QPushButton("🕒 Тест", ctrlCard);
-    chimeTestBtn->setStyleSheet("QPushButton{background:rgba(255,210,80,0.16);color:#FFD966;border:1px solid rgba(255,210,80,0.42);border-radius:7px;padding:3px 9px;font-weight:600;}");
-    connect(chimeTestBtn, &QPushButton::clicked, this, [](){
-        StereoAiWidget::instance().triggerOrbitalBanner(QTime::currentTime().toString("HH:mm"), 6200);
-    });
-    auto* remOpenBtn = new QPushButton("🔔 Таймеры…", ctrlCard);
-    remOpenBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.42);border-radius:7px;padding:3px 9px;font-weight:600;}");
+    auto* remOpenBtn = new QPushButton("🔔 Таймеры и напоминания…", ctrlCard);
+    remOpenBtn->setCursor(Qt::PointingHandCursor);
+    remOpenBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.16);color:#7CE070;border:1px solid rgba(108,203,95,0.42);border-radius:7px;padding:5px 11px;font-weight:600;}");
     connect(remOpenBtn, &QPushButton::clicked, this, [](){
         StereoAiWidget::instance().openRemindersDialog();
     });
@@ -10417,44 +11061,118 @@ QWidget* MainWindow::createAiTab() {
     pomSpin->setPrefix("Помодоро ");
     pomSpin->setSuffix(" мин");
     auto* pomStartBtn = new QPushButton("▶ Старт", ctrlCard);
-    pomStartBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.42);border-radius:7px;padding:3px 10px;font-weight:600;}");
-    auto* quickActsBtn = new QPushButton("Быстрые действия ПКМ…", ctrlCard);
-    quickActsBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.16);color:#60CDFF;border:1px solid rgba(96,205,255,0.38);border-radius:7px;padding:3px 10px;font-weight:600;}");
+    pomStartBtn->setCursor(Qt::PointingHandCursor);
+    pomStartBtn->setStyleSheet("QPushButton{background:rgba(108,203,95,0.18);color:#7CE070;border:1px solid rgba(108,203,95,0.42);border-radius:7px;padding:5px 10px;font-weight:600;}");
+    auto* quickActsBtn = new QPushButton("⚙ Настроить меню ПКМ помощника…", ctrlCard);
+    quickActsBtn->setCursor(Qt::PointingHandCursor);
+    quickActsBtn->setStyleSheet("QPushButton{background:rgba(96,205,255,0.18);color:#60CDFF;border:1px solid rgba(96,205,255,0.45);border-radius:7px;padding:5px 12px;font-weight:700;}QPushButton:hover{background:#60CDFF;color:#001F2A;}");
     connect(pomStartBtn, &QPushButton::clicked, this, [pomSpin](){ StereoAiWidget::instance().startPomodoro(pomSpin->value()); });
     connect(quickActsBtn, &QPushButton::clicked, this, [this](){
         QDialog d(this);
-        d.setWindowTitle("Быстрые действия виджета (ПКМ)");
-        d.resize(360, 400);
-        d.setStyleSheet("QDialog{background:#0E1524;color:#EAF4FF;}QCheckBox{color:#EAF4FF;font-size:12.5px;padding:3px;}");
+        d.setWindowTitle("Настройка меню ПКМ помощника — Stereo Agent");
+        d.resize(470, 560);
+        d.setStyleSheet("QDialog{background:#121826;color:#F3F3F3;font-family:'Segoe UI Variable','Segoe UI',sans-serif;}");
         auto* vl = new QVBoxLayout(&d);
-        const QVector<QPair<QString, QString>> defs = {
-            {"explorer", "📁 Проводник"}, {"calc", "🧮 Калькулятор"}, {"taskmgr", "📊 Диспетчер задач"},
-            {"snip", "📸 Скриншот экрана"}, {"notepad", "📝 Блокнот"}, {"settings", "⚙ Параметры Windows"},
-            {"terminal", "💻 Терминал"}, {"bin", "🗑 Корзина"}, {"pomodoro", "⏱ Таймер Помодоро"},
-            {"lock", "🔒 Заблокировать ПК"}, {"google", "🔎 Google поиск"}, {"media", "⏯ Пауза / Плей"}
+        vl->setContentsMargins(16, 14, 16, 14);
+        vl->setSpacing(8);
+        auto* hint = new QLabel("Включайте/отключайте пункты тумблерами и меняйте их порядок стрелками ↑ ↓:", &d);
+        hint->setWordWrap(true);
+        hint->setStyleSheet("color:#9BB2CE;font-size:12px;");
+        vl->addWidget(hint);
+
+        auto schema = StereoAiWidget::defaultContextMenuSchema();
+        QHash<QString, QString> labelById;
+        for (const auto& kv : schema) labelById.insert(kv.first, kv.second);
+
+        auto curCfg = StereoAiWidget::loadSettings();
+        QStringList order = curCfg.contextMenuOrder;
+        for (const auto& kv : schema) if (!order.contains(kv.first)) order << kv.first;
+        QSet<QString> disabledSet(curCfg.hiddenContextMenuItems.begin(), curCfg.hiddenContextMenuItems.end());
+
+        auto* scroll = new QScrollArea(&d);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setStyleSheet("background:transparent;");
+        auto* host = new QWidget(scroll);
+        host->setStyleSheet("background:transparent;");
+        auto* listLay = new QVBoxLayout(host);
+        listLay->setContentsMargins(0, 0, 4, 0);
+        listLay->setSpacing(5);
+        scroll->setWidget(host);
+        vl->addWidget(scroll, 1);
+
+        std::function<void()> rebuildRows;
+        rebuildRows = [&]() {
+            while (QLayoutItem* it = listLay->takeAt(0)) {
+                delete it->widget();
+                delete it;
+            }
+            for (int idx = 0; idx < order.size(); ++idx) {
+                const QString id = order[idx];
+                auto* rf = new QFrame(host);
+                rf->setStyleSheet("QFrame{background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.09);border-radius:8px;}QLabel{background:transparent;border:none;}");
+                auto* rl = new QHBoxLayout(rf);
+                rl->setContentsMargins(10, 5, 10, 5);
+                rl->setSpacing(6);
+                auto* lb = new QLabel(labelById.value(id, id), rf);
+                lb->setStyleSheet("color:#F3F3F3;font-size:12.5px;");
+                auto* upB = new QPushButton("↑", rf);
+                auto* dnB = new QPushButton("↓", rf);
+                for (auto* b : {upB, dnB}) {
+                    b->setFixedSize(26, 24);
+                    b->setCursor(Qt::PointingHandCursor);
+                    b->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#EAF4FF;border:1px solid rgba(255,255,255,0.14);border-radius:6px;font-weight:700;}QPushButton:hover{background:rgba(96,205,255,0.28);}");
+                }
+                upB->setEnabled(idx > 0);
+                dnB->setEnabled(idx < order.size() - 1);
+                QObject::connect(upB, &QPushButton::clicked, &d, [&, idx](){
+                    order.swapItemsAt(idx, idx - 1);
+                    rebuildRows();
+                });
+                QObject::connect(dnB, &QPushButton::clicked, &d, [&, idx](){
+                    order.swapItemsAt(idx, idx + 1);
+                    rebuildRows();
+                });
+                auto* sw = new Win11ToggleSwitch(rf);
+                sw->setCheckedInstant(!disabledSet.contains(id));
+                QObject::connect(sw, &QAbstractButton::toggled, &d, [&, id](bool on){
+                    if (on) disabledSet.remove(id);
+                    else disabledSet.insert(id);
+                });
+                rl->addWidget(lb, 1);
+                rl->addWidget(upB);
+                rl->addWidget(dnB);
+                rl->addWidget(sw);
+                listLay->addWidget(rf);
+            }
+            listLay->addStretch();
         };
-        QStringList dis = QSettings().value("StereoAgent/DisabledActions").toStringList();
-        QVector<QPair<QString, QCheckBox*>> chks;
-        for (const auto& kv : defs) {
-            auto* cb = new QCheckBox(kv.second, &d);
-            cb->setChecked(!dis.contains(kv.first));
-            vl->addWidget(cb);
-            chks.append({kv.first, cb});
-        }
+        rebuildRows();
+
+        auto* btnRow = new QHBoxLayout();
+        auto* resetB = new QPushButton("↺ По умолчанию", &d);
+        resetB->setStyleSheet("QPushButton{background:rgba(255,255,255,0.08);color:#CFE9FF;border:1px solid rgba(255,255,255,0.18);border-radius:8px;padding:7px 12px;}");
+        QObject::connect(resetB, &QPushButton::clicked, &d, [&](){
+            order.clear();
+            for (const auto& kv : schema) order << kv.first;
+            disabledSet.clear();
+            rebuildRows();
+        });
         auto* okB = new QPushButton("Сохранить", &d);
-        okB->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:8px;padding:7px 16px;font-weight:700;}");
-        connect(okB, &QPushButton::clicked, &d, [&](){
-            QStringList newDis;
-            for (const auto& kc : chks) if (!kc.second->isChecked()) newDis << kc.first;
-            QSettings().setValue("StereoAgent/DisabledActions", newDis);
+        okB->setStyleSheet("QPushButton{background:#60CDFF;color:#001F2A;border:none;border-radius:8px;padding:7px 18px;font-weight:700;}");
+        QObject::connect(okB, &QPushButton::clicked, &d, [&](){
+            auto sNow = StereoAiWidget::loadSettings();
+            sNow.contextMenuOrder = order;
+            sNow.hiddenContextMenuItems = QStringList(disabledSet.begin(), disabledSet.end());
+            StereoAiWidget::instance().applySettings(sNow);
             d.accept();
         });
-        vl->addStretch();
-        vl->addWidget(okB, 0, Qt::AlignRight);
+        btnRow->addWidget(resetB);
+        btnRow->addStretch();
+        btnRow->addWidget(okB);
+        vl->addLayout(btnRow);
         d.exec();
     });
-    extrasRow->addWidget(chimeChk);
-    extrasRow->addWidget(chimeTestBtn);
     extrasRow->addWidget(remOpenBtn);
     extrasRow->addSpacing(6);
     extrasRow->addWidget(pomSpin);
@@ -10462,11 +11180,7 @@ QWidget* MainWindow::createAiTab() {
     extrasRow->addWidget(quickActsBtn);
     extrasRow->addStretch();
 
-    cl->addLayout(autoHideRow);
     cl->addLayout(extrasRow);
-    cl->addWidget(hotkeyChk);
-    cl->addWidget(escChk);
-    cl->addWidget(soundChk);
     cl->addLayout(hkRow);
     cl->addLayout(sizeRow);
     sLayout->addWidget(ctrlCard);
@@ -10480,8 +11194,8 @@ QWidget* MainWindow::createAiTab() {
     vh->setStyleSheet("color:#60CDFF;font-size:11px;font-weight:700;letter-spacing:1px;");
     vl->addWidget(vh);
 
-    auto* ttsChk = new QCheckBox("Озвучивать ответы помощника голосом", voiceCard);
-    ttsChk->setChecked(cfg.ttsEnabled);
+    Win11ToggleSwitch* ttsChk = nullptr;
+    QFrame* ttsRowFrame = makeWin11SettingRow(voiceCard, "Озвучивать ответы помощника голосом", "Отключите, если нужен только текстовый чат без речи.", cfg.ttsEnabled, &ttsChk);
 
     auto* engRow = new QHBoxLayout();
     engRow->addWidget(new QLabel("Выбор голоса (все в одном списке):", voiceCard));
@@ -10632,7 +11346,7 @@ QWidget* MainWindow::createAiTab() {
     rateRow->addWidget(rateSlider, 1);
     rateRow->addWidget(ttsTest);
 
-    vl->addWidget(ttsChk);
+    vl->addWidget(ttsRowFrame);
     vl->addLayout(engRow);
     vl->addLayout(ttsToolsRow);
     vl->addLayout(cloneRow);
@@ -10689,8 +11403,8 @@ QWidget* MainWindow::createAiTab() {
         "<p><b>6.</b> Если при запуске музыки подождать 2–3 секунды, из-за виджета плавно выедет 3D-кнопка Пауза / Плей.</p>");
     hL->addWidget(hView, 1);
 
-    auto applyAgentCfg = [trayChk, dropExpandChk, mediaChk, autoHideChk, autoHideSpin, hotCornerChk, hotCornerHoldSpin, chimeChk, pomSpin, colorCombo, hotkeyChk, escChk, soundChk, hkCombo, cueCombo, sizeCombo, micCombo, ttsChk, rateSlider, sysPromptEdit]() {
-        StereoAgentSettings s;
+    auto applyAgentCfg = [trayChk, dropExpandChk, mediaChk, autoHideChk, autoHideSpin, hotCornerChk, hotCornerHoldSpin, chimeChk, hourlyVoiceChk, pomSpin, colorCombo, hotkeyChk, escChk, soundChk, hkCombo, cueCombo, sizeCombo, singleClickCombo, micCombo, ttsChk, rateSlider, sysPromptEdit]() {
+        StereoAgentSettings s = StereoAiWidget::loadSettings();
         s.showTrayIcon = trayChk->isChecked();
         s.autoExpandOnDrop = dropExpandChk->isChecked();
         s.mediaButtonEnabled = mediaChk->isChecked();
@@ -10699,6 +11413,7 @@ QWidget* MainWindow::createAiTab() {
         s.hotCornerEnabled = hotCornerChk->isChecked();
         s.hotCornerHoldMs = hotCornerHoldSpin->value();
         s.hourlyChimeEnabled = chimeChk->isChecked();
+        s.hourlyVoiceTimeEnabled = hourlyVoiceChk->isChecked();
         s.pomodoroMinutes = pomSpin->value();
         s.orbColorTheme = colorCombo->currentIndex();
         s.globalHotkey = hotkeyChk->isChecked();
@@ -10707,18 +11422,19 @@ QWidget* MainWindow::createAiTab() {
         s.hotkeyPreset = hkCombo->currentIndex();
         s.cueStyle = cueCombo->currentIndex();
         s.orbSize = sizeCombo->currentData().toInt();
+        s.singleClickAction = singleClickCombo->currentIndex();
         s.micDevice = micCombo->currentData().toString();
         s.ttsEnabled = ttsChk->isChecked();
         s.ttsRate = rateSlider->value();
         s.systemPrompt = sysPromptEdit->text();
         StereoAiWidget::instance().applySettings(s);
     };
-    connect(widgetChk, &QCheckBox::toggled, this, [](bool on){ on ? StereoAiWidget::instance().showWidget() : StereoAiWidget::instance().hide(); });
-    for (auto* chk : {trayChk, dropExpandChk, mediaChk, autoHideChk, hotCornerChk, chimeChk, hotkeyChk, escChk, soundChk, ttsChk})
-        connect(chk, &QCheckBox::toggled, this, [applyAgentCfg]{ applyAgentCfg(); });
+    connect(widgetChk, &QAbstractButton::toggled, this, [](bool on){ on ? StereoAiWidget::instance().showWidget() : StereoAiWidget::instance().hide(); });
+    for (Win11ToggleSwitch* chk : {trayChk, dropExpandChk, mediaChk, autoHideChk, hotCornerChk, chimeChk, hourlyVoiceChk, hotkeyChk, escChk, soundChk, ttsChk})
+        connect(chk, &QAbstractButton::toggled, this, [applyAgentCfg]{ applyAgentCfg(); });
     for (auto* sp : {autoHideSpin, hotCornerHoldSpin, pomSpin})
         connect(sp, qOverload<int>(&QSpinBox::valueChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
-    for (auto* cb : {hkCombo, cueCombo, sizeCombo, colorCombo, micCombo})
+    for (auto* cb : {hkCombo, cueCombo, sizeCombo, colorCombo, micCombo, singleClickCombo})
         connect(cb, qOverload<int>(&QComboBox::currentIndexChanged), this, [applyAgentCfg]{ applyAgentCfg(); });
     connect(rateSlider, &QSlider::valueChanged, this, [applyAgentCfg]{ applyAgentCfg(); });
     connect(sysPromptEdit, &QLineEdit::editingFinished, this, [applyAgentCfg]{ applyAgentCfg(); });
@@ -10814,10 +11530,11 @@ QWidget* MainWindow::createAiTab() {
     connect(trTestBtn, &QPushButton::clicked, this, [this]() {
         if (m_selTranslator) m_selTranslator->translateTextNow("Hello! Translucent popup test.", QCursor::pos());
     });
-    auto sendFreePrompt = [this, runAiTask]() {
+    auto sendFreePrompt = [this, activeChatIdPtr, rebuildChatTree, renderActiveChat, reloadHistory]() {
         QString q = m_aiPromptEdit->text().trimmed();
-        if (q.isEmpty()) return;
+        if (q.isEmpty() || m_aiBusy) return;
         m_aiPromptEdit->clear();
+
         const QString qLow = q.toLower();
         for (const auto& b : StereoAiWidget::loadBindings()) {
             if (!b.trigger.isEmpty() && qLow.contains(b.trigger.toLower())) {
@@ -10827,26 +11544,85 @@ QWidget* MainWindow::createAiTab() {
                 return;
             }
         }
-        runAiTask(q, [q]() {
+
+        auto& store = StereoChatStore::instance();
+        if (activeChatIdPtr->isEmpty() || !store.findSession(*activeChatIdPtr) || store.isSessionLocked(*activeChatIdPtr)) {
+            *activeChatIdPtr = store.createSession();
+        }
+        const QString sid = *activeChatIdPtr;
+        QVector<ChatMessage> historyCopy;
+        if (const ChatSession* s = store.findSession(sid)) historyCopy = s->messages;
+        store.appendMessage(sid, "user", q);
+        rebuildChatTree();
+        renderActiveChat();
+
+        m_aiBusy = true;
+        if (m_aiProgressBar) m_aiProgressBar->setVisible(true);
+        std::thread([this, sid, q, historyCopy, rebuildChatTree, renderActiveChat, reloadHistory]() {
             bool usedLlm = false;
             QString prov;
-            const QString sys = StereoAiWidget::loadSettings().systemPrompt + StereoAiWidget::activeSkillsPromptSuffix();
-            QString ans = AiAssistant::ask(sys, q, &usedLlm, &prov);
-            if (!ans.trimmed().isEmpty()) {
-                return (prov.isEmpty() ? QString() : ("[" + prov + "]\n\n")) + ans;
+            QString ans;
+            const int activeEng = AntigravityBridge::activeChatEngine();
+            if (activeEng == AntigravityBridge::EngineAntigravity) {
+                bool agOk = false;
+                ans = AntigravityBridge::ask(q, "StereoTweaker Chat", sid, &agOk);
+                if (agOk && !ans.isEmpty()) {
+                    prov = "Antigravity";
+                } else {
+                    const QString sys = StereoAiWidget::loadSettings().systemPrompt + StereoAiWidget::activeSkillsPromptSuffix();
+                    ans = AiAssistant::askChat(sys, historyCopy, q, &usedLlm, &prov);
+                }
+            } else if (activeEng == AntigravityBridge::EngineHermes) {
+                bool hmOk = false;
+                ans = HermesAgentBridge::runTask(q, "StereoTweaker Chat", &hmOk);
+                if (hmOk && !ans.isEmpty()) {
+                    prov = (HermesAgentBridge::safetyMode() == HermesSafetyMode::Autonomous)
+                        ? "Hermes Autonomous" : "Hermes Safe";
+                } else {
+                    const QString sys = StereoAiWidget::loadSettings().systemPrompt + StereoAiWidget::activeSkillsPromptSuffix();
+                    ans = AiAssistant::askChat(sys, historyCopy, q, &usedLlm, &prov);
+                }
+            } else {
+                const QString sys = StereoAiWidget::loadSettings().systemPrompt + StereoAiWidget::activeSkillsPromptSuffix();
+                ans = AiAssistant::askChat(sys, historyCopy, q, &usedLlm, &prov);
             }
-            return QString("Не удалось получить ответ (нет сети и локальная LLM не запущена). Откройте вкладку «Модели».");
-        });
+            if (ans.trimmed().isEmpty()) {
+                ans = "Не удалось получить ответ (нет сети и локальная LLM не запущена). Откройте вкладку «Модели».";
+            }
+            QMetaObject::invokeMethod(this, [this, sid, q, ans, prov, rebuildChatTree, renderActiveChat, reloadHistory]() {
+                m_aiBusy = false;
+                if (m_aiProgressBar) m_aiProgressBar->setVisible(false);
+                StereoChatStore::instance().appendMessage(sid, "assistant", ans, prov);
+                StereoAiWidget::appendHistory(q, ans, "StereoTweaker");
+                rebuildChatTree();
+                renderActiveChat();
+                reloadHistory();
+                emit StereoAiWidget::instance().chatsChanged();
+                if (QSettings().value("StereoTts/Enabled", true).toBool()) StereoTts::instance().speak(ans.left(320));
+            }, Qt::QueuedConnection);
+        }).detach();
     };
     connect(sendBtn, &QPushButton::clicked, this, sendFreePrompt);
     connect(m_aiPromptEdit, &QLineEdit::returnPressed, this, sendFreePrompt);
+
+    auto wrapInAdaptiveScroll = [&](QWidget* innerPage) -> QScrollArea* {
+        auto* sc = new QScrollArea(pages);
+        sc->setWidgetResizable(true);
+        sc->setFrameShape(QFrame::NoFrame);
+        sc->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        sc->setStyleSheet("QScrollArea{background:transparent;border:none;}");
+        innerPage->setMinimumWidth(0);
+        innerPage->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        sc->setWidget(innerPage);
+        return sc;
+    };
 
     pages->addWidget(overviewPage);
     pages->addWidget(historyPage);
     pages->addWidget(cmdsPage);
     pages->addWidget(skillsPage);
-    pages->addWidget(modelsPage);
-    pages->addWidget(settingsPage);
+    pages->addWidget(wrapInAdaptiveScroll(modelsPage));
+    pages->addWidget(wrapInAdaptiveScroll(settingsPage));
     pages->addWidget(helpPage);
     connect(grp, &QButtonGroup::idClicked, pages, &QStackedWidget::setCurrentIndex);
 
@@ -12237,12 +13013,13 @@ QWidget* MainWindow::createQuickLookTab() {
 
     auto makeWin11Card = [&](const QString& hdr) -> QPair<QFrame*, QVBoxLayout*> {
         auto* c = new QFrame(host);
-        c->setStyleSheet("QFrame{background-color:rgba(43,43,43,0.78);border:1px solid rgba(255,255,255,0.08);border-radius:8px;}");
+        c->setObjectName("Win11SectionCard");
+        c->setStyleSheet(Win11Ui::sectionCardStyle());
         auto* cl = new QVBoxLayout(c);
         cl->setContentsMargins(16, 13, 16, 13);
         cl->setSpacing(9);
         auto* hl = new QLabel(hdr, c);
-        hl->setStyleSheet("color:#FFFFFF;font-size:13.5px;font-weight:600;border:none;background:transparent;");
+        hl->setStyleSheet("color:#FFFFFF;font-size:14px;font-weight:600;border:none;background:transparent;");
         cl->addWidget(hl);
         lay->addWidget(c);
         return {c, cl};
@@ -12252,11 +13029,17 @@ QWidget* MainWindow::createQuickLookTab() {
 
     // 1. Активация и триггеры
     auto [c1, l1] = makeWin11Card("Активация, горячие клавиши и размер окна");
-    auto* chkOn = new QCheckBox("Включить Stereo Quick Look (летающий помощник подлетает к курсору и раскрывает предпросмотр)", c1);
-    chkOn->setChecked(s.enabled);
+    Win11ToggleSwitch* chkOn = nullptr;
+    Win11ToggleSwitch* chkHover = nullptr;
+    Win11ToggleSwitch* chkOutside = nullptr;
+    Win11ToggleSwitch* chkAudioCompact = nullptr;
+
+    l1->addWidget(Win11Ui::makeToggleRow(c1, "Включить Stereo Quick Look",
+        "Летающий помощник подлетает к курсору и раскрывает предпросмотр файла или папки", s.enabled, &chkOn));
 
     auto* rowHk = new QHBoxLayout();
     auto* hkCombo = new QComboBox(c1);
+    hkCombo->setStyleSheet(Win11Ui::comboStyle());
     hkCombo->addItems({
         "Пробел (Space)", "Alt + Пробел", "F3", "Ctrl + Q", "Отключено (только наведение)",
         "Двойной Alt (Alt ×2)", "Двойной Ctrl (Ctrl ×2)", "Двойной Shift (Shift ×2)",
@@ -12267,11 +13050,13 @@ QWidget* MainWindow::createQuickLookTab() {
     rowHk->addWidget(hkCombo);
     rowHk->addStretch();
 
-    auto* chkHover = new QCheckBox("Открывать автоматически при наведении курсора на файл (без нажатия клавиши)", c1);
-    chkHover->setChecked(s.hoverTriggerEnabled);
+    l1->addLayout(rowHk);
+    l1->addWidget(Win11Ui::makeToggleRow(c1, "Открывать автоматически при наведении курсора на файл",
+        "Без нажатия горячей клавиши — достаточно задержать курсор на файле или папке", s.hoverTriggerEnabled, &chkHover));
 
     auto* rowDelay = new QHBoxLayout();
     auto* delaySpin = new QSpinBox(c1);
+    delaySpin->setStyleSheet(Win11Ui::spinStyle());
     delaySpin->setRange(250, 3000);
     delaySpin->setSingleStep(50);
     delaySpin->setValue(s.hoverDelayMs);
@@ -12280,6 +13065,7 @@ QWidget* MainWindow::createQuickLookTab() {
     rowDelay->addWidget(delaySpin);
     rowDelay->addSpacing(18);
     auto* sizeCombo = new QComboBox(c1);
+    sizeCombo->setStyleSheet(Win11Ui::comboStyle());
     sizeCombo->addItems({"Компактный (580×440)", "Обычный Windows 11 (740×560)", "Крупный (940×680)", "Свой размер (задать ниже)"});
     sizeCombo->setCurrentIndex(qBound(0, s.windowSizePreset, 3));
     rowDelay->addWidget(new QLabel("Размер окна:", c1));
@@ -12288,8 +13074,10 @@ QWidget* MainWindow::createQuickLookTab() {
 
     auto* rowCustomSz = new QHBoxLayout();
     auto* wSpin = new QSpinBox(c1);
+    wSpin->setStyleSheet(Win11Ui::spinStyle());
     wSpin->setRange(360, 1600); wSpin->setSingleStep(20); wSpin->setValue(s.customWidth); wSpin->setSuffix(" px");
     auto* hSpin = new QSpinBox(c1);
+    hSpin->setStyleSheet(Win11Ui::spinStyle());
     hSpin->setRange(280, 1100); hSpin->setSingleStep(20); hSpin->setValue(s.customHeight); hSpin->setSuffix(" px");
     rowCustomSz->addWidget(new QLabel("Макс. ширина (для «Свой размер»):", c1));
     rowCustomSz->addWidget(wSpin);
@@ -12298,18 +13086,12 @@ QWidget* MainWindow::createQuickLookTab() {
     rowCustomSz->addWidget(hSpin);
     rowCustomSz->addStretch();
 
-    auto* chkOutside = new QCheckBox("Закрывать окно предпросмотра автоматически при клике в любом месте вне окна", c1);
-    chkOutside->setChecked(s.closeOnOutsideClick);
-    auto* chkAudioCompact = new QCheckBox("Аудиофайлы открывать без окна — сразу вылетают кнопки Play / Пред. / След., анимированное название и крестик ✕", c1);
-    chkAudioCompact->setChecked(s.audioCompactPlayerOnly);
-
-    l1->addWidget(chkOn);
-    l1->addLayout(rowHk);
-    l1->addWidget(chkHover);
     l1->addLayout(rowDelay);
     l1->addLayout(rowCustomSz);
-    l1->addWidget(chkOutside);
-    l1->addWidget(chkAudioCompact);
+    l1->addWidget(Win11Ui::makeToggleRow(c1, "Закрывать предпросмотр при клике вне окна",
+        "Нажатие в любом месте экрана автоматически сворачивает окно предпросмотра", s.closeOnOutsideClick, &chkOutside));
+    l1->addWidget(Win11Ui::makeToggleRow(c1, "Компактный плеер для аудиофайлов (без окна)",
+        "Сразу вылетают кнопки Play / Пред. / След., анимированное название трека и крестик ✕", s.audioCompactPlayerOnly, &chkAudioCompact));
 
     // 2. Движок FFmpeg / FFprobe / FFplay
     auto [c2, l2] = makeWin11Card("Движок FFmpeg / FFprobe (видео, аудио и редкие форматы фото)");
@@ -12322,32 +13104,29 @@ QWidget* MainWindow::createQuickLookTab() {
 
     auto* ffPathRow = new QHBoxLayout();
     auto* ffPathEdit = new QLineEdit(s.ffmpegPath, c2);
+    ffPathEdit->setStyleSheet(Win11Ui::inputStyle());
     ffPathEdit->setPlaceholderText("Автопоиск на дисках и в PATH (оставьте пустым или укажите ffmpeg.exe)");
     auto* ffBrowseBtn = new QPushButton("Обзор…", c2);
     auto* ffRescanBtn = new QPushButton("🔍 Найти на дисках", c2);
     auto* ffInstallBtn = new QPushButton("⬇ Установить FFmpeg (winget)", c2);
     for (auto* b : {ffBrowseBtn, ffRescanBtn, ffInstallBtn}) {
         b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet("QPushButton{background:rgba(255,255,255,0.07);color:#FFFFFF;border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:5px 11px;font-size:12px;}QPushButton:hover{background:rgba(255,255,255,0.13);}");
+        b->setStyleSheet(Win11Ui::buttonStyle(false));
     }
     ffPathRow->addWidget(ffPathEdit, 1);
     ffPathRow->addWidget(ffBrowseBtn);
     ffPathRow->addWidget(ffRescanBtn);
     ffPathRow->addWidget(ffInstallBtn);
 
-    auto* chkFfVid = new QCheckBox("Использовать FFmpeg для видео (MP4, MKV, AVI, MOV, WebM — кадры, перемотка, снятие PNG, экспорт MP3/GIF)", c2);
-    chkFfVid->setChecked(s.useFfmpegForVideo);
-    auto* chkFfAud = new QCheckBox("Использовать FFmpeg для аудио (MP3, FLAC, OGG, OPUS, M4A — декодирование, теги и обложка)", c2);
-    chkFfAud->setChecked(s.useFfmpegForAudio);
-    auto* chkFfImg = new QCheckBox("Использовать FFmpeg для редких изображений (HEIC, AVIF, PSD, TGA, WebP)", c2);
-    chkFfImg->setChecked(s.useFfmpegForImages);
-    auto* chkWave = new QCheckBox("Строить визуальную волну звука (Waveform), если у трека нет обложки", c2);
-    chkWave->setChecked(s.showWaveform);
-    auto* chkAutoPlay = new QCheckBox("Автоматически начинать воспроизведение аудио и видео при открытии", c2);
-    chkAutoPlay->setChecked(s.autoPlayMedia);
+    Win11ToggleSwitch* chkFfVid = nullptr;
+    Win11ToggleSwitch* chkFfAud = nullptr;
+    Win11ToggleSwitch* chkFfImg = nullptr;
+    Win11ToggleSwitch* chkWave = nullptr;
+    Win11ToggleSwitch* chkAutoPlay = nullptr;
 
     auto* volRow = new QHBoxLayout();
     auto* volSpin = new QSpinBox(c2);
+    volSpin->setStyleSheet(Win11Ui::spinStyle());
     volSpin->setRange(0, 100);
     volSpin->setValue(s.defaultVolume);
     volSpin->setSuffix(" %");
@@ -12357,11 +13136,16 @@ QWidget* MainWindow::createQuickLookTab() {
 
     l2->addWidget(ffStatusLbl);
     l2->addLayout(ffPathRow);
-    l2->addWidget(chkFfVid);
-    l2->addWidget(chkFfAud);
-    l2->addWidget(chkFfImg);
-    l2->addWidget(chkWave);
-    l2->addWidget(chkAutoPlay);
+    l2->addWidget(Win11Ui::makeToggleRow(c2, "Использовать FFmpeg для видео",
+        "MP4, MKV, AVI, MOV, WebM — кадры, перемотка, снятие PNG, экспорт MP3/GIF", s.useFfmpegForVideo, &chkFfVid));
+    l2->addWidget(Win11Ui::makeToggleRow(c2, "Использовать FFmpeg для аудио",
+        "MP3, FLAC, OGG, OPUS, M4A — декодирование, теги и обложка", s.useFfmpegForAudio, &chkFfAud));
+    l2->addWidget(Win11Ui::makeToggleRow(c2, "Использовать FFmpeg для редких изображений",
+        "HEIC, AVIF, PSD, TGA, WebP", s.useFfmpegForImages, &chkFfImg));
+    l2->addWidget(Win11Ui::makeToggleRow(c2, "Строить визуальную волну звука (Waveform)",
+        "Отображается, если у аудиотрека нет встроенной обложки", s.showWaveform, &chkWave));
+    l2->addWidget(Win11Ui::makeToggleRow(c2, "Автоматически начинать воспроизведение медиа",
+        "Аудио и видео стартуют сразу при открытии предпросмотра", s.autoPlayMedia, &chkAutoPlay));
     l2->addLayout(volRow);
 
     // 2.5 ИИ-распознавание изображений (Vision AI: Бесплатный / API / Локальный Ollama)
@@ -12521,7 +13305,7 @@ QWidget* MainWindow::createAppSettingsTab() {
     root->setContentsMargins(0, 4, 0, 0);
     root->setSpacing(10);
 
-    auto* titleLbl = new QLabel("⚙ Настройки программы StereoTweaker Win11", page);
+    auto* titleLbl = new QLabel("⚙ Настройки программы StereoTweaker Win2027", page);
     titleLbl->setStyleSheet("color: #FFFFFF; font-size: 20px; font-weight: 600;");
     root->addWidget(titleLbl);
 
@@ -12540,14 +13324,15 @@ QWidget* MainWindow::createAppSettingsTab() {
     vl->setContentsMargins(0, 0, 8, 12);
     vl->setSpacing(12);
 
-    auto makeCard = [&](const QString& heading, const QString& borderCol) -> QPair<QFrame*, QVBoxLayout*> {
+    auto makeCard = [&](const QString& heading, const QString&) -> QPair<QFrame*, QVBoxLayout*> {
         auto* card = new QFrame(content);
-        card->setStyleSheet(QString("QFrame{background:rgba(255,255,255,0.055);border:1px solid %1;border-radius:12px;}QLabel{border:none;background:transparent;}QCheckBox{color:#EAF2FF;font-size:12.5px;spacing:8px;}").arg(borderCol));
+        card->setObjectName("Win11SectionCard");
+        card->setStyleSheet(Win11Ui::sectionCardStyle());
         auto* cl = new QVBoxLayout(card);
-        cl->setContentsMargins(16, 12, 16, 14);
-        cl->setSpacing(8);
+        cl->setContentsMargins(16, 13, 16, 14);
+        cl->setSpacing(9);
         auto* h = new QLabel(heading, card);
-        h->setStyleSheet("color:#FFFFFF;font-size:14px;font-weight:700;");
+        h->setStyleSheet("color:#FFFFFF;font-size:14px;font-weight:600;");
         cl->addWidget(h);
         vl->addWidget(card);
         return {card, cl};
@@ -12556,36 +13341,103 @@ QWidget* MainWindow::createAppSettingsTab() {
     auto* feedbackLbl = new QLabel(page);
     feedbackLbl->setStyleSheet("color:#6CCB5F;font-size:12px;");
 
-    // === 1. Автозапуск с Windows и интерфейс ===
+    // === 1. Автозапуск с Windows (Планировщик заданий ONLOGON + RL HIGHEST) и интерфейс ===
     auto [sysCard, sysL] = makeCard("🚀 Запуск вместе с Windows и интерфейс", "rgba(96,205,255,0.28)");
     auto isWinStartupEnabled = []() -> bool {
-        QSettings runKey("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", QSettings::NativeFormat);
-        return !runKey.value("StereoTweakerWin11").toString().trimmed().isEmpty();
+        QProcess p;
+        p.start("schtasks.exe", {"/Query", "/TN", "StereoTweakerWin11AutoStart"});
+        if (p.waitForFinished(2000) && p.exitCode() == 0) return true;
+        return false;
     };
-    auto setWinStartupEnabled = [](bool on, bool minimized) {
+    auto setWinStartupEnabled = [](bool on) -> bool {
+        // Всегда очищаем старый ключ HKCU\Run (Windows блокирует его для программ с requireAdministrator)
         QSettings runKey("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", QSettings::NativeFormat);
-        if (on) {
-            QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-            QString cmd = QString("\"%1\"%2").arg(exe, minimized ? " --minimized" : "");
-            runKey.setValue("StereoTweakerWin11", cmd);
-        } else {
-            runKey.remove("StereoTweakerWin11");
-        }
+        runKey.remove("StereoTweakerWin11");
         runKey.sync();
+
+        QProcess p;
+        if (on) {
+            const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+            const QString tr = QString("\"%1\" --autostart").arg(exe);
+            p.start("schtasks.exe", {
+                "/Create", "/TN", "StereoTweakerWin11AutoStart",
+                "/SC", "ONLOGON", "/RL", "HIGHEST", "/F",
+                "/TR", tr
+            });
+            p.waitForFinished(4000);
+            return p.exitCode() == 0;
+        } else {
+            p.start("schtasks.exe", {"/Delete", "/TN", "StereoTweakerWin11AutoStart", "/F"});
+            p.waitForFinished(3000);
+            return true;
+        }
     };
 
-    auto* chkWinStart = new QCheckBox("Запускать StereoTweaker Win11 автоматически при входе в Windows", sysCard);
-    chkWinStart->setChecked(isWinStartupEnabled());
-    auto* chkStartMin = new QCheckBox("Запускать свёрнутым в системный трей (тихий старт)", sysCard);
-    chkStartMin->setChecked(QSettings("StereoTipLab", "StereoTweaker").value("App/StartMinimized", true).toBool());
-    auto* chkRbTray = new QCheckBox("🗑 Показывать иконку Корзины в системном трее (заполненность и автоочистка)", sysCard);
-    chkRbTray->setChecked(QSettings("StereoTipLab", "StereoTweaker").value("RecycleBin/TrayEnabled", true).toBool());
+    Win11ToggleSwitch* chkWinStart = nullptr;
+    Win11ToggleSwitch* chkStartMin = nullptr;
+    Win11ToggleSwitch* chkRbTray = nullptr;
 
-    sysL->addWidget(chkWinStart);
-    sysL->addWidget(chkStartMin);
-    sysL->addWidget(chkRbTray);
+    sysL->addWidget(Win11Ui::makeToggleRow(sysCard, "Запускать StereoTweaker Win2027 вместе с Windows",
+        "Создаёт задачу Планировщика заданий с правами администратора (ONLOGON, без запроса UAC)",
+        isWinStartupEnabled(), &chkWinStart));
+    sysL->addWidget(Win11Ui::makeToggleRow(sysCard, "Сворачивать главное окно в трей только при автозапуске Windows",
+        "При ручном запуске главное окно всегда открывается; плавающий помощник запускается сразу в обоих режимах",
+        QSettings("StereoTipLab", "StereoTweaker").value("App/StartMinimizedOnAutostart", false).toBool(), &chkStartMin));
+    sysL->addWidget(Win11Ui::makeToggleRow(sysCard, "Иконка Корзины в системном трее",
+        "Отображает заполненность Корзины и позволяет настроить таймер автоочистки",
+        QSettings("StereoTipLab", "StereoTweaker").value("RecycleBin/TrayEnabled", true).toBool(), &chkRbTray));
 
-    connect(chkRbTray, &QCheckBox::toggled, this, [this, feedbackLbl](bool on) {
+    // === 1.5. Мягкие стеклянные звуки программы и Stereo Agent (Liquid Glass) ===
+    auto [sndCard, sndL] = makeCard("🔊 Звуки всей программы и Stereo Agent (Liquid Glass)", "rgba(96,205,255,0.32)");
+    auto* sndDesc = new QLabel("Мягкие, плавные стеклянные звуки (20 событий, 48 кГц стерео) для вкладок, переключателей, кнопок, уведомлений, Stereo Agent и Quick Look.", sndCard);
+    sndDesc->setWordWrap(true);
+    sndDesc->setStyleSheet("color:rgba(255,255,255,0.68);font-size:12px;");
+    sndL->addWidget(sndDesc);
+
+    Win11ToggleSwitch* chkAppSnd = nullptr;
+    Win11ToggleSwitch* chkAgentSnd = nullptr;
+    sndL->addWidget(Win11Ui::makeToggleRow(sndCard, "Стеклянные звуки во всей программе",
+        "Вкладки, переключатели, кнопки и системные уведомления",
+        QSettings().value("AppSounds/Enabled", true).toBool(), &chkAppSnd));
+    sndL->addWidget(Win11Ui::makeToggleRow(sndCard, "Стеклянные звуки Stereo Agent и Quick Look",
+        "Озвучка действий помощника, предпросмотра и 3D-колокольчика таймеров",
+        StereoAiWidget::loadSettings().soundCue, &chkAgentSnd));
+
+    connect(chkAppSnd, &Win11ToggleSwitch::toggled, this, [feedbackLbl](bool on) {
+        QSettings().setValue("AppSounds/Enabled", on);
+        if (on) StereoAiWidget::playGlassSoundByKey("app_toggle_on", true);
+        feedbackLbl->setText(on ? "✓ Стеклянные звуки программы включены." : "Стеклянные звуки программы отключены.");
+    });
+    connect(chkAgentSnd, &Win11ToggleSwitch::toggled, this, [feedbackLbl](bool on) {
+        auto ag = StereoAiWidget::loadSettings();
+        ag.soundCue = on;
+        StereoAiWidget::instance().applySettings(ag);
+        if (on) StereoAiWidget::playGlassSoundByKey("agent_select", false);
+        feedbackLbl->setText(on ? "✓ Стеклянные звуки Stereo Agent включены." : "Звуки Stereo Agent отключены.");
+    });
+
+    auto* sndBtnsRow = new QHBoxLayout();
+    auto* btnAllSnd = new QPushButton("🎛 Настроить все 20 звуков (прослушать / заменить)…", sndCard);
+    btnAllSnd->setCursor(Qt::PointingHandCursor);
+    btnAllSnd->setStyleSheet(Win11Ui::buttonStyle(true));
+    connect(btnAllSnd, &QPushButton::clicked, this, [this]() { StereoAiWidget::openAllSoundsDialog(this); });
+
+    auto addQuickTest = [&](const QString& lbl, const QString& key, bool isApp) {
+        auto* b = new QPushButton(lbl, sndCard);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setStyleSheet(Win11Ui::buttonStyle(false));
+        connect(b, &QPushButton::clicked, this, [key, isApp]() { StereoAiWidget::playGlassSoundByKey(key, isApp); });
+        sndBtnsRow->addWidget(b);
+    };
+    sndBtnsRow->addWidget(btnAllSnd);
+    addQuickTest("▶ Вкладка", "app_tab", true);
+    addQuickTest("▶ Успех", "app_success", true);
+    addQuickTest("▶ Ответ ИИ", "agent_reply", false);
+    addQuickTest("▶ Колокольчик", "timer_bell", false);
+    sndBtnsRow->addStretch();
+    sndL->addLayout(sndBtnsRow);
+
+    connect(chkRbTray, &Win11ToggleSwitch::toggled, this, [this, feedbackLbl](bool on) {
         if (m_cleanerBinTrayCheck) {
             m_cleanerBinTrayCheck->setChecked(on);
         } else {
@@ -12612,63 +13464,72 @@ QWidget* MainWindow::createAppSettingsTab() {
     connect(openRpBtn, &QPushButton::clicked, this, &MainWindow::openSystemRestoreDialog);
     rpL->addWidget(openRpBtn, 0, Qt::AlignLeft);
 
-    connect(chkWinStart, &QCheckBox::toggled, this, [setWinStartupEnabled, chkStartMin, feedbackLbl](bool on) {
-        setWinStartupEnabled(on, chkStartMin->isChecked());
-        feedbackLbl->setText(on ? "✓ StereoTweaker добавлен в автозапуск Windows." : "StereoTweaker убран из автозапуска Windows.");
+    connect(chkWinStart, &Win11ToggleSwitch::toggled, this, [setWinStartupEnabled, chkWinStart, feedbackLbl](bool on) {
+        const bool ok = setWinStartupEnabled(on);
+        if (on && !ok) {
+            chkWinStart->setCheckedInstant(false);
+            feedbackLbl->setText("⚠ Не удалось создать задачу Планировщика. Запустите программу от имени администратора.");
+        } else {
+            feedbackLbl->setText(on
+                ? "✓ Автозапуск Windows включён через Планировщик заданий (StereoTweakerWin11AutoStart, наивысшие права)."
+                : "Автозапуск StereoTweaker из Планировщика заданий удалён.");
+        }
     });
-    connect(chkStartMin, &QCheckBox::toggled, this, [setWinStartupEnabled, chkWinStart, feedbackLbl](bool minOn) {
+    connect(chkStartMin, &Win11ToggleSwitch::toggled, this, [feedbackLbl](bool minOn) {
         QSettings st("StereoTipLab", "StereoTweaker");
-        st.setValue("App/StartMinimized", minOn);
+        st.setValue("App/StartMinimizedOnAutostart", minOn);
         st.sync();
-        if (chkWinStart->isChecked()) setWinStartupEnabled(true, minOn);
-        feedbackLbl->setText(minOn ? "✓ Программа будет стартовать свёрнутой в трей." : "Программа будет открывать главное окно при старте.");
+        feedbackLbl->setText(minOn
+            ? "✓ При автозапуске Windows главное окно свернётся в трей (помощник останется на экране)."
+            : "Главное окно будет открываться и при автозапуске, и при ручном запуске.");
     });
 
     // === 2. Настройки Stereo Agent (задержка, автоскрытие, внешний вид) ===
     auto [agCard, agL] = makeCard("🤖 Stereo Agent (3D-помощник и задержка скрытия)", "rgba(96,205,255,0.28)");
     StereoAgentSettings agSt = StereoAiWidget::loadSettings();
 
-    auto* chkAgAutoHide = new QCheckBox("Плавно скрывать 3D-шар в покое (автоскрытие)", agCard);
-    chkAgAutoHide->setChecked(agSt.autoHideEnabled);
+    Win11ToggleSwitch* chkAgAutoHide = nullptr;
+    Win11ToggleSwitch* chkAgCorner = nullptr;
+    Win11ToggleSwitch* chkAgTts = nullptr;
+    Win11ToggleSwitch* chkAgChime = nullptr;
+
+    agL->addWidget(Win11Ui::makeToggleRow(agCard, "Плавно скрывать 3D-помощника в покое (автоскрытие)",
+        "Помощник улетает к ближайшему краю экрана после указанной паузы", agSt.autoHideEnabled, &chkAgAutoHide));
+
     auto* agDelayRow = new QHBoxLayout();
     auto* agDelayLbl = new QLabel("Задержка перед скрытием (сек):", agCard);
     agDelayLbl->setStyleSheet("color:#CFE2FA;font-size:12px;");
     auto* agDelaySpin = new QSpinBox(agCard);
     agDelaySpin->setRange(3, 300);
     agDelaySpin->setValue(qBound(3, agSt.autoHideSeconds, 300));
-    agDelaySpin->setStyleSheet("QSpinBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(96,205,255,0.35);border-radius:6px;padding:3px 8px;}");
+    agDelaySpin->setStyleSheet(Win11Ui::spinStyle());
     agDelayRow->addWidget(agDelayLbl);
     agDelayRow->addWidget(agDelaySpin);
     agDelayRow->addStretch();
+    agL->addLayout(agDelayRow);
 
-    auto* chkAgCorner = new QCheckBox("Показывать 3D-шар при наведении курсора в угол экрана", agCard);
-    chkAgCorner->setChecked(agSt.hotCornerEnabled);
-    auto* chkAgTts = new QCheckBox("Озвучивать ответы Stereo Agent голосом", agCard);
-    chkAgTts->setChecked(agSt.ttsEnabled);
-    auto* chkAgChime = new QCheckBox("Мягкий почасовой сигнал (куранты)", agCard);
-    chkAgChime->setChecked(agSt.hourlyChimeEnabled);
+    agL->addWidget(Win11Ui::makeToggleRow(agCard, "Показывать 3D-помощника при наведении в угол экрана",
+        "Вылетает обратно при удержании курсора в углу или на светящейся кромке", agSt.hotCornerEnabled, &chkAgCorner));
+    agL->addWidget(Win11Ui::makeToggleRow(agCard, "Озвучивать ответы Stereo Agent голосом",
+        "Используется выбранный голос (SAPI5 / Edge / Piper / Mimvox)", agSt.ttsEnabled, &chkAgTts));
+    agL->addWidget(Win11Ui::makeToggleRow(agCard, "Мягкий почасовой сигнал (куранты)",
+        "Каждый час показывает анимированное 3D-время на орбите помощника", agSt.hourlyChimeEnabled, &chkAgChime));
 
     auto* agThemeRow = new QHBoxLayout();
-    auto* agThemeLbl = new QLabel("Цвет 3D-шара:", agCard);
+    auto* agThemeLbl = new QLabel("Цвет 3D-плиток:", agCard);
     agThemeLbl->setStyleSheet("color:#CFE2FA;font-size:12px;");
     auto* agThemeCombo = new QComboBox(agCard);
     agThemeCombo->addItems({"Синий", "Изумрудный", "Фиолетовый", "Янтарный", "Коралловый"});
     agThemeCombo->setCurrentIndex(qBound(0, agSt.orbColorTheme, 4));
-    agThemeCombo->setStyleSheet("QComboBox{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(96,205,255,0.35);border-radius:6px;padding:4px 10px;}");
+    agThemeCombo->setStyleSheet(Win11Ui::comboStyle());
     auto* agSaveBtn = new QPushButton("Применить настройки агента", agCard);
     agSaveBtn->setCursor(Qt::PointingHandCursor);
-    agSaveBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#061220;border:none;border-radius:8px;padding:6px 14px;font-weight:700;font-size:12px;}QPushButton:hover{background:#82DAFF;}");
+    agSaveBtn->setStyleSheet(Win11Ui::buttonStyle(true));
     agThemeRow->addWidget(agThemeLbl);
     agThemeRow->addWidget(agThemeCombo);
     agThemeRow->addSpacing(12);
     agThemeRow->addWidget(agSaveBtn);
     agThemeRow->addStretch();
-
-    agL->addWidget(chkAgAutoHide);
-    agL->addLayout(agDelayRow);
-    agL->addWidget(chkAgCorner);
-    agL->addWidget(chkAgTts);
-    agL->addWidget(chkAgChime);
     agL->addLayout(agThemeRow);
 
     connect(agSaveBtn, &QPushButton::clicked, this, [chkAgAutoHide, agDelaySpin, chkAgCorner, chkAgTts, chkAgChime, agThemeCombo, feedbackLbl]() {
@@ -12692,7 +13553,7 @@ QWidget* MainWindow::createAppSettingsTab() {
     qlMoveLbl->setStyleSheet("color:rgba(255,255,255,0.75);font-size:12px;");
     auto* qlOpenTabBtn = new QPushButton("Открыть Stereo Quick Look →", qlCard);
     qlOpenTabBtn->setCursor(Qt::PointingHandCursor);
-    qlOpenTabBtn->setStyleSheet("QPushButton{background:#60CDFF;color:#000000;border:none;border-radius:6px;padding:6px 14px;font-weight:600;}QPushButton:hover{background:#7CD6FF;}");
+    qlOpenTabBtn->setStyleSheet(Win11Ui::buttonStyle(true));
     connect(qlOpenTabBtn, &QPushButton::clicked, this, [this]() {
         if (m_navButtons.size() > 16) m_navButtons[16]->click();
     });
@@ -12702,10 +13563,11 @@ QWidget* MainWindow::createAppSettingsTab() {
 
     // === 3. Настройки переводчика А⇄Я ===
     auto [trCard, trL] = makeCard("🌐 Переводчик выделенного текста (А⇄Я)", "rgba(52,211,153,0.32)");
-    auto* chkTransOn = new QCheckBox("Показывать всплывающую кнопку перевода А⇄Я при выделении текста в любых программах", trCard);
-    chkTransOn->setChecked(m_selTranslator ? m_selTranslator->isEnabled() : true);
-    trL->addWidget(chkTransOn);
-    connect(chkTransOn, &QCheckBox::toggled, this, [this, feedbackLbl](bool on) {
+    Win11ToggleSwitch* chkTransOn = nullptr;
+    trL->addWidget(Win11Ui::makeToggleRow(trCard, "Всплывающая кнопка перевода А⇄Я при выделении текста",
+        "Появляется рядом с курсором при выделении текста в любых программах",
+        m_selTranslator ? m_selTranslator->isEnabled() : true, &chkTransOn));
+    connect(chkTransOn, &Win11ToggleSwitch::toggled, this, [this, feedbackLbl](bool on) {
         if (m_selTranslator) m_selTranslator->setEnabled(on);
         QSettings st("StereoTipLab", "StereoTweaker");
         st.setValue("Translator/Enabled", on);
@@ -13339,7 +14201,7 @@ void MainWindow::showFirstRunDisclaimerAndRestorePrompt() {
         QMessageBox box(this);
         box.setWindowTitle("🛡 Защита StereoTweaker от ложных срабатываний антивируса");
         box.setIcon(QMessageBox::Information);
-        box.setText("<b>Добавить папку StereoTweaker Win11 в исключения Защитника Windows?</b>");
+        box.setText("<b>Добавить папку StereoTweaker Win2027 в исключения Защитника Windows?</b>");
         box.setInformativeText(
             "Программы для тонкой настройки реестра и служб иногда ошибочно помечаются антивирусом.\n"
             "Вы можете добавить папку программы в исключения прямо сейчас:\n" +
@@ -13363,7 +14225,7 @@ void MainWindow::showFirstRunDisclaimerAndRestorePrompt() {
     }
 
     QDialog dlg(this);
-    dlg.setWindowTitle("StereoTweaker Win11 — Предупреждение и защита системы");
+    dlg.setWindowTitle("StereoTweaker Win2027 — Предупреждение и защита системы");
     dlg.setMinimumWidth(540);
     dlg.setStyleSheet(
         "QDialog{background:#111722;color:#FFFFFF;}"
@@ -13381,7 +14243,7 @@ void MainWindow::showFirstRunDisclaimerAndRestorePrompt() {
     vl->addWidget(hdr);
 
     auto* body = new QLabel(
-        "StereoTweaker Win11 управляет системными параметрами Windows 11 (реестр, службы, автозапуск, "
+        "StereoTweaker Win2027 управляет системными параметрами Windows 11 (реестр, службы, автозапуск, "
         "контекстное меню, перенос папок, очистка и моды интерфейса).\n\n"
         "Все изменения в системе вы выполняете на свой страх и риск. Автор программы не несёт ответственности "
         "за возможные сбои конфигурации.\n\n"
@@ -13462,7 +14324,7 @@ void MainWindow::showFirstRunDisclaimerAndRestorePrompt() {
         }
         std::thread([this]() {
             QString err;
-            bool ok = SystemRestoreManager::createRestorePoint("StereoTweaker Win11 — Первая точка", &err);
+            bool ok = SystemRestoreManager::createRestorePoint("StereoTweaker Win2027 — Первая точка", &err);
             QMetaObject::invokeMethod(this, [this, ok, err]() {
                 if (m_headerRestoreBtn) {
                     m_headerRestoreBtn->setText("🛡 Восстановление");

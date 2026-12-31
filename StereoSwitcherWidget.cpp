@@ -182,31 +182,26 @@ void StereoSwitcherWidget::setupUi() {
 
     // Карточка: Переключение и орфография
     auto* cardSwitch = new QFrame(mainWrap);
-    cardSwitch->setStyleSheet(cardStyle);
+    cardSwitch->setObjectName("Win11SectionCard");
+    cardSwitch->setStyleSheet(Win11Ui::sectionCardStyle());
     auto* csLay = new QVBoxLayout(cardSwitch);
     csLay->setContentsMargins(14, 12, 14, 12);
-    csLay->setSpacing(8);
+    csLay->setSpacing(6);
     auto* csTitle = new QLabel("⌨ Переключение раскладки и орфография", cardSwitch);
-    csTitle->setStyleSheet("color: #60CDFF; font-size: 13px; font-weight: 700; border: none; background: transparent;");
+    csTitle->setStyleSheet("color: #60CDFF; font-size: 13.5px; font-weight: 600; border: none; background: transparent;");
     csLay->addWidget(csTitle);
 
-    m_chkAutoSpace = new QCheckBox("Автопереключение на лету (по пробелу, Enter, знакам)", cardSwitch);
-    m_chkDoubleShift = new QCheckBox("Double Shift — переключить последнее слово или выделение", cardSwitch);
-    m_chkSingleShift = new QCheckBox("Single Shift — одиночный Shift меняет раскладку", cardSwitch);
-    m_chkBothShifts = new QCheckBox("Shift + Shift (левый + правый) — вкл./выкл. автопереключение", cardSwitch);
-    m_chkDoubleCtrlRu = new QCheckBox("Double Ctrl — перевести выделенный текст / диктовку на русский", cardSwitch);
-    m_chkDoubleCaps = new QCheckBox("Исправлять двойные заглавные буквы (ПРивет → Привет)", cardSwitch);
-    m_chkAutoTypos = new QCheckBox("Автозамена пользовательских сниппетов", cardSwitch);
-    m_chkAutoSpellWin = new QCheckBox("Автоисправление опечаток по словарю Windows 11 (ISpellChecker)", cardSwitch);
-    m_chkUndoSpellBksp = new QCheckBox("Отмена исправления орфографии по Backspace (в течение 5 сек)", cardSwitch);
-    m_chkLearnBksp = new QCheckBox("Обучение: отмена Backspace запоминает слово в исключения", cardSwitch);
-    m_chkPlaySound = new QCheckBox("Звуковой сигнал при замене, отмене и переключении", cardSwitch);
-
-    for (auto* c : {m_chkAutoSpace, m_chkDoubleShift, m_chkSingleShift, m_chkBothShifts, m_chkDoubleCtrlRu,
-                    m_chkDoubleCaps, m_chkAutoTypos, m_chkAutoSpellWin, m_chkUndoSpellBksp, m_chkLearnBksp, m_chkPlaySound}) {
-        c->setStyleSheet(chkStyle);
-        csLay->addWidget(c);
-    }
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Автопереключение на лету (по пробелу, Enter, знакам)", true, &m_chkAutoSpace));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Double Shift — переключить последнее слово или выделение", true, &m_chkDoubleShift));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Single Shift — одиночный Shift меняет раскладку", false, &m_chkSingleShift));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Shift + Shift (левый + правый) — вкл./выкл. автопереключение", true, &m_chkBothShifts));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Double Ctrl — перевести выделенный текст / диктовку на русский", true, &m_chkDoubleCtrlRu));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Исправлять двойные заглавные буквы (ПРивет → Привет)", true, &m_chkDoubleCaps));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Автозамена пользовательских сниппетов", true, &m_chkAutoTypos));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Автоисправление опечаток по словарю Windows 11 (ISpellChecker)", true, &m_chkAutoSpellWin));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Отмена исправления орфографии по Backspace (в течение 5 сек)", true, &m_chkUndoSpellBksp));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Обучение: отмена Backspace запоминает слово в исключения", true, &m_chkLearnBksp));
+    csLay->addWidget(Win11Ui::makeCompactToggleRow(cardSwitch, "Звуковой сигнал при замене, отмене и переключении", true, &m_chkPlaySound));
 
     auto* sndRow = new QHBoxLayout();
     auto* sndLbl = new QLabel("Сигнал:", cardSwitch);
@@ -298,22 +293,19 @@ void StereoSwitcherWidget::setupUi() {
 
     // Карточка: Связь со StereoTalk ИИ и Переводчиком
     auto* cardBridge = new QFrame(mainWrap);
-    cardBridge->setStyleSheet(cardStyle);
+    cardBridge->setObjectName("Win11SectionCard");
+    cardBridge->setStyleSheet(Win11Ui::sectionCardStyle());
     auto* cbLay = new QVBoxLayout(cardBridge);
     cbLay->setContentsMargins(14, 12, 14, 12);
-    cbLay->setSpacing(8);
+    cbLay->setSpacing(6);
     auto* cbTitle = new QLabel("✨ Связь со StereoTalk ИИ и Переводчиком", cardBridge);
-    cbTitle->setStyleSheet("color: #24D37F; font-size: 13px; font-weight: 700; border: none; background: transparent;");
+    cbTitle->setStyleSheet("color: #24D37F; font-size: 13.5px; font-weight: 600; border: none; background: transparent;");
     cbLay->addWidget(cbTitle);
 
-    m_chkAiAssist = new QCheckBox("Подключать StereoTalk ИИ для пунктуации и длинных фраз", cardBridge);
-    m_chkAiHotkey = new QCheckBox("Включить глобальную горячую клавишу проверки орфографии", cardBridge);
-    m_chkSyncTalk = new QCheckBox("Синхронизировать словарь автозамен со StereoTalk", cardBridge);
-    m_chkTranslatorBridge = new QCheckBox("Показывать кнопки «⇄ Раскладка» и «✨ ИИ» в мини-панели переводчика", cardBridge);
-    for (auto* c : {m_chkAiAssist, m_chkAiHotkey, m_chkSyncTalk, m_chkTranslatorBridge}) {
-        c->setStyleSheet(chkStyle);
-        cbLay->addWidget(c);
-    }
+    cbLay->addWidget(Win11Ui::makeCompactToggleRow(cardBridge, "Подключать StereoTalk ИИ для пунктуации и длинных фраз", true, &m_chkAiAssist));
+    cbLay->addWidget(Win11Ui::makeCompactToggleRow(cardBridge, "Включить глобальную горячую клавишу проверки орфографии", true, &m_chkAiHotkey));
+    cbLay->addWidget(Win11Ui::makeCompactToggleRow(cardBridge, "Синхронизировать словарь автозамен со StereoTalk", true, &m_chkSyncTalk));
+    cbLay->addWidget(Win11Ui::makeCompactToggleRow(cardBridge, "Показывать кнопки «⇄ Раскладка» и «✨ ИИ» в мини-панели переводчика", true, &m_chkTranslatorBridge));
 
     // Настройка горячей клавиши проверки орфографии
     auto* hkRow = new QHBoxLayout();
@@ -416,9 +408,8 @@ void StereoSwitcherWidget::setupUi() {
     bLay->setContentsMargins(16, 16, 16, 16);
     bLay->setSpacing(12);
 
-    m_chkShowBadge = new QCheckBox("Включить круглый анимированный бейдж раскладки (RU / EN)", tabBadge);
-    m_chkShowBadge->setStyleSheet("QCheckBox { color: #FFFFFF; font-size: 13px; font-weight: 700; spacing: 8px; }");
-    bLay->addWidget(m_chkShowBadge);
+    bLay->addWidget(Win11Ui::makeToggleRow(tabBadge, "Включить круглый анимированный бейдж раскладки (RU / EN)",
+        "Показывает текущую раскладку рядом с курсором или текстовой кареткой", true, &m_chkShowBadge));
 
     auto* bForm = new QFormLayout();
     bForm->setSpacing(10);
@@ -460,9 +451,8 @@ void StereoSwitcherWidget::setupUi() {
     bForm->addRow("Автоскрытие:", makeSliderRow(m_badgeDelaySlider, m_badgeDelayVal, 600, 6000, " мс"));
     bLay->addLayout(bForm);
 
-    m_chkBadgePulse = new QCheckBox("Орбитальный блик, пульсация и волна-вспышка при смене раскладки / ИИ", tabBadge);
-    m_chkBadgePulse->setStyleSheet(chkStyle);
-    bLay->addWidget(m_chkBadgePulse);
+    bLay->addWidget(Win11Ui::makeToggleRow(tabBadge, "Орбитальный блик, пульсация и волна-вспышка",
+        "Плавная анимация при смене раскладки или исправлении текста через ИИ", true, &m_chkBadgePulse));
 
     auto* previewBtnRow = new QHBoxLayout();
     auto* previewBadgeBtn = new QPushButton("👁 Предпросмотр анимации бейджа у курсора", tabBadge);
@@ -604,8 +594,8 @@ void StereoSwitcherWidget::setupUi() {
         refreshFromEngine();
     });
 
-    auto bindAutoSave = [this](QCheckBox* c) {
-        connect(c, &QCheckBox::toggled, this, [this]() { if (!m_syncing) saveUiToEngine(); });
+    auto bindAutoSave = [this](Win11ToggleSwitch* c) {
+        connect(c, &Win11ToggleSwitch::toggled, this, [this]() { if (!m_syncing) saveUiToEngine(); });
     };
     for (auto* c : {m_chkAutoSpace, m_chkDoubleShift, m_chkSingleShift, m_chkBothShifts, m_chkDoubleCtrlRu,
                     m_chkDoubleCaps, m_chkAutoTypos, m_chkAutoSpellWin, m_chkUndoSpellBksp, m_chkLearnBksp, m_chkPlaySound,

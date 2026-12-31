@@ -9,6 +9,7 @@ struct WinOsDetails {
     QString experiencePack;   // e.g. "1000.26100.385.0"
 
     bool isWin11() const { return buildNumber >= 22000; }
+    bool isWin10() const { return buildNumber >= 10240 && buildNumber < 22000; }
     bool is22H2OrNewer() const { return buildNumber >= 22621; }
     bool is23H2OrNewer() const { return buildNumber >= 22631; }
     bool is24H2OrNewer() const { return buildNumber >= 26100; }

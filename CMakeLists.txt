@@ -15,6 +15,7 @@ qt_add_executable(Win11Tweaker
     "${SRC_DIR}/WinVersionInfo.h"
     "${SRC_DIR}/WinVersionInfo.cpp"
     "${SRC_DIR}/Win11Backdrop.h"
+    "${SRC_DIR}/Win11UiKit.h"
     "${SRC_DIR}/SystemTweaks.h"
     "${SRC_DIR}/SystemTweaks.cpp"
     "${SRC_DIR}/LogonImageTweaker.h"
@@ -55,8 +56,12 @@ qt_add_executable(Win11Tweaker
     "${SRC_DIR}/Win11PerformanceWidget.cpp"
     "${SRC_DIR}/AiAssistant.h"
     "${SRC_DIR}/AiAssistant.cpp"
+    "${SRC_DIR}/StereoChatStore.h"
+    "${SRC_DIR}/StereoChatStore.cpp"
     "${SRC_DIR}/HermesAgentBridge.h"
     "${SRC_DIR}/HermesAgentBridge.cpp"
+    "${SRC_DIR}/AntigravityBridge.h"
+    "${SRC_DIR}/AntigravityBridge.cpp"
     "${SRC_DIR}/StereoTts.h"
     "${SRC_DIR}/StereoTts.cpp"
     "${SRC_DIR}/StereoAiWidget.h"
@@ -104,21 +109,21 @@ if(MINGW)
         "1 24 \"${SRC_DIR}/app.manifest\"\n"
         "IDI_ICON1 ICON \"${SRC_DIR}/assets/app.ico\"\n"
         "1 VERSIONINFO\n"
-        "FILEVERSION 1,2,36,0\n"
-        "PRODUCTVERSION 1,2,36,0\n"
+        "FILEVERSION 1,3,44,0\n"
+        "PRODUCTVERSION 1,3,44,0\n"
         "BEGIN\n"
         "  BLOCK \"StringFileInfo\"\n"
         "  BEGIN\n"
         "    BLOCK \"041904B0\"\n"
         "    BEGIN\n"
         "      VALUE \"CompanyName\", \"StereoTipLab\\0\"\n"
-        "      VALUE \"FileDescription\", \"StereoTweaker Windows 11\\0\"\n"
-        "      VALUE \"FileVersion\", \"1.2.36.0\\0\"\n"
+        "      VALUE \"FileDescription\", \"StereoTweaker Win2027\\0\"\n"
+        "      VALUE \"FileVersion\", \"1.3.44.0\\0\"\n"
         "      VALUE \"InternalName\", \"StereoTweakerWin11\\0\"\n"
         "      VALUE \"LegalCopyright\", \"Copyright (C) 2026 StereoTipLab\\0\"\n"
-        "      VALUE \"OriginalFilename\", \"StereoTweakerWin11.exe\\0\"\n"
-        "      VALUE \"ProductName\", \"StereoTweaker Windows 11\\0\"\n"
-        "      VALUE \"ProductVersion\", \"1.2.36\\0\"\n"
+        "      VALUE \"OriginalFilename\", \"StereoTweakerWin2027.exe\\0\"\n"
+        "      VALUE \"ProductName\", \"StereoTweaker Win2027\\0\"\n"
+        "      VALUE \"ProductVersion\", \"1.3.44\\0\"\n"
         "    END\n"
         "  END\n"
         "  BLOCK \"VarFileInfo\"\n"
@@ -132,6 +137,10 @@ endif()
 
 if(EXISTS "${SRC_DIR}/assets/app.ico")
     file(COPY "${SRC_DIR}/assets/app.ico" "${SRC_DIR}/assets/app.png"
+         DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/assets")
+endif()
+if(EXISTS "${SRC_DIR}/assets/sounds")
+    file(COPY "${SRC_DIR}/assets/sounds"
          DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/assets")
 endif()
 
@@ -153,7 +162,7 @@ target_link_libraries(Win11Tweaker PRIVATE
     winmm
 )
 
-set_target_properties(Win11Tweaker PROPERTIES OUTPUT_NAME "StereoTweakerWin11")
+set_target_properties(Win11Tweaker PROPERTIES OUTPUT_NAME "StereoTweakerWin2027")
 
 set(MODS_OUTPUT_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/mods")
 if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)

@@ -59,7 +59,7 @@ namespace {
                     const char emptyZip[22] = {0x50,0x4B,0x05,0x06,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
                     f.write(emptyZip, sizeof(emptyZip));
                 } else {
-                    f.write("StereoTweaker Win11 Sandbox Test File\n");
+                    f.write("StereoTweaker Win2027 Sandbox Test File\n");
                 }
                 f.close();
             }

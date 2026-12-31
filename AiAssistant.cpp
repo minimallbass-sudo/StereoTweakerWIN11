@@ -67,7 +67,7 @@ namespace {
         if (method == "POST") hdrStr += "Content-Type: application/json; charset=utf-8\r\n";
         if (useHttps) {
             hdrStr += "HTTP-Referer: https://stereotiplab.app\r\n";
-            hdrStr += "X-Title: StereoTweaker Win11\r\n";
+            hdrStr += "X-Title: StereoTweaker Win2027\r\n";
         }
         if (!bearerToken.trimmed().isEmpty()) {
             hdrStr += "Authorization: Bearer " + bearerToken.trimmed() + "\r\n";
@@ -552,28 +552,53 @@ AiBackendStatus AiAssistant::detectActiveBackend() {
     return {false, "offline", "Офлайн-анализатор (локальные серверы не запущены)", QString(), QString()};
 }
 
-static QString callChatCompletions(const QString& endpointUrl, const QString& modelName,
-                                   const QString& systemPrompt, const QString& userPrompt,
-                                   const QString& bearerToken, int timeoutMs, bool* okOut,
-                                   int* httpStatusOut = nullptr, QString* rawErrOut = nullptr) {
+static QString callChatCompletionsHistory(const QString& endpointUrl, const QString& modelName,
+                                          const QString& systemPrompt, const QVector<ChatMessage>& history,
+                                          const QString& userPrompt, const QString& bearerToken,
+                                          int timeoutMs, bool* okOut,
+                                          int* httpStatusOut = nullptr, QString* rawErrOut = nullptr) {
     if (okOut) *okOut = false;
     if (httpStatusOut) *httpStatusOut = 0;
     if (rawErrOut) rawErrOut->clear();
+
+    QString normUrl = endpointUrl.trimmed();
+    while (normUrl.endsWith('/')) normUrl.chop(1);
+    if (!normUrl.isEmpty() &&
+        !normUrl.endsWith("/chat/completions", Qt::CaseInsensitive) &&
+        !normUrl.endsWith("/completions", Qt::CaseInsensitive) &&
+        !normUrl.contains("/messages", Qt::CaseInsensitive)) {
+        normUrl += "/chat/completions";
+    }
+
     QString host, path;
     INTERNET_PORT port = 80;
     bool isHttps = false;
-    parseHostPort(endpointUrl, host, port, path, &isHttps);
-    if (path.isEmpty()) path = "/v1/chat/completions";
+    parseHostPort(normUrl, host, port, path, &isHttps);
+    if (path.isEmpty() || path == "/") path = "/v1/chat/completions";
 
-    QJsonObject sysMsg; sysMsg["role"] = "system"; sysMsg["content"] = systemPrompt;
+    QJsonArray msgs;
+    if (!systemPrompt.trimmed().isEmpty()) {
+        QJsonObject sysMsg; sysMsg["role"] = "system"; sysMsg["content"] = systemPrompt;
+        msgs.append(sysMsg);
+    }
+    const int startIdx = qMax(0, history.size() - 12);
+    for (int i = startIdx; i < history.size(); ++i) {
+        const auto& hm = history[i];
+        if (hm.role != "user" && hm.role != "assistant") continue;
+        if (hm.text.trimmed().isEmpty()) continue;
+        QJsonObject mObj;
+        mObj["role"] = hm.role;
+        mObj["content"] = hm.text;
+        msgs.append(mObj);
+    }
     QJsonObject usrMsg; usrMsg["role"] = "user"; usrMsg["content"] = userPrompt;
-    QJsonArray msgs; msgs.append(sysMsg); msgs.append(usrMsg);
+    msgs.append(usrMsg);
 
     QJsonObject payload;
     if (!modelName.isEmpty()) payload["model"] = modelName;
     payload["messages"] = msgs;
-    payload["temperature"] = 0.3;
-    payload["max_tokens"] = 380;
+    payload["temperature"] = 0.35;
+    payload["max_tokens"] = 900;
 
     bool ok = false;
     int stCode = 0;
@@ -597,6 +622,14 @@ static QString callChatCompletions(const QString& endpointUrl, const QString& mo
     QString ans = choices[0].toObject()["message"].toObject()["content"].toString().trimmed();
     if (!ans.isEmpty() && okOut) *okOut = true;
     return ans;
+}
+
+static QString callChatCompletions(const QString& endpointUrl, const QString& modelName,
+                                   const QString& systemPrompt, const QString& userPrompt,
+                                   const QString& bearerToken, int timeoutMs, bool* okOut,
+                                   int* httpStatusOut = nullptr, QString* rawErrOut = nullptr) {
+    return callChatCompletionsHistory(endpointUrl, modelName, systemPrompt, {}, userPrompt,
+                                      bearerToken, timeoutMs, okOut, httpStatusOut, rawErrOut);
 }
 
 QString AiAssistant::testCloudApiConnection(const QString& endpointUrl, const QString& apiKey,
@@ -640,6 +673,11 @@ QString AiAssistant::testCloudApiConnection(const QString& endpointUrl, const QS
 }
 
 QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt, bool* usedLlmOut, QString* providerOut) {
+    return askChat(systemPrompt, {}, userPrompt, usedLlmOut, providerOut);
+}
+
+QString AiAssistant::askChat(const QString& systemPrompt, const QVector<ChatMessage>& history,
+                             const QString& userPrompt, bool* usedLlmOut, QString* providerOut) {
     if (usedLlmOut) *usedLlmOut = false;
     if (providerOut) providerOut->clear();
 
@@ -652,10 +690,10 @@ QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt,
     // 1. Локальный / пользовательский сервер (только если разрешена локальная LLM!)
     if (allowLocal && backend.available && backend.kind != "cloud" && backend.kind != "online") {
         bool ok = false;
-        QString ans = callChatCompletions(backend.endpointUrl, backend.modelName, systemPrompt, userPrompt, {}, 45000, &ok);
+        QString ans = callChatCompletionsHistory(backend.endpointUrl, backend.modelName, systemPrompt, history, userPrompt, {}, 45000, &ok);
         if (!ok && backend.kind == "ollama") {
             Sleep(500);
-            ans = callChatCompletions(backend.endpointUrl, backend.modelName, systemPrompt, userPrompt, {}, 45000, &ok);
+            ans = callChatCompletionsHistory(backend.endpointUrl, backend.modelName, systemPrompt, history, userPrompt, {}, 45000, &ok);
         }
         if (ok && !ans.isEmpty()) {
             if (usedLlmOut) *usedLlmOut = true;
@@ -667,10 +705,10 @@ QString AiAssistant::ask(const QString& systemPrompt, const QString& userPrompt,
     // 2. Облачный / бесплатный / партнёрский OpenAI-совместимый API (если разрешён и задан ключ)
     if (allowCloud && !cloudApiKey().isEmpty()) {
         bool ok = false;
-        QString ans = callChatCompletions(cloudEndpointUrl(), cloudModelName(), systemPrompt, userPrompt, cloudApiKey(), 30000, &ok);
+        QString ans = callChatCompletionsHistory(cloudEndpointUrl(), cloudModelName(), systemPrompt, history, userPrompt, cloudApiKey(), 30000, &ok);
         if (ok && !ans.isEmpty()) {
             if (usedLlmOut) *usedLlmOut = true;
-            if (providerOut) *providerOut = "Облачный API (" + cloudModelName() + ")";
+            if (providerOut) *providerOut = "API (" + cloudModelName() + ")";
             return ans;
         }
     }
@@ -1019,7 +1057,7 @@ QString AiAssistant::answerViaOnlineFallback(const QString& userPrompt, QString*
 
     if (ql.contains("что ты умеешь") || ql.contains("кто ты") || ql.contains("помощь") || ql == "help") {
         if (providerOut) *providerOut = "Stereo Agent";
-        return "Я Stereo Agent — системный помощник StereoTweaker Win11.\n"
+        return "Я Stereo Agent — системный помощник StereoTweaker Win2027.\n"
                "• Вижу активное окно под виджетом (перетащи меня на любое окно).\n"
                "• Показываю нагрузку ОЗУ и самые тяжёлые процессы.\n"
                "• Ищу ответы прямо в чате через Google / локальную Ollama / облачный API.\n"

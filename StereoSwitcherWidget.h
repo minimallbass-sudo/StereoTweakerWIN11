@@ -11,6 +11,7 @@
 #include <QPlainTextEdit>
 #include <QKeySequenceEdit>
 #include "StereoSwitcher.h"
+#include "Win11UiKit.h"
 
 class StereoSwitcherWidget : public QWidget {
     Q_OBJECT
@@ -36,29 +37,29 @@ private:
     QLabel* m_lastActionLbl = nullptr;
 
     // Вкладка 1: Основные и горячие клавиши
-    QCheckBox* m_chkAutoSpace = nullptr;
-    QCheckBox* m_chkDoubleShift = nullptr;
-    QCheckBox* m_chkSingleShift = nullptr;
-    QCheckBox* m_chkBothShifts = nullptr;
-    QCheckBox* m_chkDoubleCtrlRu = nullptr;
-    QCheckBox* m_chkDoubleCaps = nullptr;
-    QCheckBox* m_chkAutoTypos = nullptr;
-    QCheckBox* m_chkAutoSpellWin = nullptr;
-    QCheckBox* m_chkUndoSpellBksp = nullptr;
-    QCheckBox* m_chkLearnBksp = nullptr;
-    QCheckBox* m_chkPlaySound = nullptr;
+    Win11ToggleSwitch* m_chkAutoSpace = nullptr;
+    Win11ToggleSwitch* m_chkDoubleShift = nullptr;
+    Win11ToggleSwitch* m_chkSingleShift = nullptr;
+    Win11ToggleSwitch* m_chkBothShifts = nullptr;
+    Win11ToggleSwitch* m_chkDoubleCtrlRu = nullptr;
+    Win11ToggleSwitch* m_chkDoubleCaps = nullptr;
+    Win11ToggleSwitch* m_chkAutoTypos = nullptr;
+    Win11ToggleSwitch* m_chkAutoSpellWin = nullptr;
+    Win11ToggleSwitch* m_chkUndoSpellBksp = nullptr;
+    Win11ToggleSwitch* m_chkLearnBksp = nullptr;
+    Win11ToggleSwitch* m_chkPlaySound = nullptr;
     QComboBox* m_soundPresetCombo = nullptr;
-    QCheckBox* m_chkAiAssist = nullptr;
-    QCheckBox* m_chkAiHotkey = nullptr;
+    Win11ToggleSwitch* m_chkAiAssist = nullptr;
+    Win11ToggleSwitch* m_chkAiHotkey = nullptr;
     QKeySequenceEdit* m_spellHotkeyEdit = nullptr;
     QLabel* m_spellDictStatusLbl = nullptr;
-    QCheckBox* m_chkSyncTalk = nullptr;
-    QCheckBox* m_chkTranslatorBridge = nullptr;
+    Win11ToggleSwitch* m_chkSyncTalk = nullptr;
+    Win11ToggleSwitch* m_chkTranslatorBridge = nullptr;
     QPlainTextEdit* m_sandboxEdit = nullptr;
     QLabel* m_sandboxStatusLbl = nullptr;
 
     // Вкладка 2: Круглый анимированный бейдж раскладки
-    QCheckBox* m_chkShowBadge = nullptr;
+    Win11ToggleSwitch* m_chkShowBadge = nullptr;
     QComboBox* m_badgePosCombo = nullptr;
     QComboBox* m_badgeVisCombo = nullptr;
     QSlider* m_badgeSizeSlider = nullptr;
@@ -67,7 +68,7 @@ private:
     QLabel* m_badgeOpVal = nullptr;
     QSlider* m_badgeDelaySlider = nullptr;
     QLabel* m_badgeDelayVal = nullptr;
-    QCheckBox* m_chkBadgePulse = nullptr;
+    Win11ToggleSwitch* m_chkBadgePulse = nullptr;
 
     // Вкладка 3: Автозамены и исключения
     QTableWidget* m_replaceTable = nullptr;

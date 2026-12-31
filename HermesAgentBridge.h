@@ -23,6 +23,7 @@ public:
     static HermesStatus detect();
     static QString installDirectory();
     static QString configFilePath();
+    static QString envFilePath();
     static QString skillsDirectory();
 
     static HermesSafetyMode safetyMode();
@@ -31,10 +32,16 @@ public:
     static bool isChatHermesModeEnabled();
     static void setChatHermesModeEnabled(bool enabled);
 
+    static bool runAsAdmin();
+    static void setRunAsAdmin(bool enabled);
+
     static bool isCurrentProcessElevated();
 
-    // Автоматическая синхронизация %USERPROFILE%\.hermes\config.yaml из настроек Stereo Agent
+    // Автоматическая синхронизация %LOCALAPPDATA%\hermes\.env и config.yaml из настроек Stereo Agent
     static bool syncConfigFromStereoAgent(QString* detailsOut = nullptr);
+
+    // Быстрая диагностика подключения Hermes (бинарник + .env + провайдер + права)
+    static bool testConnection(QString* detailsOut = nullptr);
 
     // Установка фирменных скиллов StereoTweaker формата agentskills.io
     static bool installStereoTweakerSkills(QString* detailsOut = nullptr);

@@ -97,7 +97,7 @@ bool SystemRestoreManager::createRestorePoint(const QString& description, QStrin
 
     QString safeDesc = description.trimmed();
     if (safeDesc.isEmpty()) {
-        safeDesc = QString("StereoTweaker Win11 (%1)").arg(QDateTime::currentDateTime().toString("dd.MM.yyyy HH:mm"));
+        safeDesc = QString("StereoTweaker Win2027 (%1)").arg(QDateTime::currentDateTime().toString("dd.MM.yyyy HH:mm"));
     }
     safeDesc.replace("'", "''");
 

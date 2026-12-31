@@ -44,6 +44,7 @@ struct SystemModItem {
     bool isEnabled = false;
     bool isFavorite = false;
     bool hasPreview = false;
+    QString osCompat = "all"; // "all", "win11", "win10"
     QVector<ModSettingField> detailedSettings;
 };
 
@@ -72,6 +73,7 @@ struct WindhawkCatalogMod {
     bool installed = false;
     bool hasUpdate = false;
     QString installedVersion;
+    QString osCompat = "all"; // "all", "win11", "win10"
 };
 
 class WindhawkBridge {
@@ -86,6 +88,7 @@ public:
     static bool openModSourceFile(const QString& modId, QString* errorOut = nullptr);
     static bool openModsSourceFolder(QString* errorOut = nullptr);
     static QString resolveEffectiveModId(const SystemModItem& mod);
+    static QString detectModOsCompat(const QString& modId, const QString& title, const QString& description);
 
     static QString donateUrl();
 static bool addDefenderExclusionPath(const QString& targetPath, QString* messageOut = nullptr);

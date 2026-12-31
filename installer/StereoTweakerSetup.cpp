@@ -225,7 +225,7 @@ public:
         setAttribute(Qt::WA_NoSystemBackground, true);
         setAttribute(Qt::WA_TranslucentBackground, false);
         setFixedSize(880, 580);
-        setWindowTitle("StereoTweaker Windows 11 — Установка (StereoTipLab)");
+        setWindowTitle("StereoTweaker Win2027 — Установка (StereoTipLab)");
 
         m_engine = new StereoTalkEngine(this);
 
@@ -235,7 +235,7 @@ public:
 
         // Верхняя минималистичная панель
         auto* topBar = new QHBoxLayout();
-        auto* brandPill = new QLabel("STEREOTIPLAB  •  WINDOWS 11  •  v1.2.36", this);
+        auto* brandPill = new QLabel("STEREOTIPLAB  •  WIN2027  •  v1.3.44", this);
         brandPill->setStyleSheet(
             "color: rgba(255,255,255,0.92); background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); "
             "border-radius: 13px; padding: 5px 14px; font-family: 'Segoe UI Variable Display'; font-size: 11px; font-weight: 700; letter-spacing: 2.0px;"
@@ -248,8 +248,8 @@ public:
         connect(updBtn, &QPushButton::clicked, this, [this]() {
             const QString repo = QSettings().value("Updates/GithubRepo", "minimallbass-sudo/StereoTweakerWIN11").toString().trimmed();
             if (repo.isEmpty()) {
-                QMessageBox::information(this, "Обновления StereoTweaker Win11",
-                    "Версия установщика: v1.2.36\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
+                QMessageBox::information(this, "Обновления StereoTweaker Win2027",
+                    "Версия установщика: v1.3.44\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
                 return;
             }
             const QString apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
@@ -267,13 +267,13 @@ public:
                 return;
             }
             const QString normTag = tag.startsWith('v', Qt::CaseInsensitive) ? tag.mid(1) : tag;
-            if (normTag != "1.2.36") {
+            if (normTag != "1.3.44") {
                 if (QMessageBox::question(this, "Доступно обновление",
-                    QString("Доступна новая версия %1 (текущая v1.2.36).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
+                    QString("Доступна новая версия %1 (текущая v1.3.44).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
                     QDesktopServices::openUrl(QUrl(htmlUrl));
                 }
             } else {
-                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.2.36).");
+                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.3.44).");
             }
         });
         m_stepLbl = new QLabel(this);
@@ -566,7 +566,7 @@ private:
         }
         vl->addWidget(logo);
 
-        auto* h1 = new QLabel("StereoTweaker Windows 11", w);
+        auto* h1 = new QLabel("StereoTweaker Win2027", w);
         h1->setAlignment(Qt::AlignCenter);
         h1->setStyleSheet("color: #FFFFFF; font-family: 'Segoe UI Variable Display'; font-size: 38px; font-weight: 300; letter-spacing: 1.2px;");
         vl->addWidget(h1);
@@ -589,7 +589,7 @@ private:
         return w;
     }
 
-    // Анимированный живой скриншот-превью интерфейса StereoTweaker Windows 11 для слайдов презентации
+    // Анимированный живой скриншот-превью интерфейса StereoTweaker Win2027 для слайдов презентации
     class AnimatedAppSlidePreview : public QWidget {
     public:
         AnimatedAppSlidePreview(int mode, const QColor& accent, QWidget* parent = nullptr)
@@ -611,7 +611,7 @@ private:
             p.setRenderHint(QPainter::TextAntialiasing, true);
             const QRectF r = rect().adjusted(2, 2, -2, -2);
 
-            // Каркас мини-окна StereoTweaker Windows 11
+            // Каркас мини-окна StereoTweaker Win2027
             QPainterPath winPath;
             winPath.addRoundedRect(r, 14, 14);
             QLinearGradient bg(r.topLeft(), r.bottomRight());
@@ -848,7 +848,7 @@ private:
         auto* bl = new QVBoxLayout(box);
         bl->setContentsMargins(16, 14, 16, 14);
         auto* txt = new QLabel(
-            "1. Программа «StereoTweaker Windows 11» разработана командой StereoTipLab и предоставляется для личного использования.\n\n"
+            "1. Программа «StereoTweaker Win2027» разработана командой StereoTipLab и предоставляется для личного использования.\n\n"
             "2. Все локальные настройки, история диктовок StereoTalk, словари и профили хранятся исключительно на вашем компьютере и не передаются третьим лицам.\n\n"
             "3. Модели распознавания речи GigaAM v3 (SberDevices) и Parakeet v3 (NVIDIA NeMo), а также движок sherpa-onnx распространяются по открытым лицензиям (MIT / Apache 2.0) и загружаются по желанию пользователя.\n\n"
             "4. Системные твики и отключение служб применяются с возможностью отката. Пользователь самостоятельно принимает решение о применении изменений в ОС Windows 11.",
@@ -874,7 +874,7 @@ private:
         vl->setContentsMargins(24, 16, 24, 12);
         vl->setSpacing(16);
 
-        auto* title = new QLabel("Куда установить StereoTweaker Windows 11?", w);
+        auto* title = new QLabel("Куда установить StereoTweaker Win2027?", w);
         title->setStyleSheet("color: #FFFFFF; font-family: 'Segoe UI Variable Display'; font-size: 26px; font-weight: 400;");
         vl->addWidget(title);
 
@@ -892,7 +892,7 @@ private:
         vl->addLayout(row);
 
         const QString chkStyle = "QCheckBox { color: #FFFFFF; font-size: 14px; spacing: 10px; }";
-        m_desktopShortcutChk = new QCheckBox("Создать ярлык «StereoTweaker Windows 11» на Рабочем столе", w);
+        m_desktopShortcutChk = new QCheckBox("Создать ярлык «StereoTweaker Win2027» на Рабочем столе", w);
         m_desktopShortcutChk->setChecked(true);
         m_desktopShortcutChk->setStyleSheet(chkStyle);
 
@@ -957,7 +957,7 @@ private:
         vl->setContentsMargins(24, 24, 24, 14);
         vl->setSpacing(16);
 
-        m_instTitleLbl = new QLabel("Установка StereoTweaker Windows 11…", w);
+        m_instTitleLbl = new QLabel("Установка StereoTweaker Win2027…", w);
         m_instTitleLbl->setStyleSheet("color: #FFFFFF; font-family: 'Segoe UI Variable Display'; font-size: 27px; font-weight: 400;");
         vl->addWidget(m_instTitleLbl);
 
@@ -971,7 +971,7 @@ private:
         m_instLogLbl->setStyleSheet("color: rgba(235,244,255,0.86); font-size: 14px;");
         vl->addWidget(m_instLogLbl);
 
-        m_launchAfterChk = new QCheckBox("Запустить StereoTweaker Windows 11 сразу после закрытия установщика", w);
+        m_launchAfterChk = new QCheckBox("Запустить StereoTweaker Win2027 сразу после закрытия установщика", w);
         m_launchAfterChk->setChecked(true);
         m_launchAfterChk->setVisible(false);
         m_launchAfterChk->setStyleSheet("QCheckBox { color: #24D37F; font-size: 14.5px; font-weight: 600; spacing: 10px; }");
@@ -1031,10 +1031,10 @@ private:
 
         const QString targetDir = m_dirEdit->text().trimmed();
         const QString sourceDir = QCoreApplication::applicationDirPath();
-        m_installedExePath = targetDir + "\\StereoTweakerWin11.exe";
+        m_installedExePath = targetDir + "\\StereoTweakerWin2027.exe";
 
         m_instBar->setValue(12);
-        m_instBar->setLabel("Копирование файлов StereoTweaker Windows 11");
+        m_instBar->setLabel("Копирование файлов StereoTweaker Win2027");
         m_instLogLbl->setText("Копирую программу, модули и библиотеки в:\n" + targetDir);
 
         QTimer::singleShot(220, this, [this, sourceDir, targetDir]() {
@@ -1046,11 +1046,11 @@ private:
 
             if (m_desktopShortcutChk->isChecked()) {
                 QString desk = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
-                createShortcutLnk(m_installedExePath, desk + "/StereoTweaker Windows 11.lnk", "StereoTweaker Windows 11 — StereoTipLab", targetDir);
+                createShortcutLnk(m_installedExePath, desk + "/StereoTweaker Win2027.lnk", "StereoTweaker Win2027 — StereoTipLab", targetDir);
             }
             if (m_startMenuChk->isChecked()) {
                 QString sm = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
-                createShortcutLnk(m_installedExePath, sm + "/StereoTipLab/StereoTweaker Windows 11.lnk", "StereoTweaker Windows 11 — StereoTipLab", targetDir);
+                createShortcutLnk(m_installedExePath, sm + "/StereoTipLab/StereoTweaker Win2027.lnk", "StereoTweaker Win2027 — StereoTipLab", targetDir);
             }
             if (m_autostartChk->isChecked()) {
                 StereoTalkSettings st = StereoTalkEngine::loadSettings();
@@ -1081,7 +1081,7 @@ private:
             m_installing = false;
             m_instBar->setValue(100);
             m_instBar->setLabel("Установка успешно завершена!");
-            m_instTitleLbl->setText("StereoTweaker Windows 11 установлен!");
+            m_instTitleLbl->setText("StereoTweaker Win2027 установлен!");
             m_instLogLbl->setText(m_skipModels
                 ? "Программа готова к запуску. Модели ИИ для StereoTalk можно в любой момент скачать в разделе «StereoTalk → Настройки»."
                 : "Программа и выбранные локальные модели ИИ полностью готовы к работе.");

@@ -1,4 +1,4 @@
-// Автономный однофайловый установщик StereoSetup.exe (StereoTweaker Win11)
+// Автономный однофайловый установщик StereoSetup.exe (StereoTweaker Win2027)
 // Не требует внешних DLL: распаковывает встроенный ZIP-архив (RCDATA #101)
 // во временную папку через системный tar.exe (Windows 10/11) и запускает StereoTweakerSetup.exe.
 #define UNICODE
@@ -11,13 +11,13 @@ static std::wstring getTempExtractDir() {
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) > 0) {
         std::wstring base = std::wstring(localApp) + L"\\StereoTipLab";
         CreateDirectoryW(base.c_str(), nullptr);
-        std::wstring dir = base + L"\\StereoSetup_v1.2.36";
+        std::wstring dir = base + L"\\StereoSetup_v1.3.44";
         CreateDirectoryW(dir.c_str(), nullptr);
         return dir;
     }
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
-    std::wstring dir = std::wstring(tmp) + L"StereoTipLab_StereoSetup_v1.2.36";
+    std::wstring dir = std::wstring(tmp) + L"StereoTipLab_StereoSetup_v1.3.44";
     CreateDirectoryW(dir.c_str(), nullptr);
     return dir;
 }
@@ -97,7 +97,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 
     const std::wstring setupExe = dir + L"\\StereoTweakerSetup.exe";
     if (!extracted || GetFileAttributesW(setupExe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        MessageBoxW(nullptr, L"Не удалось распаковать файлы установщика StereoTweaker Win11.", L"StereoSetup", MB_ICONERROR);
+        MessageBoxW(nullptr, L"Не удалось распаковать файлы установщика StereoTweaker Win2027.", L"StereoSetup", MB_ICONERROR);
         return 4;
     }
 

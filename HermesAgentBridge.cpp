@@ -73,6 +73,10 @@ QString HermesAgentBridge::configFilePath() {
     return QDir::toNativeSeparators(profile + "\\.hermes\\config.yaml");
 }
 
+QString HermesAgentBridge::envFilePath() {
+    return QDir::toNativeSeparators(installDirectory() + "\\.env");
+}
+
 QString HermesAgentBridge::skillsDirectory() {
     QString profile = qEnvironmentVariable("USERPROFILE");
     if (profile.isEmpty()) profile = QDir::homePath();
@@ -104,10 +108,30 @@ void HermesAgentBridge::setChatHermesModeEnabled(bool enabled) {
     st.sync();
 }
 
+bool HermesAgentBridge::runAsAdmin() {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    return st.value("Hermes/RunAsAdmin", false).toBool();
+}
+
+void HermesAgentBridge::setRunAsAdmin(bool enabled) {
+    QSettings st("StereoTipLab", "StereoTweaker");
+    st.setValue("Hermes/RunAsAdmin", enabled);
+    st.sync();
+}
+
 HermesStatus HermesAgentBridge::detect() {
     HermesStatus st;
     st.installDir = installDirectory();
     st.configPath = configFilePath();
+
+    // Кэшируем найденный путь бинарника для мгновенного запуска без сканирования PATH
+    static QString s_cachedExe;
+    if (!s_cachedExe.isEmpty() && QFileInfo::exists(s_cachedExe)) {
+        st.executablePath = s_cachedExe;
+        st.installed = true;
+        st.summaryRu = QString("● Hermes Agent установлен (%1)").arg(QFileInfo(st.executablePath).fileName());
+        return st;
+    }
 
     QString profile = qEnvironmentVariable("USERPROFILE");
     if (profile.isEmpty()) profile = QDir::homePath();
@@ -129,6 +153,7 @@ HermesStatus HermesAgentBridge::detect() {
         if (QFileInfo::exists(c)) {
             st.executablePath = QDir::toNativeSeparators(c);
             st.installed = true;
+            s_cachedExe = st.executablePath;
             break;
         }
     }
@@ -138,6 +163,7 @@ HermesStatus HermesAgentBridge::detect() {
         if (!inPath.isEmpty()) {
             st.executablePath = QDir::toNativeSeparators(inPath);
             st.installed = true;
+            s_cachedExe = st.executablePath;
         }
     }
 
@@ -152,13 +178,16 @@ HermesStatus HermesAgentBridge::detect() {
 }
 
 bool HermesAgentBridge::syncConfigFromStereoAgent(QString* detailsOut) {
-    QString cfgPath = configFilePath();
+    const QString cfgPath = configFilePath();
+    const QString localCfgPath = QDir::toNativeSeparators(installDirectory() + "\\config.yaml");
+    const QString envPath = envFilePath();
     QDir().mkpath(QFileInfo(cfgPath).absolutePath());
+    QDir().mkpath(QFileInfo(envPath).absolutePath());
 
     const int aiMode = AiAssistant::aiMode();
     const AiBackendStatus active = AiAssistant::detectActiveBackend();
 
-    QString providerName = "openai_compatible";
+    QString providerName = "custom";
     QString baseUrl;
     QString modelName;
     QString apiKey;
@@ -166,38 +195,82 @@ bool HermesAgentBridge::syncConfigFromStereoAgent(QString* detailsOut) {
     if (aiMode == AiAssistant::ModeLocalOnly ||
         (aiMode == AiAssistant::ModeHybrid && (active.kind == "ollama" || active.kind == "lmstudio" || active.kind == "llama-server" || active.kind == "custom"))) {
         if (active.kind == "ollama" || active.endpointUrl.contains("11434")) {
-            providerName = "ollama";
+            providerName = "custom";
             baseUrl = "http://127.0.0.1:11434/v1";
             modelName = !active.modelName.isEmpty() ? active.modelName
                       : (!AiAssistant::customModelName().isEmpty() ? AiAssistant::customModelName() : "qwen2.5:7b");
             apiKey = "ollama";
         } else if (active.kind == "lmstudio" || active.endpointUrl.contains("1234")) {
-            providerName = "lmstudio";
+            providerName = "custom";
             baseUrl = "http://127.0.0.1:1234/v1";
             modelName = !active.modelName.isEmpty() ? active.modelName
                       : (!AiAssistant::customModelName().isEmpty() ? AiAssistant::customModelName() : "local-model");
             apiKey = "lm-studio";
         } else {
-            providerName = "local_openai";
+            providerName = "custom";
             baseUrl = normalizeOpenAiBaseUrl(active.endpointUrl.isEmpty() ? AiAssistant::customEndpointUrl() : active.endpointUrl);
             if (baseUrl.isEmpty()) baseUrl = "http://127.0.0.1:11434/v1";
             modelName = !active.modelName.isEmpty() ? active.modelName : "qwen2.5:7b";
             apiKey = "local";
         }
     } else {
-        providerName = "cloud_openai";
         baseUrl = normalizeOpenAiBaseUrl(AiAssistant::cloudEndpointUrl());
-        if (baseUrl.isEmpty()) baseUrl = "https://api.vsegpt.ru/v1";
+        if (baseUrl.isEmpty()) baseUrl = "https://openrouter.ai/api/v1";
         modelName = AiAssistant::cloudModelName().trimmed();
         if (modelName.isEmpty()) modelName = "openai/gpt-4o-mini";
         apiKey = AiAssistant::cloudApiKey().trimmed();
+
+        const QString lowUrl = baseUrl.toLower();
+        if (apiKey.isEmpty()) {
+            // Если пользователь не указал платный API-ключ и локальный сервер не запущен —
+            // подключаем бесплатный OpenAI-совместимый шлюз Pollinations без ключа, чтобы Hermes работал сразу!
+            providerName = "custom";
+            baseUrl = "https://text.pollinations.ai/openai";
+            modelName = "openai";
+            apiKey = "pollinations-free";
+        } else if (lowUrl.contains("openrouter.ai")) providerName = "openrouter";
+        else if (lowUrl.contains("anthropic.com")) providerName = "anthropic";
+        else if (lowUrl.contains("generativelanguage.googleapis.com")) providerName = "google";
+        else if (lowUrl.contains("api.openai.com")) providerName = "openai";
+        else providerName = "custom";
     }
 
     const bool autonomous = (safetyMode() == HermesSafetyMode::Autonomous);
+    const bool adminOn = runAsAdmin();
 
+    // 1. Записываем %LOCALAPPDATA%\hermes\.env (основной файл ключей для Hermes CLI на Windows)
+    QString envTxt;
+    envTxt += "# Auto-synced by StereoTweaker Win2027\n";
+    if (!baseUrl.isEmpty()) {
+        envTxt += "OPENAI_BASE_URL=" + baseUrl + "\n";
+        envTxt += "LLM_BASE_URL=" + baseUrl + "\n";
+    }
+    if (!modelName.isEmpty()) {
+        envTxt += "LLM_MODEL=" + modelName + "\n";
+        envTxt += "HERMES_MODEL=" + modelName + "\n";
+    }
+    if (!apiKey.isEmpty()) {
+        envTxt += "OPENAI_API_KEY=" + apiKey + "\n";
+        if (providerName == "openrouter") {
+            envTxt += "OPENROUTER_API_KEY=" + apiKey + "\n";
+        } else if (providerName == "anthropic") {
+            envTxt += "ANTHROPIC_API_KEY=" + apiKey + "\n";
+        } else if (providerName == "google") {
+            envTxt += "GEMINI_API_KEY=" + apiKey + "\n";
+        }
+    }
+    {
+        QFile ef(envPath);
+        if (ef.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            ef.write(envTxt.toUtf8());
+            ef.close();
+        }
+    }
+
+    // 2. Записываем config.yaml в %USERPROFILE%\.hermes\config.yaml и %LOCALAPPDATA%\hermes\config.yaml
     QString yaml;
-    yaml += "# Автоматически синхронизировано StereoTweaker Win11 (StereoTipLab)\n";
-    yaml += "# Режим безопасности: " + QString(autonomous ? "Автономный (с подтверждением опасных команд)" : "Безопасный (только чат, поиск и скиллы)") + "\n";
+    yaml += "# Автоматически синхронизировано StereoTweaker Win2027 (StereoTipLab)\n";
+    yaml += "# Режим безопасности: " + QString(autonomous ? "Автономный" : "Безопасный") + "\n";
     yaml += "model:\n";
     yaml += "  provider: " + escapeYamlScalar(providerName) + "\n";
     yaml += "  base_url: " + escapeYamlScalar(baseUrl) + "\n";
@@ -209,29 +282,64 @@ bool HermesAgentBridge::syncConfigFromStereoAgent(QString* detailsOut) {
     yaml += "terminal:\n";
     yaml += "  backend: \"local\"\n";
     yaml += "  allow_shell: " + QString(autonomous ? "true" : "false") + "\n";
-    yaml += "  require_approval: true\n";
+    yaml += "  require_approval: " + QString(autonomous ? "false" : "true") + "\n";
     yaml += "\n";
     yaml += "security:\n";
     yaml += "  mode: " + QString(autonomous ? "\"autonomous\"" : "\"safe\"") + "\n";
-    yaml += "  run_as_admin: false\n";
+    yaml += "  run_as_admin: " + QString(adminOn ? "true" : "false") + "\n";
     yaml += "\n";
     yaml += "skills:\n";
     yaml += "  extra_dirs:\n";
     yaml += "    - " + escapeYamlScalar(skillsDirectory()) + "\n";
 
-    QFile f(cfgPath);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+    bool wroteAny = false;
+    for (const QString& targetCfg : {cfgPath, localCfgPath}) {
+        QFile f(targetCfg);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            f.write(yaml.toUtf8());
+            f.close();
+            wroteAny = true;
+        }
+    }
+    if (!wroteAny) {
         if (detailsOut) *detailsOut = "Не удалось записать " + cfgPath;
         return false;
     }
-    f.write(yaml.toUtf8());
-    f.close();
 
     if (detailsOut) {
-        *detailsOut = QString("Конфиг синхронизирован (%1 • %2 • %3)")
-            .arg(providerName, modelName, autonomous ? "Автономный" : "Безопасный");
+        *detailsOut = QString("Синхронизировано: %1 → %2 (%3%4%5)")
+            .arg(providerName, modelName,
+                 autonomous ? "Автономный" : "Безопасный",
+                 adminOn ? ", Админ" : ", Обычные права",
+                 apiKey.isEmpty() ? ", ⚠ нет API-ключа" : "");
     }
-    AppLogger::log("Hermes: Синхронизирован config.yaml: " + baseUrl + " / " + modelName);
+    AppLogger::log("Hermes: Синхронизированы .env и config.yaml: " + baseUrl + " / " + modelName);
+    return true;
+}
+
+bool HermesAgentBridge::testConnection(QString* detailsOut) {
+    const HermesStatus st = detect();
+    if (!st.installed) {
+        if (detailsOut) *detailsOut = "Hermes CLI не установлен. Нажмите «Установить Hermes» в разделе «Модели и API».";
+        return false;
+    }
+    QString syncMsg;
+    syncConfigFromStereoAgent(&syncMsg);
+
+    const bool hasKey = !AiAssistant::cloudApiKey().trimmed().isEmpty();
+    const AiBackendStatus active = AiAssistant::detectActiveBackend();
+    const bool hasLocal = (active.kind == "ollama" || active.kind == "lmstudio" || active.kind == "llama-server");
+    if (!hasKey && !hasLocal) {
+        if (detailsOut) {
+            *detailsOut = "Hermes установлен (" + QFileInfo(st.executablePath).fileName() +
+                          "), но не задан API-ключ и не запущен локальный Ollama/LM Studio. "
+                          "Укажите API-ключ в «Модели и API» или запустите локальную модель.";
+        }
+        return false;
+    }
+    if (detailsOut) {
+        *detailsOut = QString("✔ Hermes готов (%1) • %2").arg(QFileInfo(st.executablePath).fileName(), syncMsg);
+    }
     return true;
 }
 
@@ -266,7 +374,7 @@ bool HermesAgentBridge::installStereoTweakerSkills(QString* detailsOut) {
             "---\n\n"
             "# StereoTweaker Game Profile\n\n"
             "1. Оцени запущенные фоновые программы (браузеры, лаунчеры, оверлеи), которые расходуют CPU/GPU/RAM.\n"
-            "2. Подскажи, какие пункты переключить во вкладках **Автозапуск** и **Службы** в StereoTweaker Win11.\n"
+            "2. Подскажи, какие пункты переключить во вкладках **Автозапуск** и **Службы** в StereoTweaker Win2027.\n"
             "3. Напомни, что для безопасного отката лучше использовать встроенный игровой режим с таймером.\n"
         },
         {
@@ -321,10 +429,11 @@ bool HermesAgentBridge::runProcessNonElevated(const QString& commandLine,
         .arg(commandLine, outFile);
 
     const bool elevated = isCurrentProcessElevated();
+    const bool allowAdmin = runAsAdmin();
     bool launched = false;
     DWORD exitCode = 1;
 
-    if (elevated) {
+    if (elevated && !allowAdmin) {
         // КРИТИЧНО: запускаем дочерний процесс от токена explorer.exe (БЕЗ прав администратора!)
         HWND hShell = GetShellWindow();
         DWORD shellPid = 0;
@@ -471,22 +580,53 @@ QString HermesAgentBridge::runTask(const QString& userPrompt,
         fullPrompt = "[РЕЖИМ БЕЗОПАСНЫЙ: не изменяй системные файлы и реестр, только анализ, поиск, советы и скиллы]\n" + fullPrompt;
     }
 
+    // Быстрая очистка служебного CLI-вывода Hermes (Query:, Goodbye!, рамки, хвост промпта)
+    auto cleanHermesOutput = [](const QString& raw) -> QString {
+        QString s = raw;
+        s.replace("\r\n", "\n");
+        QStringList lines = s.split('\n');
+        QStringList outLines;
+        bool skippingQueryEcho = false;
+        for (const QString& ln : lines) {
+            const QString t = ln.trimmed();
+            if (t.startsWith("Query:")) { skippingQueryEcho = true; continue; }
+            if (t.startsWith("пользователя:") || t.startsWith("Задача пользователя:") ||
+                t.startsWith("Контекст активного окна") || t.startsWith("[РЕЖИМ")) {
+                continue;
+            }
+            if (skippingQueryEcho && t.isEmpty()) { skippingQueryEcho = false; continue; }
+            if (skippingQueryEcho && !t.startsWith("⚠")) { continue; }
+            skippingQueryEcho = false;
+            if (t.startsWith("Goodbye!") || t == "⚕" || t.startsWith("───") || t.startsWith("━━━")) continue;
+            outLines.append(ln);
+        }
+        return outLines.join('\n').trimmed();
+    };
+
     const QString cmd = QString("\"%1\" chat -q %2").arg(st.executablePath, quoteCmdArg(fullPrompt));
     QString out;
     QString err;
-    const bool ok = runProcessNonElevated(cmd, QDir::homePath(), &out, 90000, &err);
+    const bool ok = runProcessNonElevated(cmd, QDir::homePath(), &out, 65000, &err);
 
-    if (ok && !out.isEmpty()) {
-        if (okOut) *okOut = true;
-        return out;
-    }
     if (!out.isEmpty()) {
-        // Иногда CLI возвращает текст с ненулевым кодом или предупреждением
-        if (okOut) *okOut = true;
-        return out;
+        const bool isAuthErr =
+            out.contains("not connected to any AI provider", Qt::CaseInsensitive) ||
+            out.contains("No API key found", Qt::CaseInsensitive) ||
+            out.contains("Run 'hermes model'", Qt::CaseInsensitive) ||
+            out.contains("401 Unauthorized", Qt::CaseInsensitive);
+        if (isAuthErr) {
+            AppLogger::log("Hermes [WARN]: ошибка провайдера/ключа — передаём управление резервному ИИ");
+            if (okOut) *okOut = false;
+            return QString();
+        }
+        const QString cleaned = cleanHermesOutput(out);
+        if (!cleaned.isEmpty()) {
+            if (okOut) *okOut = ok || !cleaned.isEmpty();
+            return cleaned;
+        }
     }
     if (!err.isEmpty()) {
-        return "Hermes Agent: " + err;
+        AppLogger::log("Hermes [ERR]: " + err);
     }
-    return "Hermes Agent не вернул ответ. Проверьте настройки провайдера в «Stereo Agent → Модели» и нажмите «Синхронизировать конфиг».";
+    return QString();
 }

@@ -12,6 +12,7 @@ class QPropertyAnimation;
 class QLabel;
 class QSystemTrayIcon;
 class QPushButton;
+class QComboBox;
 
 struct StereoAgentBinding {
     QString trigger;
@@ -45,6 +46,7 @@ struct StereoAgentSettings {
     int orbSize = 116;          // 96, 116, 136
     int orbColorTheme = 0;      // 0=Синий, 1=Изумрудный, 2=Фиолетовый, 3=Янтарный, 4=Коралловый
     bool hourlyChimeEnabled = true;
+    bool hourlyVoiceTimeEnabled = false; // озвучивать время каждый час голосом
     int pomodoroMinutes = 25;   // 5..90 мин
     bool ttsEnabled = true;
     int ttsRate = 0;            // -10..+10
@@ -54,6 +56,11 @@ struct StereoAgentSettings {
     int autoHideSeconds = 15;   // 5..300 сек до плавного исчезновения
     bool hotCornerEnabled = true; // появление при наведении и удержании в углу экрана
     int hotCornerHoldMs = 700;  // 200..3000 мс удержания в углу до появления
+    int singleClickAction = 1;  // 0=Нет, 1=Stereo Start (полный), 2=Stereo Start (облегчённый), 3=Системный Пуск, 4=Быстрый чат
+    bool pinnedPosition = false; // закрепить помощника к выбранному месту
+    QPoint pinnedPoint;          // закреплённые координаты (topLeft)
+    QStringList contextMenuOrder; // порядок пунктов ПКМ-меню
+    QStringList hiddenContextMenuItems; // скрытые пункты ПКМ-меню
     QString micDevice;
     QString systemPrompt;
 };
@@ -64,6 +71,9 @@ struct StereoAgentReminder {
     qint64 targetEpochMs = 0;
     int totalSec = 0;
     bool isTimer = true;
+    QString soundPath;          // индивидуальный звук (.wav/.mp3); пусто = встроенный timer_bell.wav
+    bool wakeFromSleep = true;  // будить ПК через SetWaitableTimer(fResume=TRUE)
+    bool wakeTaskScheduler = false; // будить даже при закрытой программе (WakeToRun)
 };
 
 struct StereoPromoToastSettings {
@@ -117,8 +127,13 @@ public:
     void hideToNearestEdge();
     void flyOutFromEdge();
     void openRemindersDialog();
-    void addTimer(int seconds, const QString& title);
-    void addReminder(qint64 targetEpochMs, const QString& title);
+    void addTimer(int seconds, const QString& title, const QString& soundPath = QString(), bool wakeFromSleep = true, bool wakeTaskScheduler = false);
+    void addReminder(qint64 targetEpochMs, const QString& title, const QString& soundPath = QString(), bool wakeFromSleep = true, bool wakeTaskScheduler = false);
+    void removeReminderById(const QString& id);
+    static void playReminderSoundFile(const QString& soundPath);
+    void openStartMenu(bool open);
+    void testStartMenu();
+    void openMediaInsideTiles(bool open);
     void startPomodoro(int minutes = -1);
     void stopPomodoro();
     void flyToCursorForQuickLook(const QPoint& cursorPos, std::function<void()> onArrived);
@@ -137,11 +152,14 @@ public:
 
     static StereoPromoToastSettings loadPromoToastSettings();
     static void savePromoToastSettings(const StereoPromoToastSettings& p);
+    static QVector<QPair<QString, QString>> defaultContextMenuSchema();
 
     static QString soundEventKey(AgentSoundEvent ev);
     static QString soundEventLabel(AgentSoundEvent ev);
     static QString customSoundPath(AgentSoundEvent ev);
     static void setCustomSoundPath(AgentSoundEvent ev, const QString& path);
+    static void playGlassSoundByKey(const QString& key, bool isAppSound = true);
+    static void openAllSoundsDialog(QWidget* parent = nullptr);
 
     static StereoAgentSettings loadSettings();
     static void saveSettings(const StereoAgentSettings& s);
@@ -162,6 +180,7 @@ public:
 
 signals:
     void historyChanged();
+    void chatsChanged();
     void voiceButtonClicked();
     void openMainAppRequested();
 
@@ -173,12 +192,21 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent*) override;
     void leaveEvent(QEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
+    void changeEvent(QEvent*) override;
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
 
 private:
     StereoAiWidget();
     ~StereoAiWidget() override;
     void expand(bool on);
+    void collapseAllModes();
+    void setNoActivateStyle(bool noActivate);
+    void refreshQuickChatList();
+    void loadQuickChatSession(const QString& sessionId);
+    void rebuildStartMenuResults(const QString& query);
+    void rescheduleWakeTimers();
+    static void registerWakeSchedulerTask(const StereoAgentReminder& r);
+    static void removeWakeSchedulerTask(const QString& id);
     void snapToEdge();
     void animateTo(const QRect& r, int ms = 420);
     void captureUnder();
@@ -196,6 +224,11 @@ private:
     void scheduleNextPromoToast();
 
     bool m_expanded = false, m_dragging = false, m_moved = false;
+    bool m_startMenuOpen = false;
+    QTimer* m_startOutsideTimer = nullptr;
+    QTimer* m_singleClickTimer = nullptr;
+    qint64 m_startOpenedMs = 0;
+    bool m_mediaTileOpen = false;
     bool m_hotkeyRegistered = false;
     bool m_mediaActive = false;
     bool m_mediaPinned = false;
@@ -247,6 +280,16 @@ private:
     QTextBrowser* m_out = nullptr;
     QLabel* m_ctxLbl = nullptr;
     QPushButton* m_hermesToggle = nullptr;
+    QPushButton* m_chatVoiceBtn = nullptr;
+    QWidget* m_chatPane = nullptr;
+    QComboBox* m_quickChatCombo = nullptr;
+    QString m_activeQuickChatId;
+    QWidget* m_startPane = nullptr;
+    QLineEdit* m_startSearchEdit = nullptr;
+    QWidget* m_startAppsGridHost = nullptr;
+    QWidget* m_mediaPane = nullptr;
+    QLabel* m_mediaTileTitleLbl = nullptr;
+    QPushButton* m_mediaTilePlayBtn = nullptr;
     QPropertyAnimation* m_geoAnim = nullptr;
     QSystemTrayIcon* m_tray = nullptr;
     QWidget* m_capsulePopup = nullptr;

@@ -3,6 +3,7 @@
 #include <QVector>
 #include "ProcessManager.h"
 #include "SystemCleaner.h"
+#include "StereoChatStore.h"
 
 struct AiBackendStatus {
     bool available = false;
@@ -70,6 +71,7 @@ public:
 
     static AiBackendStatus detectActiveBackend();
     static QString ask(const QString& systemPrompt, const QString& userPrompt, bool* usedLlmOut = nullptr, QString* providerOut = nullptr);
+    static QString askChat(const QString& systemPrompt, const QVector<ChatMessage>& history, const QString& userPrompt, bool* usedLlmOut = nullptr, QString* providerOut = nullptr);
     static QVector<WebSearchResult> searchWebInline(const QString& query, int maxResults = 5);
     static QString answerViaOnlineFallback(const QString& userPrompt, QString* providerOut = nullptr, const QString& systemPrompt = QString());
 

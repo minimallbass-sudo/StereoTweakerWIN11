@@ -13,6 +13,7 @@
 #include <QVBoxLayout>
 #include <QPropertyAnimation>
 #include "StereoTalkEngine.h"
+#include "Win11UiKit.h"
 
 // Круглый анимированный индикатор записи поверх всех окон
 // (силуэт микрофона + горизонтальная S-бесконечность, реагирует на громкость)
@@ -123,7 +124,7 @@ private:
 
     // Аудио и видео
     QLineEdit* m_mediaPathEdit = nullptr;
-    QCheckBox* m_mediaTransEnChk = nullptr;
+    Win11ToggleSwitch* m_mediaTransEnChk = nullptr;
     QProgressBar* m_mediaProgBar = nullptr;
     QLabel* m_mediaStatusLbl = nullptr;
     QTextEdit* m_mediaOutEdit = nullptr;
@@ -132,19 +133,19 @@ private:
     // Настройки
     bool m_syncingUi = false;
     QComboBox* m_hotkeyCombo = nullptr;
-    QCheckBox* m_holdModeChk = nullptr;
-    QCheckBox* m_escCancelChk = nullptr;
-    QCheckBox* m_soundCueChk = nullptr;
-    QCheckBox* m_enableTrEnChk = nullptr;
-    QCheckBox* m_alwaysTrEnChk = nullptr;
-    QCheckBox* m_showTrPopupChk = nullptr;
+    Win11ToggleSwitch* m_holdModeChk = nullptr;
+    Win11ToggleSwitch* m_escCancelChk = nullptr;
+    Win11ToggleSwitch* m_soundCueChk = nullptr;
+    Win11ToggleSwitch* m_enableTrEnChk = nullptr;
+    Win11ToggleSwitch* m_alwaysTrEnChk = nullptr;
+    Win11ToggleSwitch* m_showTrPopupChk = nullptr;
     QLineEdit* m_testLineEdit = nullptr;
     QLabel* m_testResultLbl = nullptr;
     QComboBox* m_micCombo = nullptr;
     QProgressBar* m_micLevelBar = nullptr;
     QPushButton* m_micTestBtn = nullptr;
-    QCheckBox* m_remHesitationsChk = nullptr;
-    QCheckBox* m_remParasitesChk = nullptr;
+    Win11ToggleSwitch* m_remHesitationsChk = nullptr;
+    Win11ToggleSwitch* m_remParasitesChk = nullptr;
     QComboBox* m_insertModeCombo = nullptr;
     QLabel* m_engineStatusLbl = nullptr;
     QPushButton* m_installEngineBtn = nullptr;
@@ -153,9 +154,9 @@ private:
     QPushButton* m_dlCancelBtn = nullptr;
     QWidget* m_modelsListHost = nullptr;
     QVBoxLayout* m_modelsListLayout = nullptr;
-    QCheckBox* m_autostartChk = nullptr;
-    QCheckBox* m_startMinChk = nullptr;
-    QCheckBox* m_minToTrayChk = nullptr;
-    QCheckBox* m_saveHistChk = nullptr;
+    Win11ToggleSwitch* m_autostartChk = nullptr;
+    Win11ToggleSwitch* m_startMinChk = nullptr;
+    Win11ToggleSwitch* m_minToTrayChk = nullptr;
+    Win11ToggleSwitch* m_saveHistChk = nullptr;
     QComboBox* m_retentionCombo = nullptr;
 };

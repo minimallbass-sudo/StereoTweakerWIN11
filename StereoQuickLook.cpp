@@ -14,10 +14,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QMessageBox>
+#include <QMenu>
 #include <QSlider>
 #include <QPlainTextEdit>
 #include <QTextBrowser>
+#include <QTreeWidget>
+#include <QHeaderView>
 #include <QStackedWidget>
+#include <chrono>
+#include <algorithm>
 #include <QMovie>
 #include <QPainter>
 #include <QPainterPath>
@@ -205,6 +211,17 @@ namespace {
             }
         }
         return CallNextHookEx(g_qlMouseHook, nCode, wParam, lParam);
+    }
+
+    void playQuickLookFluentSound(const QString& fileName) {
+        if (!QSettings().value("StereoAgent/SoundCue", true).toBool()) return;
+        QString p = QCoreApplication::applicationDirPath() + "/assets/sounds/" + fileName;
+        if (!QFileInfo::exists(p)) p = QDir::currentPath() + "/assets/sounds/" + fileName;
+        if (QFileInfo::exists(p)) {
+            const QString native = QDir::toNativeSeparators(p);
+            PlaySoundW(reinterpret_cast<const wchar_t*>(native.utf16()), nullptr,
+                       SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        }
     }
 
     QString formatSizeRu(qint64 bytes) {
@@ -744,6 +761,15 @@ void QuickLookImageCanvas::mouseMoveEvent(QMouseEvent* event) {
     QWidget::mouseMoveEvent(event);
 }
 
+void QuickLookImageCanvas::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton) {
+        emit openRequested();
+        event->accept();
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(event);
+}
+
 void QuickLookImageCanvas::leaveEvent(QEvent* event) {
     m_mouseInside = false;
     if (m_loupeOn) update();
@@ -1003,6 +1029,22 @@ void drawQuickLookVectorIcon(QPainter& p, const QRectF& box, QuickLookIcon icon,
         fld.quadTo(l, b, l, b - 2.2);
         fld.closeSubpath();
         p.drawPath(fld);
+        break;
+    }
+    case QuickLookIcon::Trash: {
+        // Крышка корзины
+        p.drawLine(QPointF(c.x() - s * 0.44, c.y() - s * 0.28), QPointF(c.x() + s * 0.44, c.y() - s * 0.28));
+        p.drawRoundedRect(QRectF(c.x() - s * 0.16, c.y() - s * 0.46, s * 0.32, s * 0.18), 1.5, 1.5);
+        // Корпус корзины
+        QPainterPath bin;
+        bin.moveTo(c.x() - s * 0.34, c.y() - s * 0.26);
+        bin.lineTo(c.x() - s * 0.26, c.y() + s * 0.44);
+        bin.lineTo(c.x() + s * 0.26, c.y() + s * 0.44);
+        bin.lineTo(c.x() + s * 0.34, c.y() - s * 0.26);
+        p.drawPath(bin);
+        // Две вертикальные прорези
+        p.drawLine(QPointF(c.x() - s * 0.10, c.y() - s * 0.10), QPointF(c.x() - s * 0.08, c.y() + s * 0.28));
+        p.drawLine(QPointF(c.x() + s * 0.10, c.y() - s * 0.10), QPointF(c.x() + s * 0.08, c.y() + s * 0.28));
         break;
     }
     }
@@ -1348,6 +1390,9 @@ void StereoQuickLookPopup::setupUi() {
     il->setContentsMargins(0, 0, 0, 0);
     il->setSpacing(6);
     m_imgCanvas = new QuickLookImageCanvas(imgPage);
+    connect(m_imgCanvas, &QuickLookImageCanvas::openRequested, this, [this]() {
+        if (!m_filePath.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_filePath));
+    });
     il->addWidget(m_imgCanvas, 1);
 
     m_aiResultBox = new QTextBrowser(imgPage);
@@ -1434,6 +1479,74 @@ void StereoQuickLookPopup::setupUi() {
     ol->addStretch();
     m_stack->addWidget(otherPage);
 
+    // === Страница 4: Папки (список с иконками и размером справа) ===
+    auto* folderPage = new QWidget(m_stack);
+    auto* fl = new QVBoxLayout(folderPage);
+    fl->setContentsMargins(0, 0, 0, 0);
+    m_folderTree = new QTreeWidget(folderPage);
+    m_folderTree->setColumnCount(2);
+    m_folderTree->setHeaderLabels({"Имя", "Размер"});
+    m_folderTree->setRootIsDecorated(false);
+    m_folderTree->setUniformRowHeights(true);
+    m_folderTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_folderTree->setAlternatingRowColors(false);
+    m_folderTree->setIconSize(QSize(18, 18));
+    m_folderTree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_folderTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_folderTree->header()->setStretchLastSection(false);
+    m_folderTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_folderTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_folderTree->setStyleSheet(
+        "QTreeWidget { background: #1B1B1B; color: #F3F3F3; border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; padding: 4px; font-family: 'Segoe UI Variable','Segoe UI',sans-serif; font-size: 12px; outline: none; }"
+        "QTreeWidget::item { padding: 4px 6px; border-radius: 5px; }"
+        "QTreeWidget::item:hover { background: rgba(255,255,255,0.07); }"
+        "QTreeWidget::item:selected { background: rgba(96,205,255,0.22); color: #FFFFFF; }"
+        "QHeaderView::section { background: #222224; color: rgba(255,255,255,0.68); border: none; border-bottom: 1px solid rgba(255,255,255,0.08); padding: 5px 8px; font-weight: 600; font-size: 11px; }"
+    );
+    connect(m_folderTree, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item, int) {
+        if (!item) return;
+        const QString p = item->data(0, Qt::UserRole).toString();
+        if (!p.isEmpty()) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(p));
+        }
+    });
+    connect(m_folderTree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QTreeWidgetItem* item = m_folderTree->itemAt(pos);
+        if (!item) return;
+        if (!item->isSelected()) {
+            m_folderTree->clearSelection();
+            item->setSelected(true);
+        }
+        const QString p = item->data(0, Qt::UserRole).toString();
+        const int selCount = m_folderTree->selectedItems().size();
+        QMenu m(this);
+        m.setStyleSheet(
+            "QMenu { background: #242427; color: #F3F3F3; border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; padding: 5px; }"
+            "QMenu::item { padding: 6px 14px; border-radius: 5px; }"
+            "QMenu::item:selected { background: rgba(96,205,255,0.24); color: #FFFFFF; }"
+        );
+        m.addAction(selCount > 1 ? QString("📂 Открыть выбранные (%1)").arg(selCount) : "📂 Открыть", this, [this]() {
+            for (QTreeWidgetItem* it : m_folderTree->selectedItems()) {
+                const QString path = it->data(0, Qt::UserRole).toString();
+                if (!path.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+            }
+        });
+        if (selCount == 1 && !p.isEmpty()) {
+            m.addAction("👁 Открыть в предпросмотре", this, [this, p]() {
+                openForFile(p, m_lastAnchorPos);
+            });
+            m.addAction("📁 Показать в Проводнике", this, [p]() {
+                QProcess::startDetached("explorer.exe", {"/select,", QDir::toNativeSeparators(p)});
+            });
+        }
+        m.addSeparator();
+        m.addAction(selCount > 1 ? QString("🗑 Удалить выбранные (%1) в Корзину").arg(selCount) : "🗑 Удалить в Корзину (Del)",
+                    this, &StereoQuickLookPopup::deleteSelectedFolderItems);
+        m.exec(m_folderTree->viewport()->mapToGlobal(pos));
+    });
+    fl->addWidget(m_folderTree, 1);
+    m_stack->addWidget(folderPage);
+
     outer->addWidget(m_stack, 1);
 
     m_statusLbl = new QLabel("Esc / Пробел / клик вне окна — закрыть", this);
@@ -1511,11 +1624,71 @@ void StereoQuickLookPopup::rebuildBottomDock() {
 
     auto* openB = m_dock->addToolButton(QuickLookIcon::OpenExternal, "Открыть", "Открыть файл стандартным приложением", true);
     auto* dirB  = m_dock->addToolButton(QuickLookIcon::Folder, "В папке", "Показать в Проводнике");
+    auto* delB  = m_dock->addToolButton(QuickLookIcon::Trash, "Удалить", "Переместить файл в Корзину Windows");
+    delB->setStyleSheet("QPushButton{color:#FF7B89;}");
     connect(openB, &QPushButton::clicked, this, [this]() {
+        if (m_stack && m_stack->currentIndex() == 4 && m_folderTree && !m_folderTree->selectedItems().isEmpty()) {
+            for (QTreeWidgetItem* it : m_folderTree->selectedItems()) {
+                const QString p = it->data(0, Qt::UserRole).toString();
+                if (!p.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(p));
+            }
+            return;
+        }
         if (!m_filePath.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_filePath));
     });
     connect(dirB, &QPushButton::clicked, this, [this]() {
+        if (m_stack && m_stack->currentIndex() == 4 && m_folderTree && !m_folderTree->selectedItems().isEmpty()) {
+            const QString p = m_folderTree->selectedItems().first()->data(0, Qt::UserRole).toString();
+            if (!p.isEmpty()) {
+                QProcess::startDetached("explorer.exe", {"/select,", QDir::toNativeSeparators(p)});
+                return;
+            }
+        }
         if (!m_filePath.isEmpty()) QProcess::startDetached("explorer.exe", {"/select,", QDir::toNativeSeparators(m_filePath)});
+    });
+    connect(delB, &QPushButton::clicked, this, [this]() {
+        if (m_stack && m_stack->currentIndex() == 4 && m_folderTree && !m_folderTree->selectedItems().isEmpty()) {
+            deleteSelectedFolderItems();
+            return;
+        }
+        if (m_filePath.isEmpty()) return;
+        const QString targetPath = m_filePath;
+        const QString fileName = QFileInfo(targetPath).fileName();
+        QMessageBox msg(this);
+        msg.setWindowFlags(msg.windowFlags() | Qt::WindowStaysOnTopHint);
+        msg.setWindowTitle("Удалить файл в Корзину");
+        msg.setText(QString("Переместить «%1» в Корзину Windows?").arg(fileName));
+        msg.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+        msg.setDefaultButton(QMessageBox::No);
+        msg.button(QMessageBox::Yes)->setText("В Корзину");
+        msg.button(QMessageBox::No)->setText("Отмена");
+        if (msg.exec() != QMessageBox::Yes) return;
+
+        // Освобождаем медиа и QMovie перед удалением, чтобы Windows не блокировала файл
+        stopMedia();
+        if (m_imgCanvas) m_imgCanvas->setDirectImage(QImage());
+
+        std::wstring wFrom = QDir::toNativeSeparators(targetPath).toStdWString();
+        wFrom.push_back(L'\0');
+        SHFILEOPSTRUCTW op{};
+        op.wFunc = FO_DELETE;
+        op.pFrom = wFrom.c_str();
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+        const int res = SHFileOperationW(&op);
+        if (res == 0 && !op.fAnyOperationsAborted) {
+            int curIdx = m_siblingImages.indexOf(targetPath);
+            if (curIdx >= 0) m_siblingImages.removeAt(curIdx);
+            if (!m_siblingImages.isEmpty()) {
+                int nextIdx = qBound(0, curIdx >= 0 ? curIdx : 0, m_siblingImages.size() - 1);
+                m_siblingIdx = nextIdx;
+                openForFile(m_siblingImages[nextIdx], m_lastAnchorPos);
+                if (m_statusLbl) m_statusLbl->setText(QString("✓ «%1» перемещён в Корзину.").arg(fileName));
+            } else {
+                closeWithAnimation();
+            }
+        } else {
+            if (m_statusLbl) m_statusLbl->setText("⚠ Не удалось удалить файл (возможно, он занят другой программой).");
+        }
     });
 }
 
@@ -1587,11 +1760,13 @@ void StereoQuickLookPopup::openForFile(const QString& filePath, const QPoint& an
     rebuildBottomDock();
     QSize prefSz = (m_stack->currentIndex() == 0) ? m_imgCanvas->naturalImageSize() : QSize();
     adaptWindowRectForContent(prefSz, anchorPos, true);
+    playQuickLookFluentSound("quicklook_open.wav");
 }
 
 void StereoQuickLookPopup::closeWithAnimation() {
     if (m_closing || !isVisible()) return;
     m_closing = true;
+    playQuickLookFluentSound("quicklook_close.wav");
     stopMedia();
     if (m_dock) m_dock->flyInAndHide(geometry());
     // Скрываем внутренний контент — остаются 4 3D-квадратика, которые плавно слетаются обратно в центр!
@@ -1637,9 +1812,61 @@ void StereoQuickLookPopup::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
 }
 
+void StereoQuickLookPopup::deleteSelectedFolderItems() {
+    if (!m_folderTree) return;
+    const QList<QTreeWidgetItem*> sel = m_folderTree->selectedItems();
+    if (sel.isEmpty()) return;
+
+    QStringList paths;
+    for (QTreeWidgetItem* it : sel) {
+        const QString p = it->data(0, Qt::UserRole).toString();
+        if (!p.isEmpty()) paths << p;
+    }
+    if (paths.isEmpty()) return;
+
+    QMessageBox msg(this);
+    msg.setWindowFlags(msg.windowFlags() | Qt::WindowStaysOnTopHint);
+    msg.setWindowTitle("Удалить в Корзину");
+    msg.setText(paths.size() == 1
+        ? QString("Переместить «%1» в Корзину Windows?").arg(QFileInfo(paths.first()).fileName())
+        : QString("Переместить выбранные элементы (%1 шт.) в Корзину Windows?").arg(paths.size()));
+    msg.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    msg.setDefaultButton(QMessageBox::No);
+    msg.button(QMessageBox::Yes)->setText("В Корзину");
+    msg.button(QMessageBox::No)->setText("Отмена");
+    if (msg.exec() != QMessageBox::Yes) return;
+
+    std::wstring wFrom;
+    for (const QString& p : paths) {
+        wFrom += QDir::toNativeSeparators(p).toStdWString();
+        wFrom.push_back(L'\0');
+    }
+    wFrom.push_back(L'\0');
+
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = wFrom.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    const int res = SHFileOperationW(&op);
+    if (res == 0 && !op.fAnyOperationsAborted) {
+        if (m_statusLbl) {
+            m_statusLbl->setText(QString("✓ Перемещено в Корзину: %1").arg(paths.size()));
+        }
+        // Перезагружаем список папки и пересчитываем общий вес
+        loadCurrentFile();
+    } else if (m_statusLbl) {
+        m_statusLbl->setText("⚠ Не удалось удалить часть выбранных элементов.");
+    }
+}
+
 void StereoQuickLookPopup::keyPressEvent(QKeyEvent* event) {
     if (event->key() == Qt::Key_Escape || event->key() == Qt::Key_Space) {
         closeWithAnimation();
+        event->accept();
+        return;
+    }
+    if (m_stack->currentIndex() == 4 && event->key() == Qt::Key_Delete) {
+        deleteSelectedFolderItems();
         event->accept();
         return;
     }
@@ -1804,19 +2031,171 @@ void StereoQuickLookPopup::loadCurrentFile() {
         return;
     }
 
+    if (fi.isDir()) {
+        m_stack->setCurrentIndex(4);
+        static QFileIconProvider iconProv;
+        QDir d(m_filePath);
+        auto entries = d.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::DirsFirst | QDir::Name);
+
+        struct DirRowInfo {
+            QString name;
+            QString absPath;
+            bool isDir = false;
+            qint64 sizeBytes = 0;
+        };
+        QVector<DirRowInfo> dirs;
+        QVector<DirRowInfo> files;
+        qint64 filesTotalBytes = 0;
+        for (const QFileInfo& e : entries) {
+            DirRowInfo info;
+            info.name = e.fileName();
+            info.absPath = e.absoluteFilePath();
+            info.isDir = e.isDir();
+            info.sizeBytes = e.isDir() ? -1 : e.size();
+            if (info.isDir) {
+                dirs.push_back(info);
+            } else {
+                filesTotalBytes += info.sizeBytes;
+                files.push_back(info);
+            }
+        }
+        std::sort(files.begin(), files.end(), [](const DirRowInfo& a, const DirRowInfo& b) {
+            return a.sizeBytes > b.sizeBytes;
+        });
+
+        m_folderTree->clear();
+        for (const auto& dr : dirs) {
+            auto* item = new QTreeWidgetItem(m_folderTree);
+            item->setIcon(0, iconProv.icon(QFileInfo(dr.absPath)));
+            item->setText(0, dr.name);
+            item->setText(1, "⏳ расчёт…");
+            item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+            item->setForeground(1, QColor(160, 210, 255, 190));
+            item->setData(0, Qt::UserRole, dr.absPath);
+            item->setData(0, Qt::UserRole + 1, true);
+        }
+        for (const auto& fr : files) {
+            auto* item = new QTreeWidgetItem(m_folderTree);
+            item->setIcon(0, iconProv.icon(QFileInfo(fr.absPath)));
+            item->setText(0, fr.name);
+            item->setText(1, formatSizeRu(fr.sizeBytes));
+            item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+            item->setForeground(1, QColor(220, 225, 232, 220));
+            item->setData(0, Qt::UserRole, fr.absPath);
+            item->setData(0, Qt::UserRole + 1, false);
+        }
+
+        const int dirCount = dirs.size();
+        const int fileCount = files.size();
+        if (dirCount == 0) {
+            m_headerMeta->setText(QString("Папка • %1 файлов • %2").arg(fileCount).arg(formatSizeRu(filesTotalBytes)));
+            m_statusLbl->setText(QString("Файлов: %1 • Общий размер: %2").arg(fileCount).arg(formatSizeRu(filesTotalBytes)));
+        } else {
+            m_headerMeta->setText(QString("Папка • %1 папок, %2 файлов • расчёт веса…").arg(dirCount).arg(fileCount));
+            m_statusLbl->setText("Подсчёт размера вложенных папок…");
+
+            const int token = ++m_loadToken;
+            QVector<QString> dirPaths;
+            dirPaths.reserve(dirCount);
+            for (const auto& dr : dirs) dirPaths.push_back(dr.absPath);
+
+            QPointer<StereoQuickLookPopup> self(this);
+            std::thread([self, token, dirPaths, filesTotalBytes, dirCount, fileCount]() {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4500);
+                bool timedOut = false;
+
+                auto calcDirFast = [&](const std::wstring& rootDir) -> qint64 {
+                    qint64 total = 0;
+                    struct StackEntry { std::wstring path; int depth; };
+                    std::vector<StackEntry> stack;
+                    stack.push_back({rootDir, 0});
+                    while (!stack.empty()) {
+                        if (!self || self->m_loadToken.load() != token) return -1;
+                        if (std::chrono::steady_clock::now() > deadline) { timedOut = true; break; }
+                        StackEntry cur = std::move(stack.back());
+                        stack.pop_back();
+                        if (cur.depth > 12) continue;
+
+                        std::wstring mask = cur.path;
+                        if (!mask.empty() && mask.back() != L'\\' && mask.back() != L'/') mask += L'\\';
+                        mask += L'*';
+
+                        WIN32_FIND_DATAW fd{};
+                        HANDLE hFind = FindFirstFileExW(mask.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+                        if (hFind == INVALID_HANDLE_VALUE) continue;
+                        do {
+                            if (fd.cFileName[0] == L'.' && (fd.cFileName[1] == L'\0' || (fd.cFileName[1] == L'.' && fd.cFileName[2] == L'\0')))
+                                continue;
+                            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+                            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                                std::wstring sub = cur.path;
+                                if (!sub.empty() && sub.back() != L'\\' && sub.back() != L'/') sub += L'\\';
+                                sub += fd.cFileName;
+                                stack.push_back({std::move(sub), cur.depth + 1});
+                            } else {
+                                ULARGE_INTEGER li;
+                                li.HighPart = fd.nFileSizeHigh;
+                                li.LowPart = fd.nFileSizeLow;
+                                total += static_cast<qint64>(li.QuadPart);
+                            }
+                        } while (FindNextFileW(hFind, &fd));
+                        FindClose(hFind);
+                    }
+                    return total;
+                };
+
+                QVector<QPair<QString, qint64>> computed;
+                computed.reserve(dirPaths.size());
+                qint64 grandTotal = filesTotalBytes;
+                for (int i = 0; i < dirPaths.size(); ++i) {
+                    if (!self || self->m_loadToken.load() != token) return;
+                    qint64 sz = calcDirFast(QDir::toNativeSeparators(dirPaths[i]).toStdWString());
+                    if (sz < 0) return;
+                    grandTotal += sz;
+                    computed.push_back({dirPaths[i], sz});
+                }
+
+                QMetaObject::invokeMethod(qApp, [self, token, computed, grandTotal, dirCount, fileCount, timedOut]() {
+                    if (!self || self->m_loadToken.load() != token || !self->m_folderTree) return;
+
+                    // Карта path -> size для всех подпапок
+                    QHash<QString, qint64> szMap;
+                    for (const auto& pr : computed) szMap.insert(pr.first, pr.second);
+
+                    // Извлекаем строки папок, обновляем их текст размера и сортируем по убыванию веса
+                    QList<QPair<qint64, QTreeWidgetItem*>> dirItems;
+                    while (self->m_folderTree->topLevelItemCount() > 0 &&
+                           self->m_folderTree->topLevelItem(0)->data(0, Qt::UserRole + 1).toBool()) {
+                        QTreeWidgetItem* it = self->m_folderTree->takeTopLevelItem(0);
+                        const QString p = it->data(0, Qt::UserRole).toString();
+                        const qint64 sz = szMap.value(p, 0);
+                        it->setText(1, formatSizeRu(sz));
+                        it->setForeground(1, QColor(96, 205, 255, 235));
+                        dirItems.append({sz, it});
+                    }
+                    std::sort(dirItems.begin(), dirItems.end(), [](const auto& a, const auto& b) {
+                        return a.first > b.first;
+                    });
+                    for (int i = 0; i < dirItems.size(); ++i) {
+                        self->m_folderTree->insertTopLevelItem(i, dirItems[i].second);
+                    }
+
+                    const QString approx = timedOut ? "~" : "";
+                    self->m_headerMeta->setText(QString("Папка • %1 папок, %2 файлов • %3%4")
+                        .arg(dirCount).arg(fileCount).arg(approx, formatSizeRu(grandTotal)));
+                    self->m_statusLbl->setText(QString("Всего: %1%2 • Папок: %3 • Файлов: %4")
+                        .arg(approx, formatSizeRu(grandTotal)).arg(dirCount).arg(fileCount));
+                }, Qt::QueuedConnection);
+            }).detach();
+        }
+        return;
+    }
+
     m_stack->setCurrentIndex(3);
     static QFileIconProvider iconProv;
     m_otherIconLbl->setPixmap(iconProv.icon(fi).pixmap(72, 72));
-    if (fi.isDir()) {
-        QDir d(m_filePath);
-        auto entries = d.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name);
-        QStringList previewNames;
-        for (int i = 0; i < qMin(14, entries.size()); ++i) previewNames << (entries[i].isDir() ? "📁 " : "📄 ") + entries[i].fileName();
-        m_otherInfoLbl->setText(QString("<b>Папка (%1 элементов)</b><br><br>%2").arg(entries.size()).arg(previewNames.join("<br>")));
-    } else {
-        m_otherInfoLbl->setText(QString("<b>%1</b><br>Тип: %2 • Размер: %3<br>Путь: %4")
-            .arg(fi.fileName(), ext.isEmpty() ? "Файл" : ext.toUpper(), formatSizeRu(fi.size()), m_filePath));
-    }
+    m_otherInfoLbl->setText(QString("<b>%1</b><br>Тип: %2 • Размер: %3<br>Путь: %4")
+        .arg(fi.fileName(), ext.isEmpty() ? "Файл" : ext.toUpper(), formatSizeRu(fi.size()), m_filePath));
 }
 
 void StereoQuickLookPopup::stopMedia() {

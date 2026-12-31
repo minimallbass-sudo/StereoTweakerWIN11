@@ -42,6 +42,15 @@ namespace {
         if (build >= 22631) return "23H2";
         if (build >= 22621) return "22H2";
         if (build >= 22000) return "21H2";
+        // Windows 10 builds
+        if (build >= 19045) return "22H2";
+        if (build >= 19044) return "21H2";
+        if (build >= 19043) return "21H1";
+        if (build >= 19042) return "20H2";
+        if (build >= 19041) return "2004";
+        if (build >= 18363) return "1909";
+        if (build >= 18362) return "1903";
+        if (build >= 17763) return "1809";
         return QString();
     }
 }
@@ -51,7 +60,10 @@ QString WinOsDetails::shortBadge() const {
     if (isWin11()) {
         return QString("Win 11 %1 • %2.%3").arg(ver.isEmpty() ? QString("?") : ver).arg(buildNumber).arg(ubr);
     }
-    return QString("Win %1 • %2.%3").arg(ver.isEmpty() ? QString("10") : ver).arg(buildNumber).arg(ubr);
+    if (isWin10()) {
+        return QString("Win 10 %1 • %2.%3").arg(ver.isEmpty() ? QString("?") : ver).arg(buildNumber).arg(ubr);
+    }
+    return QString("Win %1 • %2.%3").arg(ver.isEmpty() ? QString("?") : ver).arg(buildNumber).arg(ubr);
 }
 
 QString WinOsDetails::fullSummary() const {

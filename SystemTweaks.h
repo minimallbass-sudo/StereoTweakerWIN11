@@ -17,6 +17,7 @@ struct SystemTweakItem {
     QString regType;       // "DWORD" или "SZ"
     QString enabledVal;    // значение при включении
     QString disabledVal;   // значение при выключении
+    QString osSupport = "all"; // "all", "win11", "win10"
 };
 
 class SystemTweaks {

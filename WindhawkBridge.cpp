@@ -1211,6 +1211,45 @@ void WindhawkBridge::setDonateUrl(const QString& url) {
     st.setValue("StereoTipLabDonateUrl", url.trimmed());
 }
 
+    QString detectWindhawkModOsCompat(const QString& modId, const QString& title, const QString& desc) {
+        const QString idLow = modId.toLower();
+        const QString s = (modId + " " + title + " " + desc).toLower();
+
+        const bool mentionsWin11 = idLow.contains("windows-11") || idLow.contains("win11") || idLow.contains("win-11") ||
+                                   s.contains("windows 11") || s.contains("win11") || s.contains("win 11");
+        const bool mentionsWin10 = idLow.contains("windows-10") || idLow.contains("win10") || idLow.contains("win-10") ||
+                                   s.contains("windows 10") || s.contains("win10") || s.contains("win 10");
+
+        if (idLow.contains("windows-11-") && !mentionsWin10) return "win11";
+        if (idLow.contains("windows-10-") && !mentionsWin11) return "win10";
+
+        if (s.contains("windows 11 only") || s.contains("only for windows 11") ||
+            s.contains("requires windows 11") || s.contains("только для windows 11")) {
+            return "win11";
+        }
+        if (s.contains("windows 10 only") || s.contains("only for windows 10") ||
+            s.contains("requires windows 10") || s.contains("только для windows 10")) {
+            return "win10";
+        }
+
+        // Известные XAML-моды стилизации оболочки, работающие только на Windows 11
+        if (!mentionsWin10 && (idLow.contains("start-menu-styler") ||
+                               idLow.contains("taskbar-styler") ||
+                               idLow.contains("notification-center-styler") ||
+                               idLow.contains("file-explorer-styler") ||
+                               idLow.contains("taskbar-dock-animation") ||
+                               idLow.contains("taskbar-labels") ||
+                               idLow.contains("taskbar-height-and-icon-size") ||
+                               idLow.contains("taskbar-tray-system-icon-tweaks") ||
+                               idLow.contains("windows-11-"))) {
+            return "win11";
+        }
+
+        if (mentionsWin11 && !mentionsWin10) return "win11";
+        if (mentionsWin10 && !mentionsWin11) return "win10";
+        return "all";
+    }
+
     QString classifyWindhawkModCategory(const QString& modId, const QString& title, const QString& desc, const QString& targetProc) {
         const QString s = (modId + " " + title + " " + desc).toLower();
         const QString p = targetProc.toLower();
@@ -2087,10 +2126,15 @@ QVector<SystemModItem> WindhawkBridge::loadMods() {
         if (!ov.isEmpty()) {
             m.category = ov;
         }
+        m.osCompat = detectWindhawkModOsCompat(m.windhawkModId.isEmpty() ? m.id : m.windhawkModId, m.title, m.description);
     }
     st.endGroup();
 
     return mods;
+}
+
+QString WindhawkBridge::detectModOsCompat(const QString& modId, const QString& title, const QString& description) {
+    return detectWindhawkModOsCompat(modId, title, description);
 }
 
 bool WindhawkBridge::setModEnabled(SystemModItem& mod, bool enable, QString* errorOut) {
@@ -2755,6 +2799,7 @@ QVector<WindhawkCatalogMod> WindhawkBridge::fetchOfficialCatalog(bool forceRefre
         }
         m.targetProcess = incs.isEmpty() ? "explorer.exe" : incs.join(", ");
         m.category = classifyWindhawkModCategory(m.id, m.name, m.description, m.targetProcess);
+        m.osCompat = detectWindhawkModOsCompat(m.id, m.name, m.description);
         m.users = det.value("users").toInt(0);
         m.rating = det.value("rating").toInt(0);
         m.updatedMs = static_cast<qint64>(det.value("updated").toDouble(0));
