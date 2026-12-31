@@ -235,7 +235,7 @@ public:
 
         // Верхняя минималистичная панель
         auto* topBar = new QHBoxLayout();
-        auto* brandPill = new QLabel("STEREOTIPLAB  •  WIN2027  •  v1.3.44", this);
+        auto* brandPill = new QLabel("STEREOTIPLAB  •  WIN2027  •  v1.4.46", this);
         brandPill->setStyleSheet(
             "color: rgba(255,255,255,0.92); background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); "
             "border-radius: 13px; padding: 5px 14px; font-family: 'Segoe UI Variable Display'; font-size: 11px; font-weight: 700; letter-spacing: 2.0px;"
@@ -249,7 +249,7 @@ public:
             const QString repo = QSettings().value("Updates/GithubRepo", "minimallbass-sudo/StereoTweakerWIN11").toString().trimmed();
             if (repo.isEmpty()) {
                 QMessageBox::information(this, "Обновления StereoTweaker Win2027",
-                    "Версия установщика: v1.3.44\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
+                    "Версия установщика: v1.4.46\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
                 return;
             }
             const QString apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
@@ -267,13 +267,13 @@ public:
                 return;
             }
             const QString normTag = tag.startsWith('v', Qt::CaseInsensitive) ? tag.mid(1) : tag;
-            if (normTag != "1.3.44") {
+            if (normTag != "1.4.46") {
                 if (QMessageBox::question(this, "Доступно обновление",
-                    QString("Доступна новая версия %1 (текущая v1.3.44).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
+                    QString("Доступна новая версия %1 (текущая v1.4.46).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
                     QDesktopServices::openUrl(QUrl(htmlUrl));
                 }
             } else {
-                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.3.44).");
+                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.4.46).");
             }
         });
         m_stepLbl = new QLabel(this);
@@ -1172,6 +1172,42 @@ int main(int argc, char* argv[]) {
     app.setApplicationName("StereoTweakerSetup");
     app.setOrganizationName("StereoTipLab");
     app.setFont(QFont("Segoe UI Variable", 10));
+
+    // Тихое автообновление без показа окна установщика:
+    // StereoTweakerSetup.exe --silent-update "<targetDir>" --wait-pid <pid>
+    const QStringList args = app.arguments();
+    const int suIdx = args.indexOf("--silent-update");
+    if (suIdx >= 0 && suIdx + 1 < args.size()) {
+        const QString targetDir = QDir::cleanPath(args[suIdx + 1]);
+        const int wpIdx = args.indexOf("--wait-pid");
+        if (wpIdx >= 0 && wpIdx + 1 < args.size()) {
+            const DWORD pid = args[wpIdx + 1].toULong();
+            if (pid != 0) {
+                HANDLE hProc = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                if (hProc) {
+                    WaitForSingleObject(hProc, 15000);
+                    CloseHandle(hProc);
+                }
+            }
+        }
+        Sleep(350);
+
+        const QString sourceDir = QCoreApplication::applicationDirPath();
+        if (!targetDir.isEmpty() && QDir::cleanPath(sourceDir).compare(targetDir, Qt::CaseInsensitive) != 0) {
+            // До 5 попыток копирования, если антивирус/Windows на долю секунды удерживает файл
+            for (int attempt = 0; attempt < 5; ++attempt) {
+                copyDirRecursive(sourceDir, targetDir);
+                if (QFileInfo::exists(targetDir + "/StereoTweakerWin2027.exe")) break;
+                Sleep(400);
+            }
+        }
+
+        const QString updatedExe = QDir::toNativeSeparators(targetDir + "/StereoTweakerWin2027.exe");
+        if (QFileInfo::exists(updatedExe)) {
+            QProcess::startDetached(updatedExe, {}, targetDir);
+        }
+        return 0;
+    }
 
     StereoTweakerInstaller w;
     w.show();

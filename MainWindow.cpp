@@ -24,6 +24,7 @@
 #include "SystemRestoreManager.h"
 #include "CleanupOrbWidget.h"
 #include "AppLogger.h"
+#include "AppUpdater.h"
 #include <QFrame>
 #include <QCheckBox>
 #include "Win11Backdrop.h"
@@ -352,6 +353,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         qint64 m_lastMs = 0;
     };
     qApp->installEventFilter(new AppGlassSoundFilter(this));
+
+    // Фоновая автопроверка обновлений программы через 6 секунд после запуска
+    QTimer::singleShot(6000, this, [this]() {
+        if (AppUpdater::isAutoCheckEnabled()) {
+            AppUpdater::checkForUpdatesAsync(this, true);
+        }
+    });
 }
 
 void MainWindow::setupUi() {
@@ -710,7 +718,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.3.44", m_sidebar);
+    auto* versionLbl = new QLabel("v1.4.46", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win2027 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -723,37 +731,7 @@ void MainWindow::setupUi() {
         "QPushButton{background:rgba(255,255,255,0.05);color:#9FD8FF;border:1px solid rgba(96,205,255,0.22);border-radius:7px;padding:4px 8px;font-size:10.5px;font-weight:600;}"
         "QPushButton:hover{background:rgba(96,205,255,0.16);color:#FFFFFF;}");
     connect(checkAppUpdateBtn, &QPushButton::clicked, this, [this]() {
-        const QString repo = QSettings().value("Updates/GithubRepo", "minimallbass-sudo/StereoTweakerWIN11").toString().trimmed();
-        if (repo.isEmpty()) {
-            QMessageBox::information(this, "Обновления StereoTweaker Win2027",
-                "Текущая версия: v" + QCoreApplication::applicationVersion() +
-                "\n\nРепозиторий GitHub ещё не привязан. После публикации укажите его в настройках (Updates/GithubRepo), и кнопка будет автоматически проверять свежие релизы.");
-            return;
-        }
-        const QString apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
-        QProcess proc;
-        proc.start("curl.exe", {"-sL", "--max-time", "6", "-H", "User-Agent: StereoTweakerWin11", apiUrl});
-        if (!proc.waitForFinished(7000) || proc.exitCode() != 0) {
-            QMessageBox::warning(this, "Обновления", "Не удалось связаться с GitHub Releases.");
-            return;
-        }
-        const QJsonDocument doc = QJsonDocument::fromJson(proc.readAllStandardOutput());
-        const QJsonObject obj = doc.object();
-        const QString tag = obj.value("tag_name").toString();
-        const QString htmlUrl = obj.value("html_url").toString("https://github.com/" + repo + "/releases/latest");
-        if (tag.isEmpty()) {
-            QMessageBox::information(this, "Обновления", "На GitHub пока нет опубликованных релизов.");
-            return;
-        }
-        const QString cur = QCoreApplication::applicationVersion();
-        const QString normTag = tag.startsWith('v', Qt::CaseInsensitive) ? tag.mid(1) : tag;
-        if (normTag != cur) {
-            auto r = QMessageBox::question(this, "Доступно обновление",
-                QString("Найдена новая версия: %1 (у вас v%2).\nОткрыть страницу загрузки на GitHub?").arg(tag, cur));
-            if (r == QMessageBox::Yes) QDesktopServices::openUrl(QUrl(htmlUrl));
-        } else {
-            QMessageBox::information(this, "Обновления", QString("У вас установлена актуальная версия (v%1).").arg(cur));
-        }
+        AppUpdater::checkForUpdatesAsync(this, false);
     });
     sideLayout->addWidget(checkAppUpdateBtn);
 
@@ -13376,6 +13354,7 @@ QWidget* MainWindow::createAppSettingsTab() {
     Win11ToggleSwitch* chkWinStart = nullptr;
     Win11ToggleSwitch* chkStartMin = nullptr;
     Win11ToggleSwitch* chkRbTray = nullptr;
+    Win11ToggleSwitch* chkAutoUpd = nullptr;
 
     sysL->addWidget(Win11Ui::makeToggleRow(sysCard, "Запускать StereoTweaker Win2027 вместе с Windows",
         "Создаёт задачу Планировщика заданий с правами администратора (ONLOGON, без запроса UAC)",
@@ -13386,6 +13365,20 @@ QWidget* MainWindow::createAppSettingsTab() {
     sysL->addWidget(Win11Ui::makeToggleRow(sysCard, "Иконка Корзины в системном трее",
         "Отображает заполненность Корзины и позволяет настроить таймер автоочистки",
         QSettings("StereoTipLab", "StereoTweaker").value("RecycleBin/TrayEnabled", true).toBool(), &chkRbTray));
+
+    auto* checkUpdNowBtn = new QPushButton("🔄 Проверить сейчас", sysCard);
+    checkUpdNowBtn->setCursor(Qt::PointingHandCursor);
+    checkUpdNowBtn->setStyleSheet(Win11Ui::buttonStyle(false));
+    connect(checkUpdNowBtn, &QPushButton::clicked, this, [this]() {
+        AppUpdater::checkForUpdatesAsync(this, false);
+    });
+    sysL->addWidget(Win11Ui::makeToggleRow(sysCard, "Автоматически проверять обновления программы",
+        "При выходе новой версии на GitHub предложит скачать, тихо установить и перезапустить программу в 1 клик",
+        AppUpdater::isAutoCheckEnabled(), &chkAutoUpd, checkUpdNowBtn));
+    connect(chkAutoUpd, &Win11ToggleSwitch::toggled, this, [feedbackLbl](bool on) {
+        AppUpdater::setAutoCheckEnabled(on);
+        feedbackLbl->setText(on ? "✓ Автопроверка обновлений при запуске включена." : "Автопроверка обновлений отключена.");
+    });
 
     // === 1.5. Мягкие стеклянные звуки программы и Stereo Agent (Liquid Glass) ===
     auto [sndCard, sndL] = makeCard("🔊 Звуки всей программы и Stereo Agent (Liquid Glass)", "rgba(96,205,255,0.32)");

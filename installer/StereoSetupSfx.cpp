@@ -11,13 +11,13 @@ static std::wstring getTempExtractDir() {
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) > 0) {
         std::wstring base = std::wstring(localApp) + L"\\StereoTipLab";
         CreateDirectoryW(base.c_str(), nullptr);
-        std::wstring dir = base + L"\\StereoSetup_v1.3.44";
+        std::wstring dir = base + L"\\StereoSetup_v1.4.46";
         CreateDirectoryW(dir.c_str(), nullptr);
         return dir;
     }
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
-    std::wstring dir = std::wstring(tmp) + L"StereoTipLab_StereoSetup_v1.3.44";
+    std::wstring dir = std::wstring(tmp) + L"StereoTipLab_StereoSetup_v1.4.46";
     CreateDirectoryW(dir.c_str(), nullptr);
     return dir;
 }
@@ -64,7 +64,7 @@ static bool runProcessSync(const std::wstring& cmdLine, const std::wstring& work
     return exitCode == 0;
 }
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     HRSRC hRes = FindResourceW(hInst, MAKEINTRESOURCEW(101), RT_RCDATA);
     if (!hRes) {
         MessageBoxW(nullptr, L"Внутренний архив установки не найден в StereoSetup.exe.", L"StereoSetup", MB_ICONERROR);
@@ -101,8 +101,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         return 4;
     }
 
-    // Запускаем графический установщик StereoTweakerSetup.exe
+    // Запускаем графический установщик StereoTweakerSetup.exe (передаём флаги, например --silent-update)
     std::wstring launchCmd = L"\"" + setupExe + L"\"";
-    runProcessSync(launchCmd, dir, false);
+    if (lpCmdLine && lpCmdLine[0] != L'\0') {
+        launchCmd += L" ";
+        launchCmd += lpCmdLine;
+    }
+    const bool isSilent = (lpCmdLine && wcsstr(lpCmdLine, L"--silent-update") != nullptr);
+    runProcessSync(launchCmd, dir, isSilent);
     return 0;
 }
