@@ -25,6 +25,7 @@
 #include "CleanupOrbWidget.h"
 #include "AppLogger.h"
 #include "AppUpdater.h"
+#include "AppI18n.h"
 #include <QFrame>
 #include <QCheckBox>
 #include "Win11Backdrop.h"
@@ -718,7 +719,7 @@ void MainWindow::setupUi() {
     }
     sideLayout->addWidget(m_statusBadge);
 
-    auto* versionLbl = new QLabel("v1.4.46", m_sidebar);
+    auto* versionLbl = new QLabel("v1.5.48", m_sidebar);
     versionLbl->setAlignment(Qt::AlignCenter);
     versionLbl->setToolTip("Версия StereoTweaker Win2027 (StereoTipLab)");
     versionLbl->setStyleSheet("color: rgba(255,255,255,0.48); font-size: 10.5px; font-weight: 600; letter-spacing: 0.8px; padding: 1px 0 2px 0; background: transparent; border: none;");
@@ -1218,6 +1219,9 @@ void MainWindow::switchTab(int index) {
         }
     }
     if (QWidget* next = m_stack->currentWidget()) {
+        if (AppI18n::isEnglish()) {
+            AppI18n::translateWidgetTree(next);
+        }
         auto* eff = qobject_cast<QGraphicsOpacityEffect*>(next->graphicsEffect());
         if (!eff) {
             eff = new QGraphicsOpacityEffect(next);
@@ -13350,6 +13354,38 @@ QWidget* MainWindow::createAppSettingsTab() {
             return true;
         }
     };
+
+    // === 0. Язык интерфейса (Русский / English) ===
+    auto* langRow = new QFrame(sysCard);
+    langRow->setObjectName("Win11SettingRow");
+    langRow->setStyleSheet(Win11Ui::settingRowStyle());
+    auto* langHl = new QHBoxLayout(langRow);
+    langHl->setContentsMargins(14, 10, 14, 10);
+    langHl->setSpacing(12);
+    auto* langTxt = new QVBoxLayout();
+    langTxt->setSpacing(2);
+    auto* langTitle = new QLabel("🌐 Язык интерфейса / Interface Language", langRow);
+    langTitle->setStyleSheet("color:#F5F7FA;font-size:13px;font-weight:600;");
+    auto* langSub = new QLabel("Мгновенное переключение всего приложения на русский или английский язык", langRow);
+    langSub->setStyleSheet("color:rgba(255,255,255,0.62);font-size:11.5px;");
+    langTxt->addWidget(langTitle);
+    langTxt->addWidget(langSub);
+    auto* langCombo = new QComboBox(langRow);
+    langCombo->setStyleSheet(Win11Ui::comboStyle());
+    langCombo->setMinimumWidth(190);
+    langCombo->addItem("🇷🇺 Русский", "ru");
+    langCombo->addItem("🇬🇧 English", "en");
+    langCombo->setCurrentIndex(AppI18n::isEnglish() ? 1 : 0);
+    connect(langCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [langCombo, feedbackLbl](int idx) {
+        const QString code = langCombo->itemData(idx).toString();
+        AppI18n::setLanguage(code);
+        feedbackLbl->setText(code == "en"
+            ? "✓ Interface language switched to English."
+            : "✓ Язык интерфейса переключён на Русский.");
+    });
+    langHl->addLayout(langTxt, 1);
+    langHl->addWidget(langCombo);
+    sysL->addWidget(langRow);
 
     Win11ToggleSwitch* chkWinStart = nullptr;
     Win11ToggleSwitch* chkStartMin = nullptr;

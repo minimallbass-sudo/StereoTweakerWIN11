@@ -240,7 +240,7 @@
         </div>
         <div class="leading-tight">
           <div class="font-bold text-sm text-white tracking-tight group-hover:text-[#60cdff] transition-colors">StereoTweaker Win2027</div>
-          <div class="text-[10px] text-slate-400">StereoTipLab • <span data-version>v1.4.46</span></div>
+          <div class="text-[10px] text-slate-400">StereoTipLab • <span data-version>v1.5.48</span></div>
         </div>
       </a>
 
@@ -253,11 +253,12 @@
       </nav>
 
       <div class="flex items-center gap-2 shrink-0">
+        <button id="siteLangToggle" type="button" onclick="toggleSiteLanguage()" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-xs font-bold text-white transition-colors" title="Switch language / Переключить язык">🌐 EN</button>
         <a data-link="telegram" href="https://t.me/StereoTipLab" target="_blank" rel="noopener noreferrer"
            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 text-xs text-slate-200 transition-colors">
           Telegram
         </a>
-        <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.4.46/StereoTweakerWin2027Installer.exe" target="_blank" rel="noopener noreferrer"
+        <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.5.48/StereoTweakerWin2027Installer.exe" target="_blank" rel="noopener noreferrer"
            onclick="trackDownload()"
            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#60cdff] hover:bg-[#82d7ff] text-[#08101a] font-bold text-xs transition-colors">
           ⬇ Скачать
@@ -278,7 +279,8 @@
             <span class="text-slate-300">Уже скачали:</span>
             <span id="publicDownloadCounter" class="font-mono font-bold text-white">1 482</span>
           </div>
-          <span class="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 font-mono text-[11px] text-sky-300">Бесплатно • <span data-version>v1.4.46</span></span>
+          <span class="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 font-mono text-[11px] text-sky-300">Бесплатно • <span data-version>v1.5.48</span></span>
+          <span class="px-2.5 py-1 rounded-full bg-emerald-400/10 border border-emerald-400/25 font-mono text-[11px] text-emerald-300">Windows 10 &amp; Windows 11 (до последней версии)</span>
         </div>
 
         <div class="flex items-center justify-center lg:justify-start gap-3">
@@ -296,12 +298,12 @@
             </svg>
           </div>
           <h1 class="text-3xl sm:text-5xl font-black tracking-tight leading-[1.08] text-white">
-            StereoTweaker <span class="bg-gradient-to-r from-[#60cdff] via-sky-200 to-emerald-300 bg-clip-text text-transparent">Windows 11</span>
+            StereoTweaker <span class="bg-gradient-to-r from-[#60cdff] via-sky-200 to-emerald-300 bg-clip-text text-transparent">Win2027</span>
           </h1>
         </div>
 
         <p class="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl mx-auto lg:mx-0">
-          Настройте Windows 11 под игры, монтаж или работу за пару минут: <b class="text-white">временное отключение автозапуска под задачу</b>, удаление навязанных программ, отключение шпионских служб и <b class="text-white">ИИ-помощник без VPN</b>. Полностью бесплатно — без рекламы и подписок.
+          Настройте Windows под игры, монтаж или работу за пару минут (поддержка <b class="text-white">Windows 10 и Windows 11 до последней версии</b>): <b class="text-white">временное отключение автозапуска под задачу</b>, удаление навязанных программ, отключение шпионских служб и <b class="text-white">ИИ-помощник без VPN</b>. Полностью бесплатно — без рекламы и подписок.
         </p>
 
         <!-- 3 кликабельные боли (переключают слайд мини-презентации) -->
@@ -312,7 +314,7 @@
           </button>
           <button onclick="setHeroSlide(1)" class="mica-card rounded-xl p-3 text-left group">
             <div class="text-xs font-bold text-emerald-300 mb-0.5">🛡 Без мусора и слежки</div>
-            <div class="text-[11px] text-slate-300 leading-snug">Удаление программ Win 11, чистка ОЗУ и стоп телеметрии.</div>
+            <div class="text-[11px] text-slate-300 leading-snug">Удаление стандартных программ Windows, чистка ОЗУ и стоп телеметрии.</div>
           </button>
           <button onclick="setHeroSlide(2)" class="mica-card rounded-xl p-3 text-left group">
             <div class="text-xs font-bold text-purple-300 mb-0.5">🤖 ИИ без VPN и подписок</div>
@@ -322,7 +324,7 @@
 
         <!-- Главные кнопки -->
         <div class="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 pt-1">
-          <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.4.46/StereoTweakerWin2027Installer.exe" target="_blank" rel="noopener noreferrer"
+          <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.5.48/StereoTweakerWin2027Installer.exe" target="_blank" rel="noopener noreferrer"
              onclick="trackDownload()"
              class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#60cdff] hover:bg-[#82d7ff] text-[#08101a] font-bold text-sm shadow-lg shadow-sky-500/20 transition-all">
             <span>⬇</span> Скачать бесплатно
@@ -358,7 +360,7 @@
           </div>
 
           <div class="space-y-1 px-0.5">
-            <h2 id="heroSlideTitle" class="font-bold text-white text-sm sm:text-base leading-snug">Настройка Windows 11 под ваши задачи</h2>
+            <h2 id="heroSlideTitle" class="font-bold text-white text-sm sm:text-base leading-snug">Настройка Windows под ваши задачи</h2>
             <p id="heroSlideDesc" class="text-xs text-slate-300 leading-relaxed">Выберите готовый режим для игр, работы или нейросетей — программа сама уберёт лишнее и ускорит систему.</p>
           </div>
 
@@ -403,7 +405,7 @@
             <div class="w-10 h-10 rounded-xl bg-sky-400/15 border border-sky-400/30 flex items-center justify-center text-lg">🧹</div>
             <span class="px-2 py-0.5 rounded-md bg-sky-400/15 text-sky-300 text-[10px] font-semibold">В один клик</span>
           </div>
-          <h3 class="font-bold text-white text-base mb-1.5">Очистка от стандартных программ Win 11</h3>
+          <h3 class="font-bold text-white text-base mb-1.5">Очистка от стандартных программ Windows</h3>
           <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
             Убирает навязанные <b class="text-white">Copilot, OneDrive, Новости, Погоду, Clipchamp, Teams</b> и рекламные советы по готовому профилю, оставляя Store, Терминал и нужные утилиты. А <b class="text-sky-200">Stereo Clean Program</b> удаляет обычные программы без хвостов и пустых папок.
           </p>
@@ -416,7 +418,7 @@
           </div>
           <h3 class="font-bold text-white text-base mb-1.5">Отключение шпионских сервисов</h3>
           <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Выключайте телеметрию, диагностику, геолокацию и скрытые фоновые службы Windows 11. Возле каждой службы честно указано — <b class="text-emerald-300">«Безопасно»</b> или <b class="text-amber-300">«Осторожно»</b>, и кому её можно отключать.
+            Выключайте телеметрию, диагностику, геолокацию и скрытые фоновые службы Windows. Возле каждой службы честно указано — <b class="text-emerald-300">«Безопасно»</b> или <b class="text-amber-300">«Осторожно»</b>, и кому её можно отключать.
           </p>
         </div>
       </div>
@@ -462,10 +464,10 @@
         <!-- Модуль 1: Настройки системы -->
         <article class="h-slide w-[88vw] sm:w-[430px] mica-panel rounded-3xl p-4 flex flex-col gap-3.5">
           <div class="flex items-center justify-between">
-            <span class="px-2.5 py-1 rounded-lg bg-sky-400/15 text-sky-300 text-[11px] font-semibold">Настройки Windows 11</span>
+            <span class="px-2.5 py-1 rounded-lg bg-sky-400/15 text-sky-300 text-[11px] font-semibold">Настройки Windows</span>
             <span class="text-[11px] text-slate-400">Понятные переключатели</span>
           </div>
-          <div class="shot-frame shot-glare aspect-[16/10]" onclick="openSlotLightbox('shot_settings', 'Настройки системы Windows 11')">
+          <div class="shot-frame shot-glare aspect-[16/10]" onclick="openSlotLightbox('shot_settings', 'Настройки системы Windows')">
             <div class="mock-layer absolute inset-0" data-mock="shot_settings"></div>
             <img data-shot="shot_settings" src="screenshots/settings.jpg" alt="Настройки системы"
                  onload="this.classList.remove('opacity-0')"
@@ -661,7 +663,7 @@
         <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
             <h2 class="text-2xl font-extrabold text-white">Рекомендуемый софт и сервисы</h2>
-            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">Проверенные программы и полезные сервисы для пользователей Windows 11.</p>
+            <p class="text-xs sm:text-sm text-slate-400 mt-0.5">Проверенные программы и полезные сервисы для пользователей Windows (Windows 10 и Windows 11).</p>
           </div>
           <div class="flex flex-wrap gap-1.5">
             <button data-cat="all" class="soft-filter px-3 py-1.5 rounded-lg text-xs font-semibold border">Все</button>
@@ -718,7 +720,7 @@
       </div>
 
       <footer class="mt-8 pt-5 border-t border-white/[0.07] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-        <div>© 2026 StereoTipLab — StereoTweaker Win2027 (<span data-version>v1.4.46</span>)</div>
+        <div>© 2026 StereoTipLab — StereoTweaker Win2027 (<span data-version>v1.5.48</span>)</div>
         <div class="flex items-center gap-5">
           <a data-link="github" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11" target="_blank" rel="noopener noreferrer" class="hover:text-slate-200 transition-colors">GitHub</a>
           <a data-link="telegram" href="https://t.me/StereoTipLab" target="_blank" rel="noopener noreferrer" class="hover:text-slate-200 transition-colors">Telegram</a>
@@ -735,7 +737,7 @@
     </div>
 
     <div class="pointer-events-auto win11-taskbar rounded-2xl p-1.5 flex items-center gap-1.5 max-w-full">
-      <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.4.46/StereoTweakerWin2027Installer.exe" target="_blank" rel="noopener noreferrer"
+      <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.5.48/StereoTweakerWin2027Installer.exe" target="_blank" rel="noopener noreferrer"
          onclick="trackDownload()"
          class="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2 rounded-xl bg-[#60cdff] hover:bg-[#82d7ff] text-[#08101a] font-bold text-xs sm:text-sm transition-colors">
         <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -803,7 +805,7 @@
 
       <!-- Ввод сообщения -->
       <form onsubmit="handleAgentSubmit(event)" class="p-2.5 bg-black/45 border-t border-white/[0.08] flex items-center gap-1.5">
-        <input id="agentInput" type="text" placeholder="Спросите про Windows 11..."
+        <input id="agentInput" type="text" placeholder="Спросите про Windows..."
                class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400" />
         <button type="submit" class="px-3 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs shrink-0">Отпр.</button>
         <button type="button" onclick="searchAgentGoogle()" title="Найти в Google" class="px-2.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] text-slate-200 text-xs font-semibold shrink-0">G</button>
@@ -837,7 +839,7 @@
   <div id="updateModal" onclick="if(event.target===this) closeUpdateModal()" style="overscroll-behavior:contain" class="fixed inset-0 z-[70] hidden items-center justify-center p-4 bg-black/80 backdrop-blur-md">
     <div class="mica-panel rounded-3xl p-6 max-w-md w-full border border-white/15 relative">
       <button onclick="closeUpdateModal()" class="absolute top-4 right-4 w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-slate-200">✕</button>
-      <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-400/15 text-emerald-300 font-mono text-[11px] mb-3">● Версия <span data-version>v1.4.46</span></div>
+      <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-400/15 text-emerald-300 font-mono text-[11px] mb-3">● Версия <span data-version>v1.5.48</span></div>
       <h3 class="font-bold text-xl text-white mb-2">Что нового в этой версии</h3>
       <p class="text-xs sm:text-sm text-slate-300 mb-4">Свежие версии программы всегда выходят бесплатно на GitHub.</p>
       <div class="rounded-xl bg-black/40 border border-white/[0.06] p-3.5 space-y-1.5 text-xs text-slate-200 mb-5">
@@ -846,7 +848,7 @@
         <div>• Автономный агент Hermes Agent (Nous Research, MIT) в 1 клик</div>
         <div>• Готовые наборы Liquid Glass и быстрая очистка ОЗУ</div>
       </div>
-      <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.4.46/StereoTweakerWin2027Installer.exe" target="_blank" rel="noopener noreferrer"
+      <a data-link="download" href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.5.48/StereoTweakerWin2027Installer.exe" target="_blank" rel="noopener noreferrer"
          onclick="trackDownload()"
          class="w-full inline-flex items-center justify-center py-3 rounded-xl bg-[#60cdff] hover:bg-[#82d7ff] text-[#08101a] font-bold text-sm transition-colors">
         Скачать последнюю версию
@@ -874,7 +876,7 @@
     let realDownloadsCount = 0;
     let mediaMap = {};
 
-    const DIRECT_EXE_URL = 'https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.4.46/StereoTweakerWin2027Installer.exe';
+    const DIRECT_EXE_URL = 'https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.5.48/StereoTweakerWin2027Installer.exe';
     const OLD_RELEASES_URL = 'https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases';
 
     let siteLinks = {
@@ -882,13 +884,13 @@
       github: 'https://github.com/minimallbass-sudo/StereoTweakerWIN11',
       telegram: 'https://t.me/StereoTipLab',
       coffee: 'https://pay.cloudtips.ru/p/4d5ce92c',
-      version: 'v1.4.46',
+      version: 'v1.5.48',
       extraContact: ''
     };
 
     let softwareList = [
       { id: 'studyai', name: 'Study AI', cat: 'ИИ / Нейросети', badge: 'Хит', desc: 'Удобный доступ к популярным нейросетям без VPN.', url: 'https://t.me/StereoTipLab', img: '', marquee: true },
-      { id: 'pro32', name: 'PRO32 Security', cat: 'Безопасность', badge: 'Защита', desc: 'Лёгкий антивирус, который не тормозит Windows 11.', url: 'https://pro32.com/', img: '', marquee: true },
+      { id: 'pro32', name: 'PRO32 Security', cat: 'Безопасность', badge: 'Защита', desc: 'Лёгкий антивирус, который не тормозит Windows.', url: 'https://pro32.com/', img: '', marquee: true },
       { id: 'steam', name: 'Steam', cat: 'Геймер', badge: 'Бесплатно', desc: 'Главный магазин и библиотека игр для ПК.', url: 'https://store.steampowered.com/', img: '', marquee: true },
       { id: 'discord', name: 'Discord', cat: 'Геймер', badge: 'Общение', desc: 'Голосовая связь с друзьями и трансляции экрана.', url: 'https://discord.com/', img: '', marquee: true },
       { id: 'obs', name: 'OBS Studio', cat: 'Монтажёр', badge: 'Топ', desc: 'Бесплатная запись экрана и стримы без потери качества.', url: 'https://obsproject.com/', img: '', marquee: true },
@@ -904,7 +906,7 @@
     let advisorScenarios = [
       { id: 'ai', label: '🤖 ИИ без VPN', tip: 'Включите Stereo Agent (Alt+Space) и голосовой ввод StereoTalk. А если нужны дополнительные облачные нейросети — попробуйте эти сервисы:', partnerIds: ['studyai', 'lmstudio'] },
       { id: 'security', label: '🛡 Защита ПК', tip: 'Отключите лишний сбор данных во вкладке «Службы» — там отмечено, что безопасно. Для защиты от вирусов и хранения паролей советуем:', partnerIds: ['pro32', 'bitwarden'] },
-      { id: 'gaming', label: '🎮 Игры без лагов', tip: 'Включите режим «Геймер» в разделе «Программы Win 11» и очистите кэш через Stereo Clean. Для контроля температур и игр пригодятся:', partnerIds: ['afterburner', 'steam'] },
+      { id: 'gaming', label: '🎮 Игры без лагов', tip: 'Включите режим «Геймер» в разделе «Программы Windows» и очистите кэш через Stereo Clean. Для контроля температур и игр пригодятся:', partnerIds: ['afterburner', 'steam'] },
       { id: 'creator', label: '🎬 Работа и монтаж', tip: 'Освободите память через Stereo Clean и настройте автозапуск под рабочие программы. Из проверенных программ рекомендуем:', partnerIds: ['davinci', 'vscode'] }
     ];
 
@@ -951,7 +953,7 @@
               <span class="font-semibold text-slate-200 truncate">StereoTweaker Win2027 — ${title}</span>
             </div>
             <div class="flex items-center gap-1 shrink-0">
-              <span class="px-1.5 py-0.5 rounded bg-sky-400/15 text-[8px] font-mono text-sky-300">Win 11 26H2</span>
+              <span class="px-1.5 py-0.5 rounded bg-sky-400/15 text-[8px] font-mono text-sky-300">Win 10 / 11</span>
               <span class="px-1.5 py-0.5 rounded bg-emerald-400/15 text-[8px] font-mono text-emerald-300">А↔Я ВКЛ</span>
             </div>
           </div>
@@ -974,7 +976,7 @@
     function getMockupHtml(slotId) {
       switch (slotId) {
         case 'shot_apps':
-          return buildAppWindow('Программы Win', 'Программы Win 11', 'sky', `
+          return buildAppWindow('Программы Win', 'Программы Windows', 'sky', `
             <div class="flex items-center justify-between bg-white/[0.04] rounded-lg px-2.5 py-1.5 border border-white/10">
               <span class="text-slate-300">Профиль: <b class="text-sky-300">🎮 Геймер</b></span>
               <span class="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-bold text-[9px]">Применить</span>
@@ -1055,7 +1057,7 @@
           `);
 
         case 'shot_settings':
-          return buildAppWindow('Персонализация', 'Настройки системы Windows 11', 'sky', `
+          return buildAppWindow('Персонализация', 'Настройки системы Windows', 'sky', `
             <div class="space-y-1.5">
               ${[
                 ['Длинные пути Win32 (до 32 767 символов)', true],
@@ -1104,7 +1106,7 @@
           `);
 
         case 'shot_services':
-          return buildAppWindow('Система', 'Службы Windows 11 (Анти-шпион)', 'emerald', `
+          return buildAppWindow('Система', 'Службы Windows (Анти-шпион)', 'emerald', `
             <div class="text-[9px] text-slate-300 flex justify-between"><span>Отключение шпионских сервисов</span><span class="text-emerald-300">С откатом</span></div>
             <div class="space-y-1 flex-1 font-mono text-[8px]">
               <div class="flex justify-between px-2 py-1 rounded bg-white/[0.04]"><span>Телеметрия и диагностика</span><span class="text-emerald-300">Безопасно • Выкл</span></div>
@@ -1181,7 +1183,7 @@
         if (siteLinks[key]) el.setAttribute('href', siteLinks[key]);
       });
       document.querySelectorAll('[data-version]').forEach(el => {
-        el.textContent = siteLinks.version || 'v1.4.46';
+        el.textContent = siteLinks.version || 'v1.5.48';
       });
       const extraBox = document.getElementById('extraContactBox');
       if (extraBox) {
@@ -1260,7 +1262,7 @@
     function trackDownload() {
       realDownloadsCount++;
       updatePublicDownloadCounter();
-      showToast(`Скачивание StereoTweakerWin2027Installer.exe (${siteLinks.version || 'v1.4.46'}) началось...`);
+      showToast(`Скачивание StereoTweakerWin2027Installer.exe (${siteLinks.version || 'v1.5.48'}) началось...`);
       logGlobalEvent('download', 'Скачивание StereoTweakerWin2027Installer.exe');
     }
 
@@ -1395,7 +1397,7 @@
       {
         slotId: 'shot_apps',
         badge: 'Слайд 1 / 4 • Под задачи',
-        title: 'Настройка Windows 11 под ваши задачи',
+        title: 'Настройка Windows под ваши задачи',
         desc: 'Выберите готовый режим для игр, работы или нейросетей — программа сама уберёт лишнее и ускорит систему.',
         img: 'screenshots/apps-win11.jpg',
         fallback: 'screenshots/apps-win11.jpg',
@@ -1479,10 +1481,10 @@
     }
 
     const ALL_SCREENSHOTS = [
-      { slotId: 'shot_settings', cat: 'system', title: 'Настройки Windows 11', file: 'screenshots/settings.jpg', alt: 'screenshots/settings.jpg', scan: false },
+      { slotId: 'shot_settings', cat: 'system', title: 'Настройки Windows', file: 'screenshots/settings.jpg', alt: 'screenshots/settings.jpg', scan: false },
       { slotId: 'shot_clean', cat: 'system', title: 'Очистка и память (Stereo Clean)', file: 'screenshots/clean.jpg', alt: 'screenshots/clean.jpg', scan: true },
       { slotId: 'shot_manager', cat: 'system', title: 'Stereo Диспетчер', file: 'screenshots/manager.jpg', alt: 'screenshots/manager.jpg', scan: false },
-      { slotId: 'shot_services', cat: 'system', title: 'Службы Windows 11', file: 'screenshots/services.jpg', alt: 'screenshots/services.jpg', scan: false },
+      { slotId: 'shot_services', cat: 'system', title: 'Службы Windows', file: 'screenshots/services.jpg', alt: 'screenshots/services.jpg', scan: false },
       { slotId: 'shot_startup', cat: 'system', title: 'Автозапуск программ', file: 'screenshots/startup.jpg', alt: 'screenshots/startup.jpg', scan: false },
       { slotId: 'shot_apps', cat: 'system', title: 'Режим «Геймер» и компоненты', file: 'screenshots/apps-win11.jpg', alt: 'screenshots/apps-win11.jpg', scan: false },
       { slotId: 'shot_uninstaller', cat: 'system', title: 'Полное удаление программ', file: 'screenshots/uninstaller.jpg', alt: 'screenshots/uninstaller.jpg', scan: false },
@@ -1643,12 +1645,12 @@
     let agentNudgeIndex = 0;
     let agentMessages = [{
       role: 'agent',
-      text: 'Привет! Я <b>Stereo Agent</b>. Помогу ускорить Windows 11, почистить память или подобрать полезный сервис.',
+      text: 'Привет! Я <b>Stereo Agent</b>. Помогу ускорить Windows, почистить память или подобрать полезный сервис.',
       partners: []
     }];
 
     const AGENT_NUDGES = [
-      'Привет! Я <span class="text-emerald-300 font-semibold">Stereo Agent</span>. Помочь ускорить Windows 11 или подобрать полезный сервис?',
+      'Привет! Я <span class="text-emerald-300 font-semibold">Stereo Agent</span>. Помочь ускорить Windows или подобрать полезный сервис?',
       'Хотите освободить память и убрать тормоза за пару кликов? Нажмите на меня — расскажу как.',
       'Нужен ИИ без VPN или лёгкая защита для компьютера? Подберу лучший вариант.'
     ];
@@ -1719,7 +1721,7 @@
       }
       if (/(игр|fps|фпс|видеокарт|гейм|лаг)/.test(q)) {
         return {
-          text: 'Включите режим <b>«Геймер»</b> в разделе «Программы Win 11» и очистите кэш через <b>Stereo Clean</b>. Для игр и контроля температуры советую:',
+          text: 'Включите режим <b>«Геймер»</b> в разделе «Программы Windows» и очистите кэш через <b>Stereo Clean</b>. Для игр и контроля температуры советую:',
           partners: pickPartners(['afterburner', 'steam'], 'Геймер')
         };
       }
@@ -1793,7 +1795,7 @@
     }
 
     function clearAgentChat() {
-      agentMessages = [{ role: 'agent', text: 'Чат очищен. Чем помочь по Windows 11?', partners: [] }];
+      agentMessages = [{ role: 'agent', text: 'Чат очищен. Чем помочь по Windows?', partners: [] }];
       renderAgentMessages();
     }
 
@@ -1904,5 +1906,114 @@
       }
     })();
   </script>
+
+<!-- STEREO_I18N_START -->
+<script>
+(function() {
+  const SITE_EN_DICT = {"Чем полезен": "Benefits", "Возможности": "Features", "ИИ без VPN": "AI without VPN", "Скриншоты": "Screenshots", "Полезный софт": "Useful Software", "⬇ Скачать": "⬇ Download", "Скачать бесплатно": "Download Free", "Уже скачали:": "Downloads:", "Бесплатно •": "Free •", "Windows 10 & Windows 11 (до последней версии)": "Windows 10 & Windows 11 (up to latest version)", "Windows 10 &amp; Windows 11 (до последней версии)": "Windows 10 & Windows 11 (up to latest version)", "Настройка Windows под ваши задачи": "Configure Windows for your workflow", "Очистка от стандартных программ Windows": "Remove built-in Windows bloatware", "Настройки Windows": "Windows Settings", "Службы Windows": "Windows Services", "Спросите про Windows...": "Ask about Windows...", "Ускорение, чистка и ИИ без VPN": "Speedup, cleanup & AI without VPN", ", и кому её можно отключать.": ", and who can turn it off.", ", удаление навязанных программ, отключение шпионских служб и": ", removing imposed programs, disabling spyware services and", ". Можно отключить лишние программы": ". You can disable unnecessary programs", ". Перетащите шар на любое окно — агент поймёт, что на экране. По правому клику открывает быстрый запуск программ и Помодоро-таймер. Поддерживает автономного агента": ". Drag the ball to any window - the agent will understand what is on the screen. Right click opens quick program launch and Pomodoro timer. Supports autonomous agent", ". Полностью бесплатно — без рекламы и подписок.": ". Completely free - no ads or subscriptions.", "1. Под задачи": "1. For tasks", "2. Чистка": "2. Cleaning", "3. ИИ без VPN": "3. AI without VPN", "4. Стиль": "4. Style", "Copilot, OneDrive, Новости, Погоду, Clipchamp, Teams": "Copilot, OneDrive, News, Weather, Clipchamp, Teams", "Stereo Agent (Без VPN)": "Stereo Agent (Without VPN)", "Stereo Agent без VPN": "Stereo Agent without VPN", "Stereo Clean — Очистка и ОЗУ": "Stereo Clean - Cleaning and RAM", "Stereo Context — Меню ПКМ": "Stereo Context — RMB menu", "Stereo Диспетчер": "Stereo Manager", "StereoTalk + Переводчик А↔Я": "StereoTalk + Translator A↔Z", "StereoTalk — Голосовой ввод": "StereoTalk — Voice input", "StereoTweaker Win2027 — Ускорение, чистка и ИИ без VPN": "StereoTweaker Win2027 - Acceleration, cleaning and AI without VPN", "Switch language / Переключить язык": "Switch language / Switch language", "Windows 10 и Windows 11 до последней версии": "Windows 10 and Windows 11 up to the latest version", "«Безопасно»": "\"Safe\"", "«Осторожно»": "\"Carefully\"", "Автозапуск на время и под задачу": "Autostart for a time and for a task", "Автозапуск по таймеру": "Autorun by timer", "Автозапуск программ": "Autorun programs", "А↔Я": "A↔Z", "Без интернета": "Without internet", "Безопасность": "Security", "Бесплатная запись экрана и стримы без потери качества.": "Free screen recording and streams without loss of quality.", "Бесплатно": "Free", "Быстрая очистка памяти и диска": "Quick memory and disk cleaning", "Быстрое меню запуска": "Quick launch menu", "Быстрый и удобный редактор кода и текстов.": "Fast and convenient code and text editor.", "В <b>StereoTweaker</b> встроен помощник, который работает сразу без VPN, плюс голосовой ввод без интернета. Если нужны ещё и облачные нейросети — посмотрите:": "<b>StereoTweaker</b> has a built-in assistant that works immediately without VPN, plus voice input without the Internet. If you also need cloud neural networks, take a look:", "В StereoTweaker встроен помощник, который работает сразу без VPN, плюс голосовой ввод без интернета. Если нужны ещё и облачные нейросети — посмотрите:": "StereoTweaker has a built-in assistant that works immediately without VPN, plus voice input without the Internet. If you also need cloud neural networks, take a look:", "В один клик": "In one click", "Верните классическое меню Windows одним нажатием или настройте своё прямо в интерактивной песочнице.": "Bring back the classic Windows menu with one click or customize your own directly in the interactive sandbox.", "Виджеты": "Widgets", "Виджеты и новости на панели задач": "Widgets and news on the taskbar", "Видно всё, что грузит ПК": "You can see everything that loads the PC", "Вкл.": "On", "Включите Stereo Agent (Alt+Space) и голосовой ввод StereoTalk. А если нужны дополнительные облачные нейросети — попробуйте эти сервисы:": "Enable Stereo Agent (Alt+Space) and voice input StereoTalk. And if you need additional cloud neural networks, try these services:", "Включите режим <b>«Геймер»</b> в разделе «Программы Windows» и очистите кэш через <b>Stereo Clean</b>. Для игр и контроля температуры советую:": "Enable <b>Gamer</b> mode in the “Windows Programs” section and clear the cache via <b>Stereo Clean</b>. For games and temperature control I recommend:", "Включите режим «Геймер» в разделе «Программы Windows» и очистите кэш через Stereo Clean. Для игр и контроля температуры советую:": "Enable “Gamer” mode in the “Programs Windows” section and clear the cache through Stereo Clean. For games and temperature control I recommend:", "Включите режим «Геймер» в разделе «Программы Windows» и очистите кэш через Stereo Clean. Для контроля температур и игр пригодятся:": "Enable “Gamer” mode in the “Programs Windows” section and clear the cache through Stereo Clean. To control temperatures and play games, the following will be useful:", "Возврат классического меню Windows в 1 клик и живая песочница для настройки пунктов.": "Return of the classic Windows menu in 1 click and a live sandbox for setting up items.", "Все": "All", "Все разделы программы": "All sections of the program", "Всё разложено по полочкам": "Everything is sorted into shelves", "Выберите готовый режим для игр, работы или нейросетей — программа сама уберёт лишнее и ускорит систему.": "Choose a ready-made mode for games, work or neural networks - the program itself will remove unnecessary things and speed up the system.", "Вызывается по": "Called by", "Выключайте лишнее под игры или монтаж с автовозвратом.": "Turn off unnecessary things for games or editing with auto-return.", "Выключайте телеметрию, диагностику, геолокацию и скрытые фоновые службы Windows. Возле каждой службы честно указано —": "Turn off telemetry, diagnostics, geolocation and hidden background services Windows. Near each service it is honestly indicated -", "Галерея экранов программы": "Gallery of program screens", "Геймер": "Gamer", "Гибернация и быстрый запуск (экономит 8 ГБ)": "Hibernation and fast startup (saves 8 GB)", "Главный магазин и библиотека игр для ПК.": "The main store and library of PC games.", "Глубокая уборка в один клик": "Deep cleaning in one click", "Голосовая связь с друзьями и трансляции экрана.": "Voice communication with friends and screen sharing.", "Голосовой ввод StereoTalk": "Voice input StereoTalk", "Голосовой ввод и мгновенный перевод текста": "Voice input and instant text translation", "Готовые наборы оформления панели задач, меню «Пуск» и Проводника с переводом всех настроек на русский.": "Ready-made design sets for the taskbar, Start menu and Explorer with all settings translated into Russian.", "Диктуйте текст голосом в любой программе (GigaAM v3 сам ставит знаки препинания и убирает «эээ/ммм»), а при выделении текста на английском сразу всплывает переводчик": "Dictate text by voice in any program (GigaAM v3 itself puts punctuation marks and removes “uh/mmm”), and when you select text in English, a translator immediately pops up", "Длинные пути Win32 (до 32 767 символов)": "Long Win32 paths (up to 32,767 characters)", "Если StereoTweaker ускорил ваш компьютер и сэкономил время — можете угостить разработчика кофе через CloudTips или заглянуть в наш Telegram-канал.": "If StereoTweaker speeds up your computer and saves you time, you can treat the developer to a coffee via CloudTips or check out our Telegram channel.", "Живые графики CPU, RAM и видеопамяти, профили автозапуска и проверка подозрительных процессов.": "Live graphs of CPU, RAM and video memory, autorun profiles and checking for suspicious processes.", "Запуск нейросетей прямо на вашем компьютере.": "Run neural networks directly on your computer.", "Запустите <b>Stereo Clean</b> — он безопасно уберёт временные файлы и освободит память за пару секунд. А для мгновенного поиска файлов пригодится:": "Run <b>Stereo Clean</b> - it will safely remove temporary files and free up memory in a couple of seconds. And for instant file search it is useful:", "Запустите Stereo Clean — он безопасно уберёт временные файлы и освободит память за пару секунд. А для мгновенного поиска файлов пригодится:": "Run Stereo Clean - it will safely remove temporary files and free up memory in a couple of seconds. And for instant file search it is useful:", "Защита": "Protection", "ИИ / Нейросети": "AI / Neural networks", "ИИ и голос": "AI and voice", "ИИ-помощник без VPN": "AI assistant without VPN", "ИИ-помощник прямо в системе — без VPN": "AI assistant directly in the system - without VPN", "Игры": "Games", "Кнопка перевода А↔Я": "A↔Z translation button", "Кофе": "Coffee", "Крутите колёсиком или листайте вправо — внутри живые превью каждого раздела.": "Spin the wheel or scroll to the right - inside there are live previews of each section.", "Купить кофе": "Buy coffee", "Купить кофе (CloudTips)": "Buy coffee (CloudTips)", "Локально": "Locally", "Лёгкий антивирус, который не тормозит Windows.": "A lightweight antivirus that does not slow down Windows.", "Монтажёр": "Editor", "Мощный и бесплатный редактор для монтажа видео.": "Powerful and free editor for video editing.", "Надёжное хранение всех паролей в одном месте.": "Secure storage of all passwords in one place.", "Нажмите на любую карточку, чтобы открыть её крупно.": "Click on any card to open it large.", "Найти в Google": "Find on Google", "Настройки системы": "System Settings", "Настройки системы Windows": "System settings Windows", "Настройте Windows под игры, монтаж или работу за пару минут (поддержка": "Set up Windows for games, editing or work in a couple of minutes (support", "Находит любой файл на компьютере за доли секунды.": "Finds any file on your computer in a split second.", "Никаких скрытых платежей и слежки — все настройки, словари и профили хранятся только на вашем ПК.": "No hidden fees or tracking - all settings, dictionaries and profiles are stored only on your PC.", "Новый посетитель": "New visitor", "Нужен ИИ без VPN или лёгкая защита для компьютера? Подберу лучший вариант.": "Do you need AI without VPN or light protection for your computer? I'll choose the best option.", "Облачная синхронизация недоступна, работаем локально:": "Cloud synchronization is not available, we work locally:", "Обновить": "Update", "Обновление программ и драйверов": "Updating programs and drivers", "Общение": "Communication", "Освободите память через Stereo Clean и настройте автозапуск под рабочие программы. Из проверенных программ рекомендуем:": "Free up memory via Stereo Clean and configure autorun for working programs. Among the proven programs we recommend:", "Освобождает гигабайты кэша браузеров, шейдеров NVIDIA/DirectX и сбрасывает зависшую оперативную память.": "Frees up gigabytes of browser cache, NVIDIA/DirectX shaders and resets stuck RAM.", "Отвечает на вопросы, переводит выделенный текст поверх окон и печатает под диктовку без интернета.": "Answers questions, translates selected text over windows, and types from dictation without the Internet.", "Отключение шпионских сервисов": "Disabling spy services", "Отключите лишний сбор данных во вкладке <b>«Службы»</b>, а для ежедневной защиты компьютера и паролей пригодятся:": "Disable unnecessary data collection in the <b>“Services”</b> tab, and for daily protection of your computer and passwords the following will be useful:", "Отключите лишний сбор данных во вкладке «Службы» — там отмечено, что безопасно. Для защиты от вирусов и хранения паролей советуем:": "Disable unnecessary data collection in the “Services” tab - it says it’s safe there. To protect against viruses and store passwords, we recommend:", "Отключите лишний сбор данных во вкладке «Службы», а для ежедневной защиты компьютера и паролей пригодятся:": "Disable unnecessary data collection in the “Services” tab, and for daily protection of your computer and passwords the following will be useful:", "Открыт Stereo Agent": "Open Stereo Agent", "Открыть помощника": "Open assistant", "Отпр.": "Send", "Офлайн": "Offline", "Оформление": "Registration", "Оформление Liquid Glass": "Liquid Glass design", "Очистить": "Clear", "Очистка и ОЗУ": "Cleaning and RAM", "Очистка и память (Stereo Clean)": "Cleaning and memory (Stereo Clean)", "Пароли": "Passwords", "Переводчик поверх окон": "Translator on top of windows", "Переключайте профили автозапуска под": "Switch autorun profiles under", "Персонализация": "Personalization", "Печатайте голосом без интернета (GigaAM v3) и переводите любой выделенный текст поверх окон.": "Type by voice without the Internet (GigaAM v3) and translate any selected text over windows.", "Плавающий 3D-помощник поверх всех окон": "Floating 3D assistant on top of all windows", "Плавающий чат на экране": "Floating chat on screen", "Плавающий чат, переводчик А↔Я и офлайн-диктовка.": "Floating chat, A↔Z translator and offline dictation.", "Показывает FPS и температуру видеокарты прямо в игре.": "Shows FPS and video card temperature directly in the game.", "Полное удаление программ": "Complete removal of programs", "Помощник в фоне • онлайн": "Background Assistant • online", "Понятные переключатели": "Clear switches", "Правая кнопка мыши": "Right mouse button", "Превью StereoTweaker Win2027": "Preview StereoTweaker Win2027", "Приватность": "Privacy", "Привет! Я <b>Stereo Agent</b>. Помогу ускорить Windows, почистить память или подобрать полезный сервис.": "Hello! I am <b>Stereo Agent</b>. I’ll help you speed up Windows, clear your memory, or find a useful service.", "Привет! Я <span class=\"text-emerald-300 font-semibold\">Stereo Agent</span>. Помочь ускорить Windows или подобрать полезный сервис?": "Hello! I <span class=\"text-emerald-300 font-semibold\">Stereo Agent</span>. Help speed up Windows or find a useful service?", "Привет! Я Stereo Agent. Помогу ускорить Windows, почистить память или подобрать полезный сервис.": "Hello! I am Stereo Agent. I’ll help you speed up Windows, clear your memory, or find a useful service.", "Привет! Я Stereo Agent. Помочь ускорить Windows или подобрать полезный сервис?": "Hello! I am Stereo Agent. Help speed up Windows or find a useful service?", "Проверенные программы и полезные сервисы для пользователей Windows (Windows 10 и Windows 11).": "Proven programs and useful services for Windows (Windows 10 and Windows 11) users.", "Программа бесплатная и без рекламы": "The program is free and without advertising", "Программы Win": "Win programs", "Программы Windows": "Programs Windows", "Прозрачная панель задач, аккуратное меню «Пуск» и привычное меню правой кнопки мыши.": "A transparent taskbar, a neat Start menu and a familiar right-click menu.", "Прозрачная панель задач, меню «Пуск» как стекло и громкость колёсиком мыши через Windhawk.": "Transparent taskbar, glass-like Start menu and mouse wheel volume via Windhawk.", "Простой запуск локальных ИИ-моделей без интернета.": "Easily run local AI models without the Internet.", "Профи": "Pro", "Процессы и службы": "Processes and Services", "Работа": "Work", "Работает без VPN": "Works without VPN", "Разработчик": "Developer", "Редактор меню ПКМ": "RMB menu editor", "Режим «Геймер» и компоненты": "Gamer mode and components", "Рекомендуемый софт и сервисы": "Recommended software and services", "Сброс": "Reset", "Свежие версии программы всегда выходят бесплатно на GitHub.": "The latest versions of the program are always released for free on GitHub.", "Связь:": "Communication:", "Система": "System", "Система и чистка": "System and cleaning", "Скачать": "Download", "Скачать последнюю версию": "Download latest version", "Скачивание StereoTweakerWin2027Installer.exe": "Downloading StereoTweakerWin2027Installer.exe", "Слайд 1 / 4 • Под задачи": "Slide 1 / 4 • For tasks", "Слайд 2 / 4 • Чистка": "Slide 2 / 4 • Cleaning", "Слайд 3 / 4 • ИИ без VPN": "Slide 3 / 4 • AI without VPN", "Слайд 4 / 4 • Красивый вид": "Slide 4 / 4 • Beautiful view", "Службы Windows (Анти-шпион)": "Services Windows (Anti-spy)", "Стиль матового стекла и удобное меню": "Frosted glass style and user-friendly menu", "Терминал": "Terminal", "То, ради чего обычно ставят 5 разных утилит, собрано в одном аккуратном окне на русском языке.": "What they usually install 5 different utilities for is collected in one neat window in Russian.", "Топ": "Top", "УМНЫЙ ПОДБОРЩИК": "SMART PICKUP", "Убирает навязанные": "Removes imposed", "Убирает старый кэш, временные файлы и освобождает оперативную память в одно нажатие.": "Removes old cache, temporary files and frees up RAM in one click.", "Убирайте рекламу, лишние анимации, приписку «— ярлык» и гибернацию в один клик с подробным пояснением последствий.": "Remove advertising, unnecessary animations, the “-shortcut” note and hibernation in one click with a detailed explanation of the consequences.", "Убрать «— ярлык» у новых ярлыков": "Remove “-shortcut” from new shortcuts", "Удал.": "Delete", "Удаление стандартных программ Windows, чистка ОЗУ и стоп телеметрии.": "Removing standard Windows programs, cleaning RAM and telemetry stops.", "Удобно": "Convenient", "Удобное меню без лишнего": "Удобное меню без лишнего", "Удобный доступ к популярным нейросетям без VPN.": "Convenient access to popular neural networks without VPN.", "Уникальная фишка": "Unique feature", "Уникальные фишки StereoTweaker": "Unique chips StereoTweaker", "Хит": "Hit", "Хотите освободить память и убрать тормоза за пару кликов? Нажмите на меня — расскажу как.": "Do you want to free up memory and remove slowdowns in a couple of clicks? Click on me and I’ll tell you how.", "Чат очищен. Чем помочь по Windows?": "Chat cleared. How can I help with Windows?", "Что нового": "What's new", "Что нового в этой версии": "What's new in this version", "Что хотите улучшить на компьютере?": "What do you want to improve on your computer?", "Эффект матового стекла": "Frosted glass effect", "Я могу подсказать по любому разделу <b>StereoTweaker</b>: ускорение, очистка, красивое оформление, голосовой ввод или выбор программ. Напишите, что хотите улучшить!": "I can give advice on any section of <b>StereoTweaker</b>: acceleration, cleaning, beautiful design, voice input or program selection. Write what you want to improve!", "Я могу подсказать по любому разделу StereoTweaker: ускорение, очистка, красивое оформление, голосовой ввод или выбор программ. Напишите, что хотите улучшить!": "I can give advice on any section of StereoTweaker: acceleration, cleaning, beautiful design, voice input or program selection. Write what you want to improve!", "временное отключение автозапуска под задачу": "temporarily disabling autorun for a task", "и рекламные советы по готовому профилю, оставляя Store, Терминал и нужные утилиты. А": "and advertising tips on the finished profile, leaving the Store, Terminal and the necessary utilities. A", "игры, монтаж, дизайн или ИИ": "games, editing, design or AI", "или": "or", "на определённое время (например, на 3 часа)": "for a certain time (for example, 3 hours)", "с установкой в 1 клик и запуском без прав администратора.": "with 1-click installation and launch without administrator rights.", "удаляет обычные программы без хвостов и пустых папок.": "removes regular programs without tails and empty folders.", "— после таймера всё аккуратно вернётся назад само.": "— after the timer, everything will neatly come back on its own.", "• Автономный агент Hermes Agent (Nous Research, MIT) в 1 клик": "• Autonomous agent Hermes Agent (Nous Research, MIT) in 1 click", "• Готовые наборы Liquid Glass и быстрая очистка ОЗУ": "• Ready-made Liquid Glass kits and quick RAM cleaning", "• Переводчик выделенного текста А↔Я поверх окон": "• Translator of selected text A↔Z on top of windows", "• Плавающий ИИ-помощник Stereo Agent без VPN": "• Floating AI assistant Stereo Agent without VPN", "⏱ Автозапуск по таймеру": "⏱ Autorun by timer", "● Версия": "●Version", "☕ Поддержка проекта": "☕ Project support", "⚡ Ускорить ПК": "⚡ Speed up PC", "✕ Закрыть": "✕ Close", "✨ 100% бесплатно • Без рекламы • Без подписок • С откатом изменений": "✨ 100% free • No advertising • No subscriptions • With rollback of changes", "🎙 Офлайн-диктовка и А↔Я": "🎙 Offline dictation and A↔Z", "🎬 Работа и монтаж": "🎬 Work and installation", "🎮 Игры / FPS": "🎮 Игры / FPS", "🎮 Игры без лагов": "🎮 Games without lags", "💎 Liquid Glass и моды": "💎 Liquid Glass and mods", "🔍 Открыть крупно": "🔍 Open large", "🔍 Увеличить": "🔍 Enlarge", "🔒 Без рекламы и подписок": "🔒 No advertising or subscriptions", "🖱 Своё меню ПКМ": "🖱 Your own RMB menu", "🛡 Без мусора и слежки": "🛡 Without garbage and surveillance", "🛡 Защита ПК": "🛡 PC protection", "🤖 ИИ без VPN": "🤖 AI without VPN", "🤖 ИИ без VPN и подписок": "🤖 AI without VPN and subscriptions"};
+  const CYR_RE = /[А-Яа-яЁё]/;
+  const origNodeMap = new WeakMap();
+  const origAttrMap = new WeakMap();
+  const origTitle = document.title;
+  let currentLang = 'ru';
+  let observer = null;
+
+  function trString(ru) {
+    if (!ru || !CYR_RE.test(ru)) return ru;
+    const trimmed = ru.trim();
+    const lead = ru.slice(0, ru.indexOf(trimmed));
+    const tail = ru.slice(ru.indexOf(trimmed) + trimmed.length);
+    const norm = trimmed.replace(/\s+/g, ' ');
+    if (SITE_EN_DICT[trimmed]) return lead + SITE_EN_DICT[trimmed] + tail;
+    if (SITE_EN_DICT[norm]) return lead + SITE_EN_DICT[norm] + tail;
+    // Частичная замена для составных строк
+    let out = norm;
+    const quick = [
+      ['Windows 10 и Windows 11 до последней версии', 'Windows 10 and Windows 11 up to the latest version'],
+      ['Бесплатно', 'Free'],
+      ['Версия', 'Version'],
+      ['Скачать', 'Download'],
+      ['Настройки Windows', 'Windows Settings'],
+      ['Службы Windows', 'Windows Services'],
+      ['Программы Windows', 'Windows Apps'],
+      ['Уже скачали:', 'Downloads:'],
+    ];
+    for (const [k, v] of quick) {
+      if (out.includes(k)) out = out.split(k).join(v);
+    }
+    return lead + out + tail;
+  }
+
+  function processTree(root) {
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const p = node.parentElement;
+      if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE' || p.id === 'siteLangToggle') continue;
+      const val = node.nodeValue;
+      if (!val || !val.trim()) continue;
+      if (CYR_RE.test(val) && !origNodeMap.has(node)) {
+        origNodeMap.set(node, val);
+      }
+      const orig = origNodeMap.get(node);
+      if (!orig) continue;
+      const target = (currentLang === 'en') ? trString(orig) : orig;
+      if (node.nodeValue !== target) node.nodeValue = target;
+    }
+    const els = root.querySelectorAll ? root.querySelectorAll('[placeholder],[title],[alt]') : [];
+    for (const el of els) {
+      if (el.id === 'siteLangToggle') continue;
+      let saved = origAttrMap.get(el);
+      if (!saved) { saved = {}; origAttrMap.set(el, saved); }
+      for (const attr of ['placeholder', 'title', 'alt']) {
+        const v = el.getAttribute(attr);
+        if (!v) continue;
+        if (CYR_RE.test(v) && !saved[attr]) saved[attr] = v;
+        if (saved[attr]) {
+          const target = (currentLang === 'en') ? trString(saved[attr]) : saved[attr];
+          if (v !== target) el.setAttribute(attr, target);
+        }
+      }
+    }
+  }
+
+  window.applySiteLanguage = function(lang) {
+    currentLang = (lang === 'en') ? 'en' : 'ru';
+    try { localStorage.setItem('st_site_lang', currentLang); } catch(e) {}
+    document.documentElement.lang = currentLang;
+    document.title = (currentLang === 'en') ? trString(origTitle) : origTitle;
+    const btn = document.getElementById('siteLangToggle');
+    if (btn) btn.textContent = (currentLang === 'en') ? '🌐 RU' : '🌐 EN';
+    if (observer) observer.disconnect();
+    processTree(document.body);
+    if (observer) observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  };
+
+  window.toggleSiteLanguage = function() {
+    window.applySiteLanguage(currentLang === 'en' ? 'ru' : 'en');
+  };
+
+  observer = new MutationObserver(function() {
+    if (currentLang === 'en') {
+      observer.disconnect();
+      processTree(document.body);
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', function() {
+    let saved = '';
+    try { saved = localStorage.getItem('st_site_lang') || ''; } catch(e) {}
+    if (!saved) {
+      const navLang = (navigator.language || 'ru').toLowerCase();
+      saved = navLang.startsWith('ru') ? 'ru' : 'en';
+    }
+    window.applySiteLanguage(saved);
+  });
+})();
+</script>
+<!-- STEREO_I18N_END -->
+
 </body>
 </html>

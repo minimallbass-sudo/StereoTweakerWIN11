@@ -74,6 +74,8 @@ qt_add_executable(Win11Tweaker
     "${SRC_DIR}/AppLogger.cpp"
     "${SRC_DIR}/AppUpdater.h"
     "${SRC_DIR}/AppUpdater.cpp"
+    "${SRC_DIR}/AppI18n.h"
+    "${SRC_DIR}/AppI18n.cpp"
     "${SRC_DIR}/SelectionTranslator.h"
     "${SRC_DIR}/SelectionTranslator.cpp"
     "${SRC_DIR}/StereoSwitcher.h"
@@ -110,9 +112,10 @@ if(MINGW)
     file(WRITE "${MANIFEST_RC}"
         "1 24 \"${SRC_DIR}/app.manifest\"\n"
         "IDI_ICON1 ICON \"${SRC_DIR}/assets/app.ico\"\n"
+        "202 RCDATA \"${SRC_DIR}/assets/i18n/en.json\"\n"
         "1 VERSIONINFO\n"
-        "FILEVERSION 1,4,46,0\n"
-        "PRODUCTVERSION 1,4,46,0\n"
+        "FILEVERSION 1,5,48,0\n"
+        "PRODUCTVERSION 1,5,48,0\n"
         "BEGIN\n"
         "  BLOCK \"StringFileInfo\"\n"
         "  BEGIN\n"
@@ -120,12 +123,12 @@ if(MINGW)
         "    BEGIN\n"
         "      VALUE \"CompanyName\", \"StereoTipLab\\0\"\n"
         "      VALUE \"FileDescription\", \"StereoTweaker Win2027\\0\"\n"
-        "      VALUE \"FileVersion\", \"1.4.46.0\\0\"\n"
+        "      VALUE \"FileVersion\", \"1.5.48.0\\0\"\n"
         "      VALUE \"InternalName\", \"StereoTweakerWin11\\0\"\n"
         "      VALUE \"LegalCopyright\", \"Copyright (C) 2026 StereoTipLab\\0\"\n"
         "      VALUE \"OriginalFilename\", \"StereoTweakerWin2027.exe\\0\"\n"
         "      VALUE \"ProductName\", \"StereoTweaker Win2027\\0\"\n"
-        "      VALUE \"ProductVersion\", \"1.4.46\\0\"\n"
+        "      VALUE \"ProductVersion\", \"1.5.48\\0\"\n"
         "    END\n"
         "  END\n"
         "  BLOCK \"VarFileInfo\"\n"
@@ -143,6 +146,10 @@ if(EXISTS "${SRC_DIR}/assets/app.ico")
 endif()
 if(EXISTS "${SRC_DIR}/assets/sounds")
     file(COPY "${SRC_DIR}/assets/sounds"
+         DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/assets")
+endif()
+if(EXISTS "${SRC_DIR}/assets/i18n")
+    file(COPY "${SRC_DIR}/assets/i18n"
          DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/assets")
 endif()
 
@@ -199,6 +206,8 @@ qt_add_executable(StereoTweakerSetup
     "${SRC_DIR}/SystemCleaner.cpp"
     "${SRC_DIR}/WinVersionInfo.h"
     "${SRC_DIR}/WinVersionInfo.cpp"
+    "${SRC_DIR}/AppI18n.h"
+    "${SRC_DIR}/AppI18n.cpp"
 )
 if(MINGW)
     target_sources(StereoTweakerSetup PRIVATE "${MANIFEST_RC}")

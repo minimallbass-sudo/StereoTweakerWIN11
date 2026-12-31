@@ -42,6 +42,7 @@
 #include "PillExpandButton.h"
 #include "ResourceWaveGraphWidget.h"
 #include "StereoTalkEngine.h"
+#include "AppI18n.h"
 
 namespace {
     // Настоящее идеально гладкое полупрозрачное матовое стекло Windows 11 (Native DWM Acrylic)
@@ -235,11 +236,22 @@ public:
 
         // Верхняя минималистичная панель
         auto* topBar = new QHBoxLayout();
-        auto* brandPill = new QLabel("STEREOTIPLAB  •  WIN2027  •  v1.4.46", this);
+        auto* brandPill = new QLabel("STEREOTIPLAB  •  WIN2027  •  v1.5.48", this);
         brandPill->setStyleSheet(
             "color: rgba(255,255,255,0.92); background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); "
             "border-radius: 13px; padding: 5px 14px; font-family: 'Segoe UI Variable Display'; font-size: 11px; font-weight: 700; letter-spacing: 2.0px;"
         );
+        auto* langBtn = new QPushButton(AppI18n::isEnglish() ? "🌐 EN → RU" : "🌐 RU → EN", this);
+        langBtn->setCursor(Qt::PointingHandCursor);
+        langBtn->setToolTip("Переключить язык установщика и программы / Switch language");
+        langBtn->setStyleSheet(
+            "QPushButton{background:rgba(255,255,255,0.07);color:#FFFFFF;border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:5px 11px;font-size:11px;font-weight:700;}"
+            "QPushButton:hover{background:rgba(96,205,255,0.24);border-color:#60CDFF;}");
+        connect(langBtn, &QPushButton::clicked, this, [langBtn]() {
+            const bool toEn = !AppI18n::isEnglish();
+            AppI18n::setLanguage(toEn ? "en" : "ru");
+            langBtn->setText(toEn ? "🌐 EN → RU" : "🌐 RU → EN");
+        });
         auto* updBtn = new QPushButton("Проверить обновления", this);
         updBtn->setCursor(Qt::PointingHandCursor);
         updBtn->setStyleSheet(
@@ -249,7 +261,7 @@ public:
             const QString repo = QSettings().value("Updates/GithubRepo", "minimallbass-sudo/StereoTweakerWIN11").toString().trimmed();
             if (repo.isEmpty()) {
                 QMessageBox::information(this, "Обновления StereoTweaker Win2027",
-                    "Версия установщика: v1.4.46\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
+                    "Версия установщика: v1.5.48\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
                 return;
             }
             const QString apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
@@ -267,13 +279,13 @@ public:
                 return;
             }
             const QString normTag = tag.startsWith('v', Qt::CaseInsensitive) ? tag.mid(1) : tag;
-            if (normTag != "1.4.46") {
+            if (normTag != "1.5.48") {
                 if (QMessageBox::question(this, "Доступно обновление",
-                    QString("Доступна новая версия %1 (текущая v1.4.46).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
+                    QString("Доступна новая версия %1 (текущая v1.5.48).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
                     QDesktopServices::openUrl(QUrl(htmlUrl));
                 }
             } else {
-                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.4.46).");
+                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.5.48).");
             }
         });
         m_stepLbl = new QLabel(this);
@@ -284,6 +296,8 @@ public:
 
         topBar->addWidget(brandPill);
         topBar->addSpacing(8);
+        topBar->addWidget(langBtn);
+        topBar->addSpacing(6);
         topBar->addWidget(updBtn);
         topBar->addStretch();
         topBar->addWidget(m_stepLbl);
@@ -1172,6 +1186,7 @@ int main(int argc, char* argv[]) {
     app.setApplicationName("StereoTweakerSetup");
     app.setOrganizationName("StereoTipLab");
     app.setFont(QFont("Segoe UI Variable", 10));
+    AppI18n::installOnApplication(&app);
 
     // Тихое автообновление без показа окна установщика:
     // StereoTweakerSetup.exe --silent-update "<targetDir>" --wait-pid <pid>

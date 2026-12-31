@@ -10,6 +10,7 @@
 #include "MainWindow.h"
 #include "StereoAiWidget.h"
 #include "AppLogger.h"
+#include "AppI18n.h"
 #include "NativeModEngine.h"
 #include "StereoTalkEngine.h"
 #include "ContextMenuPresets.h"
@@ -228,10 +229,11 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("StereoTweaker");
     app.setOrganizationName("StereoTipLab");
-    app.setApplicationVersion("1.4.46");
+    app.setApplicationVersion("1.5.48");
     AppLogger::init();
     app.setFont(QFont("Segoe UI Variable", 10));
     app.setQuitOnLastWindowClosed(false);
+    AppI18n::installOnApplication(&app);
     Win11Ui::installGlobalSmoothScroll(&app);
 
     const QString appDir = QCoreApplication::applicationDirPath();
