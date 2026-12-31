@@ -207,7 +207,16 @@ namespace {
                 QDir().mkpath(dstPath);
             } else {
                 QDir().mkpath(QFileInfo(dstPath).absolutePath());
-                if (QFile::exists(dstPath)) QFile::remove(dstPath);
+                if (QFile::exists(dstPath)) {
+                    if (!QFile::remove(dstPath)) {
+                        // Если файл удерживается на долю секунды — переименовываем его в .old, чтобы записать новый
+                        const QString oldPath = dstPath + ".old";
+                        QFile::remove(oldPath);
+                        MoveFileExW(QDir::toNativeSeparators(dstPath).toStdWString().c_str(),
+                                    QDir::toNativeSeparators(oldPath).toStdWString().c_str(),
+                                    MOVEFILE_REPLACE_EXISTING);
+                    }
+                }
                 QFile::copy(srcPath, dstPath);
             }
         }
@@ -236,7 +245,7 @@ public:
 
         // Верхняя минималистичная панель
         auto* topBar = new QHBoxLayout();
-        auto* brandPill = new QLabel("STEREOTIPLAB  •  WIN2027  •  v1.5.48", this);
+        auto* brandPill = new QLabel("STEREOTIPLAB  •  WIN2027  •  v1.6.50", this);
         brandPill->setStyleSheet(
             "color: rgba(255,255,255,0.92); background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); "
             "border-radius: 13px; padding: 5px 14px; font-family: 'Segoe UI Variable Display'; font-size: 11px; font-weight: 700; letter-spacing: 2.0px;"
@@ -261,7 +270,7 @@ public:
             const QString repo = QSettings().value("Updates/GithubRepo", "minimallbass-sudo/StereoTweakerWIN11").toString().trimmed();
             if (repo.isEmpty()) {
                 QMessageBox::information(this, "Обновления StereoTweaker Win2027",
-                    "Версия установщика: v1.5.48\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
+                    "Версия установщика: v1.6.50\n\nРепозиторий GitHub ещё не подключён. После публикации на GitHub кнопка будет автоматически проверять и открывать свежий релиз.");
                 return;
             }
             const QString apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
@@ -279,13 +288,13 @@ public:
                 return;
             }
             const QString normTag = tag.startsWith('v', Qt::CaseInsensitive) ? tag.mid(1) : tag;
-            if (normTag != "1.5.48") {
+            if (normTag != "1.6.50") {
                 if (QMessageBox::question(this, "Доступно обновление",
-                    QString("Доступна новая версия %1 (текущая v1.5.48).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
+                    QString("Доступна новая версия %1 (текущая v1.6.50).\nОткрыть GitHub Releases?").arg(tag)) == QMessageBox::Yes) {
                     QDesktopServices::openUrl(QUrl(htmlUrl));
                 }
             } else {
-                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.5.48).");
+                QMessageBox::information(this, "Обновления", "У вас самая актуальная версия установщика (v1.6.50).");
             }
         });
         m_stepLbl = new QLabel(this);
@@ -1208,16 +1217,24 @@ int main(int argc, char* argv[]) {
         Sleep(350);
 
         const QString sourceDir = QCoreApplication::applicationDirPath();
+        const QString srcExe = sourceDir + "/StereoTweakerWin2027.exe";
+        const QString dstExe = targetDir + "/StereoTweakerWin2027.exe";
+        const qint64 expectedSize = QFileInfo(srcExe).size();
+
         if (!targetDir.isEmpty() && QDir::cleanPath(sourceDir).compare(targetDir, Qt::CaseInsensitive) != 0) {
-            // До 5 попыток копирования, если антивирус/Windows на долю секунды удерживает файл
-            for (int attempt = 0; attempt < 5; ++attempt) {
+            // До 12 попыток копирования с проверкой реального размера обновлённого .exe!
+            for (int attempt = 0; attempt < 12; ++attempt) {
                 copyDirRecursive(sourceDir, targetDir);
-                if (QFileInfo::exists(targetDir + "/StereoTweakerWin2027.exe")) break;
-                Sleep(400);
+                if (QFileInfo::exists(dstExe) && (expectedSize <= 0 || QFileInfo(dstExe).size() == expectedSize)) {
+                    break;
+                }
+                Sleep(350);
             }
+            // Подчищаем временные .old файлы, если оставались
+            QFile::remove(dstExe + ".old");
         }
 
-        const QString updatedExe = QDir::toNativeSeparators(targetDir + "/StereoTweakerWin2027.exe");
+        const QString updatedExe = QDir::toNativeSeparators(dstExe);
         if (QFileInfo::exists(updatedExe)) {
             QProcess::startDetached(updatedExe, {}, targetDir);
         }

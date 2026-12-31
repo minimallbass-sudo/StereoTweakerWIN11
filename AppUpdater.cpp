@@ -467,34 +467,49 @@ void AppUpdater::showUpdateDialog(QWidget* parent, const AppUpdateInfo& info) {
 
                 const DWORD pid = GetCurrentProcessId();
                 if (isPortable) {
-                    // Для портативной версии: тихо заменяем текущий .exe после выхода и сразу перезапускаем
-                    const QString cmdPath = QDir::toNativeSeparators(QFileInfo(destPath).absolutePath() + "/apply_portable_update.cmd");
+                    // Для портативной версии: надёжный PowerShell-скрипт (UTF-8 BOM, корректно работает с кириллицей и без timeout-бага cmd)
+                    const QString psPath = QDir::toNativeSeparators(QFileInfo(destPath).absolutePath() + "/apply_portable_update.ps1");
                     const QString curNative = QDir::toNativeSeparators(curExePath);
-                    QString script;
-                    script += "@echo off\r\n";
-                    script += "chcp 65001 >nul\r\n";
-                    script += ":waitloop\r\n";
-                    script += QString("tasklist /FI \"PID eq %1\" 2>nul | find \"%1\" >nul\r\n").arg(pid);
-                    script += "if not errorlevel 1 (\r\n";
-                    script += "  timeout /t 1 /nobreak >nul\r\n";
-                    script += "  goto waitloop\r\n";
-                    script += ")\r\n";
-                    script += QString("copy /Y \"%1\" \"%2\" >nul\r\n").arg(destPath, curNative);
-                    script += QString("start \"\" \"%1\"\r\n").arg(curNative);
-                    script += QString("del /F /Q \"%1\" >nul 2>&1\r\n").arg(destPath);
-                    script += "del /F /Q \"%~f0\" >nul 2>&1\r\n";
+                    auto escPs = [](QString s) { return s.replace("'", "''"); };
 
-                    QFile cf(cmdPath);
-                    if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                        cf.write(script.toUtf8());
-                        cf.close();
+                    QString script;
+                    script += "$ErrorActionPreference = 'SilentlyContinue'\r\n";
+                    script += QString("$targetPid = %1\r\n").arg(pid);
+                    script += QString("$src = '%1'\r\n").arg(escPs(destPath));
+                    script += QString("$dst = '%1'\r\n").arg(escPs(curNative));
+                    script += "try { Wait-Process -Id $targetPid -Timeout 12 -ErrorAction SilentlyContinue } catch {}\r\n";
+                    script += "Start-Sleep -Milliseconds 350\r\n";
+                    script += "$copied = $false\r\n";
+                    script += "for ($i = 0; $i -lt 25; $i++) {\r\n";
+                    script += "  try {\r\n";
+                    script += "    if (Test-Path ($dst + '.old')) { Remove-Item -Force ($dst + '.old') -ErrorAction SilentlyContinue }\r\n";
+                    script += "    if (Test-Path $dst) { Move-Item -Force $dst ($dst + '.old') -ErrorAction SilentlyContinue }\r\n";
+                    script += "    Copy-Item -Force $src $dst -ErrorAction Stop\r\n";
+                    script += "    if ((Get-Item $dst).Length -eq (Get-Item $src).Length) { $copied = $true; break }\r\n";
+                    script += "  } catch {}\r\n";
+                    script += "  Start-Sleep -Milliseconds 300\r\n";
+                    script += "}\r\n";
+                    script += "if ($copied) {\r\n";
+                    script += "  Remove-Item -Force ($dst + '.old') -ErrorAction SilentlyContinue\r\n";
+                    script += "  Remove-Item -Force $src -ErrorAction SilentlyContinue\r\n";
+                    script += "}\r\n";
+                    script += "Start-Process -FilePath $dst -WorkingDirectory (Split-Path -Parent $dst)\r\n";
+                    script += "Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\r\n";
+
+                    QFile pf(psPath);
+                    if (pf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                        // UTF-8 BOM, чтобы Windows PowerShell 5.1 корректно читал кириллические пути!
+                        const QByteArray bom("\xEF\xBB\xBF", 3);
+                        pf.write(bom);
+                        pf.write(script.toUtf8());
+                        pf.close();
                     }
                     STARTUPINFOW si{};
                     si.cb = sizeof(si);
                     si.dwFlags = STARTF_USESHOWWINDOW;
                     si.wShowWindow = SW_HIDE;
                     PROCESS_INFORMATION pi{};
-                    std::wstring cmdLine = L"cmd.exe /c \"" + cmdPath.toStdWString() + L"\"";
+                    std::wstring cmdLine = L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File \"" + psPath.toStdWString() + L"\"";
                     if (CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr, FALSE,
                                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
                         CloseHandle(pi.hThread);
@@ -510,9 +525,10 @@ void AppUpdater::showUpdateDialog(QWidget* parent, const AppUpdateInfo& info) {
                                   SW_HIDE);
                 }
 
-                AppLogger::log("AppUpdater: запуск установки обновления и завершение текущей сессии.");
+                AppLogger::log("AppUpdater: запуск установки обновления и немедленное завершение старой версии.");
                 if (dlgPtr) dlgPtr->close();
-                QApplication::quit();
+                // Немедленно освобождаем .exe и DLL, не зависая на фоновых окнах/трее
+                ExitProcess(0);
             }, Qt::QueuedConnection);
         }).detach();
     });

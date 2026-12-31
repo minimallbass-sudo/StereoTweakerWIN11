@@ -1,12 +1,12 @@
-# StereoTweaker Win2027 (`v1.5.48`)
+# StereoTweaker Win2027 (`v1.6.50`)
 
 <p align="center">
   <strong>Комплексная бесплатная утилита для настройки, очистки, ускорения и ИИ-автоматизации Windows 11 от <a href="https://t.me/StereoTipLab">StereoTipLab</a></strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.5.48/StereoTweakerWin2027Installer.exe">
-    <strong>⬇ Скачать StereoTweakerWin2027Installer.exe (v1.5.48)</strong>
+  <a href="https://github.com/minimallbass-sudo/StereoTweakerWIN11/releases/download/v1.6.50/StereoTweakerWin2027Installer.exe">
+    <strong>⬇ Скачать StereoTweakerWin2027Installer.exe (v1.6.50)</strong>
   </a>
   &nbsp;•&nbsp;
   <a href="https://minimallbass-sudo.github.io/StereoTweakerWIN11/">🌐 Официальный сайт</a>
@@ -49,7 +49,7 @@
 
 - Исходный код открыт в этом репозитории.
 - **Hermes Agent** всегда запускается с пониженными правами обычного пользователя (через токен `explorer.exe`), даже если сам StereoTweaker запущен от Администратора.
-- **Отчёт VirusTotal (`StereoTweakerWin2027Installer.exe` v1.5.48):** _[добавьте ссылку после загрузки нового релиза на virustotal.com]_
+- **Отчёт VirusTotal (`StereoTweakerWin2027Installer.exe` v1.6.50):** _[добавьте ссылку после загрузки нового релиза на virustotal.com]_
 
 > Примечание: из-за отсутствия платной EV-подписи Windows SmartScreen может показать стандартное предупреждение для нового `.exe`. Вы можете проверить исходный код и собрать программу самостоятельно по инструкции ниже.
 
